@@ -6,8 +6,8 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | --- | --- |
 | status | Read current Pterodactyl states for all maps, including disabled ones. |
 | status island | Read one map's state. |
-| save all | Send each running server its configured save command. |
-| save ragnarok | Send one server its save command. |
+| save all | Require World Saved over fresh RCON for selected running maps. |
+| save ragnarok | Require World Saved over fresh RCON for one map. |
 | start all | Start offline maps; skip already running/starting ones. |
 | start island | Start only one map. |
 | stop all | Preflight, save every selected running map, wait, then gracefully stop and confirm offline. |
@@ -26,7 +26,7 @@ Power and save actions accept a map alias, named group, or `all` and exclude dis
 | map list | Show aliases, IDs, enabled status and Pterodactyl state. |
 | map add aberration fedcba98 | Verify API access and add a map. Example ID only. |
 | map edit aberration id=abcdef01 | Change a map's ID after validating access. |
-| map edit aberration query_host=ark.example.invalid query_port=27017 | Store optional future query endpoint metadata. |
+| map edit aberration query_host=ark.example.invalid query_port=27017 | Configure optional health query endpoint metadata. |
 | map edit aberration save_command="SaveWorld" | Set the save command. Quote values containing spaces. |
 | map disable aberration | Exclude from game actions without stopping it. |
 | map enable aberration | Verify API access and include it in game actions again. |
@@ -46,4 +46,4 @@ Map options are `id`, `save_command`, `query_host`, `query_port`, `rcon_host`, a
 - **Restart:** panel stops then starts the controller. With an enabled autostart setting this acts as a cluster restart; if shutdown was incomplete, the guard blocks automatic start. With autostart disabled, use `restart all` for cluster restart.
 - **Kill:** avoid it. Forced termination of the controller does not coordinate shutdown of games.
 
-The pre-stop save commands are issued through the Client API in parallel. A successful response is an acknowledgment only. The controller then waits the configured delay and issues graceful stop signals. If a target is already starting, it refuses the shutdown rather than assume a save was possible. If Pterodactyl forces the controller down before its workflow finishes, inspect the target states and guard before resuming.
+The pre-stop SaveWorld commands use fresh private-network RCON connections in parallel. Only the matching World Saved response counts as confirmation; disk durability is not independently verified. Any missing or failed confirmation aborts before new stop signals. The controller then waits the configured delay and issues graceful stop signals. If a target is already starting, it refuses the shutdown rather than assume a save was possible. If Pterodactyl forces the controller down before its workflow finishes, inspect the target states and guard before resuming.

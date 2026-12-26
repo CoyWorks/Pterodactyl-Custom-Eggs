@@ -9,12 +9,16 @@
     "island": {
       "id": "01234567",
       "save_command": "saveworld",
-      "enabled": true
+      "enabled": true,
+      "rcon_host": "ark.example.invalid",
+      "rcon_port": 27020
     },
     "ragnarok": {
       "id": "89abcdef",
       "save_command": "saveworld",
-      "enabled": true
+      "enabled": true,
+      "rcon_host": "ark.example.invalid",
+      "rcon_port": 27021
     }
   },
   "groups": {
@@ -23,6 +27,7 @@
       "ragnarok"
     ]
   },
+  "rcon_timeout_seconds": 60,
   "health": {
     "enabled": false,
     "poll_interval_seconds": 30,

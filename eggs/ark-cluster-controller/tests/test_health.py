@@ -34,7 +34,7 @@ class HealthTests(unittest.TestCase):
         self.events = []
         self.probe_fails = False
         self.probe_calls = []
-        self.ctl = module.Controller(self.config, self.api, clock=lambda: self.time,
+        self.ctl = module.Controller(self.config, self.api, rcon=self.api, clock=lambda: self.time,
                                      sleep=lambda _: None, log=self.logs.append)
         self.monitor = module.HealthMonitor(self.ctl, clock=lambda: self.time, wall=lambda: 1700000000 + self.time,
                                             probe=self.probe, event=self.events.append)
@@ -125,6 +125,13 @@ class HealthTests(unittest.TestCase):
     def test_failed_save_does_not_change_intent(self):
         self.api.fail_save = "01234567"
         self.assertFalse(self.ctl.run_target("stop", "all"))
+        self.assertEqual(self.ctl.intent_snapshot()[1], {})
+        self.assertEqual(self.poll(), "ready")
+
+    def test_real_rcon_missing_configuration_blocks_stop_and_preserves_intent(self):
+        self.ctl.rcon = module.RconClient(module.ROOT)
+        self.assertFalse(self.ctl.run_target("stop", "all"))
+        self.assertEqual(self.api.events, [])
         self.assertEqual(self.ctl.intent_snapshot()[1], {})
         self.assertEqual(self.poll(), "ready")
 

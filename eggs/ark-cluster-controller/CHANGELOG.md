@@ -6,6 +6,12 @@
 - In-process power intent, startup grace, stale samples, exponential backoff and debounced structured events.
 - No automatic power recovery, player-based decisions or Discord delivery yet.
 
+## 0.2.0-dev — Direct RCON save hotfix
+
+- Fresh private-network RCON session per SaveWorld command; require exact positive ARK confirmation.
+- Authentication/connection/response errors abort stops and restarts, no console fallback.
+- Per-map protected RCON key files, timeouts and migration documentation.
+
 ## 0.2.0-dev — Cluster management
 
 - Runtime map roster and named groups; per-map enable/disable.

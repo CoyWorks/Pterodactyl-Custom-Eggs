@@ -35,6 +35,12 @@ class FakeApi:
         if sid == self.fail_save:
             raise RuntimeError("Simulated save error")
 
+    def save_world(self, name, spec, *, timeout):
+        command = spec.get("save_command", "saveworld")
+        if command.strip().lower() != "saveworld":
+            raise RuntimeError("Unsupported save command")
+        self.command(spec["id"], command)
+
     def power(self, sid, signal):
         self.events.append((signal, sid))
         if signal == "stop" and sid == self.fail_stop:
@@ -48,7 +54,7 @@ class ControllerTests(unittest.TestCase):
         self.api = FakeApi()
         self.logs = []
         self.controller = module.Controller(
-            self.config, self.api,
+            self.config, self.api, rcon=self.api,
             sleep=lambda seconds: self.api.events.append(("wait", seconds)),
             log=self.logs.append,
         )
@@ -110,10 +116,10 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(self.controller.run("start", self.names))
         self.assertEqual(self.api.events, [])
 
-    def test_game_specific_save_command(self):
+    def test_non_ark_save_command_fails_closed(self):
         self.config["servers"]["ragnarok"]["save_command"] = "save-all"
-        self.assertTrue(self.controller.run("save", ["ragnarok"]))
-        self.assertEqual(self.api.events, [("save", "89abcdef", "save-all")])
+        self.assertFalse(self.controller.run("save", ["ragnarok"]))
+        self.assertEqual(self.api.events, [])
 
     def test_validation_duplicate_ids(self):
         self.config["servers"]["ragnarok"]["id"] = "01234567"

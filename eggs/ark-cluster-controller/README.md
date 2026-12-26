@@ -1,6 +1,6 @@
 # ARK Cluster Controller
 
-A lightweight Pterodactyl server that operates other servers through the **Client API**. It runs no game server, requires no Docker socket or root privileges and uses only Python's standard library.
+A lightweight Pterodactyl server that operates other servers through the **Client API** and private RCON for verified saves. It runs no game server, requires no Docker socket or root privileges and uses only Python's standard library.
 
 ## Features
 
@@ -9,7 +9,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - Validate and reload configuration without power operations; keep a previous configuration file.
 - Start and gracefully stop multiple game servers from one console.
 - Restart selected servers as a group, waiting for all selected servers to reach offline before starting them again.
-- Send an explicit save command to every selected running server before issuing any new stop signal.
+- Require an explicit World Saved RCON confirmation from every selected running server before issuing any new stop signal.
 - Abort the entire pre-stop phase if any target cannot be saved.
 - Configurable per-server save command, wait time, parallelism and shutdown timeout.
 - Read-only by default; dedicated, least-privilege API account.
@@ -18,6 +18,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 ## Quick links
 
 - [Importable Egg JSON](egg-ark-cluster-controller.json)
+- [Direct RCON saves and migration](docs/RCON.md)
 - [Installation](docs/INSTALLATION.md)
 - [Health monitoring](docs/HEALTH.md)
 - [Configuration and security](docs/CONFIGURATION.md)
@@ -36,4 +37,4 @@ python3 build_egg.py --check
 
 Use `python3 build_egg.py` after source or example config changes. The JSON is self-contained and does not download the source from GitHub during installation.
 
-**Important:** A Client API success response means the game console accepted the request, not that the world data is durably written to disk. The delay is a best-effort settling period; the target server's normal shutdown must also perform its own save. This controller never issues a kill signal to a managed server.
+**Important:** A confirmed World Saved RCON response is not proof of durable disk storage. The delay is a best-effort settling period; the target server's normal shutdown must also perform its own save. No console fallback is used. This controller never issues a kill signal to a managed server.
