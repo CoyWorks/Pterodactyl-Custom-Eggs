@@ -38,3 +38,7 @@ No automatic restore is exposed. Verify the archive SHA-256 against its sidecar,
 `backup status` includes up to 20 recent restore points and up to 20 observed retention scopes, with a verified count, configured retention and newest verified timestamp per scope. The service logs generic request failure classes in its systemd journal; check the journal, permissions, source mtimes and output capacity on the host. A missing scope means no bridge snapshot has yet been reported for it; it does not describe legacy watcher archives.
 
 For controller-side [SaveWorld verification](SAVE_VERIFICATION.md), the bridge also exposes authenticated `world_stat` for a single allowlisted map. It returns the exact configured world-file metadata, not content. Upgrade the bridge script and adjacent integration module before selecting this backend. No change to existing watchers or their restore points is required.
+
+## Standalone host watchers and restore tools
+
+See [host backup tools](../backup/host_tools/README.md) for generalized per-map and CrossARK watchers supporting the legacy archive format, a deliberate offline world-only restore CLI, and verified staging of full-roster coordinated bridge bundles. These host tools are separate from the controller Egg and do not replace existing installations automatically. Coordinated bundle application remains a deliberate manual admin operation; validate using disposable ARK maps.

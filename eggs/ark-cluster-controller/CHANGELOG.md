@@ -1,5 +1,11 @@
 # Changelog
 
+## Host backup tools (development)
+
+- Generalized legacy-compatible independent map/transfer watchers with configurable retention, source verification and SHA-256 sidecars.
+- Host-only explicit world rollback with all-peer Docker/Panel offline checks and original safety copy; staged validation of coordinated bundles without automatic application.
+- Separate systemd unit/configuration and migration guide; existing Node1 tools remain intact. No controller Egg behavior changes.
+
 ## 0.3.2-dev — Verified world-file saves
 
 - Opt-in per-map SaveWorld verification through Panel file listing or authenticated host bridge metadata.

@@ -29,6 +29,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - [Installation](docs/INSTALLATION.md)
 - [Player awareness and scheduled maintenance](docs/MAINTENANCE.md)
 - [Backup bridge and restore points](docs/BACKUP.md)
+- [Standalone host backup and restore tools](backup/host_tools/README.md)
 - [Discord notifications](docs/DISCORD.md)
 - [Health monitoring](docs/HEALTH.md)
 - [Configuration and security](docs/CONFIGURATION.md)
