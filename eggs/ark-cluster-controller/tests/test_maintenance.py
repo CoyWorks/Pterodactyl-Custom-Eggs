@@ -169,6 +169,73 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "deferred")
         self.assertEqual(self.api.events, [])
 
+    def add_schedule(self, name, action, target):
+        self.config["scheduler"]["schedules"].append({
+            "name": name, "action": action, "target": target,
+            "time": "05:00", "timezone": "UTC", "days": [6]})
+
+    def test_simultaneous_disjoint_restarts_both_complete(self):
+        self.config["scheduler"]["schedules"][0]["target"] = "island"
+        self.add_schedule("second", "restart", "ragnarok")
+        self.scheduler.tick()
+        self.assertEqual([e[0] for e in self.api.events].count("start"), 2)
+        self.assertEqual([v["status"] for v in self.scheduler.history.values()], ["completed", "completed"])
+
+    def test_all_due_claimed_before_long_job(self):
+        self.config["scheduler"]["schedules"][0].update(action="backup", target="island")
+        self.config["backup"] = {"enabled": True}
+        self.add_schedule("second", "save", "ragnarok")
+        def backup(*a, **k):
+            journal = json.loads(self.path.read_text())["history"]
+            self.assertEqual(len(journal), 2)
+            self.assertTrue(all(v["status"] == "claimed" for v in journal.values()))
+            self.now += 90
+            return True
+        self.ctl.backup.snapshot = backup
+        self.scheduler.tick()
+        self.assertEqual([v["status"] for v in self.scheduler.history.values()], ["completed", "completed"])
+        self.assertIn(("save", "89abcdef", "saveworld"), self.api.events)
+
+    def test_older_pending_does_not_hide_new_minute(self):
+        self.config["players"]["warnings_seconds"] = [5]
+        self.config["scheduler"]["schedules"][0]["target"] = "island"
+        self.add_schedule("second", "save", "ragnarok")
+        self.config["scheduler"]["schedules"][1]["time"] = "05:01"
+        self.scheduler.tick()
+        self.now += 60
+        self.ctl.sleep = lambda _: setattr(self, "now", self.now + 90)
+        self.scheduler.tick()
+        self.assertEqual([v["status"] for v in self.scheduler.history.values()], ["completed", "completed"])
+
+    def test_overlapping_power_jobs_skip_later_whole_selection(self):
+        self.config["scheduler"]["schedules"][0]["target"] = "island"
+        self.add_schedule("second", "restart", "all")
+        self.scheduler.tick()
+        self.assertEqual([e[0] for e in self.api.events].count("start"), 1)
+        self.assertEqual(self.scheduler.history["second:2026-12-26:05:00"]["status"], "skipped")
+        self.assertIn("overlapping", self.scheduler.history["second:2026-12-26:05:00"]["reason"])
+
+    def test_pending_disjoint_manual_power_does_not_cancel(self):
+        self.config["scheduler"]["schedules"][0]["target"] = "island"
+        self.api.players["island"] = b"0. Player, 123"
+        self.scheduler.tick()
+        self.ctl.run_target("start", "ragnarok")
+        self.api.players.clear()
+        self.now += 2
+        self.scheduler.tick()
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "completed")
+
+    def test_pending_older_power_reserves_overlap_next_minute(self):
+        self.config["scheduler"]["schedules"][0]["target"] = "island"
+        self.config["players"]["warnings_seconds"] = [120]
+        self.add_schedule("second", "start", "island")
+        self.config["scheduler"]["schedules"][1]["time"] = "05:01"
+        self.scheduler.tick()
+        self.now += 60
+        self.scheduler.tick()
+        self.assertEqual(self.scheduler.history["second:2026-12-26:05:01"]["status"], "skipped")
+        self.assertEqual(self.scheduler.history["job:2026-12-26:05:00"]["status"], "countdown")
+
     def test_explicit_force_after_deadline(self):
         self.config["players"]["force_after_deadline"] = True
         self.api.players["island"] = b"0. Player, 123"

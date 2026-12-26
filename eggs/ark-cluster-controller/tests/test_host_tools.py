@@ -221,6 +221,22 @@ class HostTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_config(config)
 
+    def test_restore_guard_sends_explicit_user_agent(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, *a): return b'{"attributes":{"current_state":"offline"}}'
+        class Opener:
+            def open(self, request, timeout):
+                self.agent = request.get_header("User-agent")
+                return Response()
+        guard = object.__new__(OfflineGuard)
+        guard.base = "https://panel.example.invalid"
+        guard.token = "test-key"
+        guard.opener = Opener()
+        self.assertEqual(guard.request(UUID1, "/resources")["current_state"], "offline")
+        self.assertEqual(guard.opener.agent, "CoyWorks-ARK-Host-Restore/1.0")
+
     def test_guard_checks_all_peers(self):
         key = self.root / "panel.key"
         key.write_text("test-key")

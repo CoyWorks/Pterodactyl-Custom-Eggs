@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4-dev — Scheduler and Discord reliability
+
+- Claim all schedules matching a single sampled minute before executing any operation; independently track power intent changes per target map.
+- Serialize due operations. Older pending power claims take precedence; within a due batch the first configured overlapping power job wins, and later overlapping jobs are explicitly skipped.
+- Identify Controller, Discord and host HTTP clients with explicit User-Agent headers.
+- Reject new Discord notifications during shutdown and drain accepted messages for at most five seconds; emit a `shutdown_failed` event for incomplete game shutdowns.
+- Live Discord delivery and actual scheduled maintenance remain staging acceptance tests.
+
 ## 0.3.3-dev — Safe maintenance recovery
 
 - Retry offline state polling until the stop deadline; aborted restarts explicitly report possibly offline maps and retain online restart intent for affected maps.
