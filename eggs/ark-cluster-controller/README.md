@@ -4,6 +4,8 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 
 ## Features
 
+- Add, edit, disable and remove local map entries, and manage named groups from the console.
+- Validate and reload configuration without power operations; keep a previous configuration file.
 - Start and gracefully stop multiple game servers from one console.
 - Restart selected servers as a group, waiting for all selected servers to reach offline before starting them again.
 - Send an explicit save command to every selected running server before issuing any new stop signal.

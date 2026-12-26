@@ -4,7 +4,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 
 | Command | Behavior |
 | --- | --- |
-| status | Read current Pterodactyl states for all maps. |
+| status | Read current Pterodactyl states for all maps, including disabled ones. |
 | status island | Read one map's state. |
 | save all | Send each running server its configured save command. |
 | save ragnarok | Send one server its save command. |
@@ -15,6 +15,28 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all | Run the complete stop workflow, then start all selected maps only if it succeeded. |
 | restart island | Save, stop and start one map. |
 | help | Show commands and configured aliases. |
+
+Power and save actions accept a map alias, named group, or `all` and exclude disabled maps. An explicit action against a disabled map is rejected. Status includes disabled maps. No roster or group command stops or starts a game.
+
+## Cluster management
+
+| Command | Behavior |
+| --- | --- |
+| map list | Show aliases, IDs, enabled status and Pterodactyl state. |
+| map add aberration fedcba98 | Verify API access and add a map. Example ID only. |
+| map edit aberration id=abcdef01 | Change a map's ID after validating access. |
+| map edit aberration query_host=ark.example.invalid query_port=27017 | Store optional future query endpoint metadata. |
+| map edit aberration save_command="SaveWorld" | Set the save command. Quote values containing spaces. |
+| map disable aberration | Exclude from game actions without stopping it. |
+| map enable aberration | Verify API access and include it in game actions again. |
+| map remove aberration | Remove only the local entry; first remove group references. |
+| group list | List configured groups. |
+| group set adventure island ragnarok | Create or replace a named group. |
+| group remove adventure | Remove the group without touching maps. |
+| stop adventure | Use the normal safe stop workflow for enabled maps in the group. |
+| config reload | Validate and activate manually edited configuration without power operations. |
+
+Map options are `id`, `save_command`, `query_host`, `query_port`, `rcon_host`, and `rcon_port`. To clear an endpoint, set both its fields to `-`. Credentials must not be provided as map options. Read-only mode still allows roster configuration; it continues to block every game mutation.
 
 ## Pterodactyl power buttons
 

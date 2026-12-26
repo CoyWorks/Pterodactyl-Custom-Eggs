@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0-dev — Cluster management
+
+- Runtime map roster and named groups; per-map enable/disable.
+- Validated Client API access for new/changed/enabled maps, without power signals.
+- Serialized operations and configuration changes, atomic config writes and last-active configuration backup.
+- Non-disruptive configuration reload, backwards-compatible with v0.1.0.
+- Optional endpoint metadata for future health/player monitoring (no probes or RCON yet).
+
 ## 0.1.0 — 2026-12-26
 
 - Initial generalized private preview of the ARK cluster controller Egg.

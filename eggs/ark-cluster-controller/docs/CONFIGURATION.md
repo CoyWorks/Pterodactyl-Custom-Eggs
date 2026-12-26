@@ -8,12 +8,21 @@ The controller reads two files next to `controller.py` at startup.
 | Setting | Default | Description |
 | --- | --- | --- |
 | panel_url | Required | HTTPS panel origin, no embedded credentials, query or path. |
-| enabled | false | Gates all mutations. Status is available in test mode. |
+| enabled | false | Gates game mutations. Status and local roster editing are available in test mode. |
 | autostart | true | Start managed offline servers when the controller starts in live mode, unless a prior incomplete shutdown blocked it. |
 | save_wait_seconds | 15 | 1–120 seconds after all save commands are accepted, before sending stop signals. |
 | stop_timeout_seconds | 180 | 15–900 seconds to confirm a target server is offline. |
 | max_parallel | 4 | 1–20 concurrent per-server requests. |
-| servers | Required | Mapping of unique lowercase aliases to objects with an eight-character Pterodactyl identifier and non-empty single-line save_command (default saveworld). |
+| servers | Required | Mapping of unique lowercase aliases to objects with an eight-character Pterodactyl identifier and optional non-empty single-line save_command (default saveworld). |
+| groups | {} | Named lists of existing aliases. Names must not collide with maps or all. |
+
+Each map optionally has `enabled` (defaults to true for v0.1 configurations). Disabled maps remain visible to status but are excluded from all game actions, including controller autostart and shutdown. Changing a roster entry never sends a power or game command. Optional `query_host` + `query_port` and `rcon_host` + `rcon_port` pairs store metadata only; monitoring and RCON are not implemented yet. Place no secrets in these fields.
+
+## Runtime configuration
+
+Use the [console commands](COMMANDS.md) to edit the map roster or groups. New or newly enabled servers are checked via the Client API resource endpoint; this confirms resource access, not game readiness or write permissions. A failed check rejects the edit. Disabling/removing an existing map does not require it to be reachable. Before removing a map, remove it from any named groups.
+
+Console edits use atomic replacement and store the last active configuration in `controller.json.previous`. This backup is configuration only, not a world backup. Changes wait for any active cluster operation to finish. Run one controller process per configuration file; do not edit the file concurrently with console management. If the file changed on disk, console writes refuse to overwrite it until a valid `config reload`. Invalid reloads retain the running configuration. Restore the previous file manually if necessary, then reload. Reload does not start/stop maps or run autostart. Changing panel_url requires a controlled controller restart/reconfiguration, not live reload.
 
 For ARK the command is `saveworld`. For another game, use a command supported by its console and independently verify that game's save and stop semantics. The controller does not translate console commands.
 

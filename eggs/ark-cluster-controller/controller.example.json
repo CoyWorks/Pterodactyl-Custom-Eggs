@@ -8,11 +8,19 @@
   "servers": {
     "island": {
       "id": "01234567",
-      "save_command": "saveworld"
+      "save_command": "saveworld",
+      "enabled": true
     },
     "ragnarok": {
       "id": "89abcdef",
-      "save_command": "saveworld"
+      "save_command": "saveworld",
+      "enabled": true
     }
+  },
+  "groups": {
+    "cluster": [
+      "island",
+      "ragnarok"
+    ]
   }
 }

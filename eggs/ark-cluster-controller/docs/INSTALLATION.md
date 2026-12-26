@@ -49,3 +49,7 @@ Use the actual Wings data directory if customized. Do not grant the service acco
 5. On non-production servers, test `save all`, `stop all`, `start all`, `restart all`, and the top-level Panel Stop and Restart buttons. Verify Wings' stop timeout is long enough for the pre-save delay and actual target shutdown.
 
 Do not enable on an active production cluster until these behaviors have been verified.
+
+## Upgrade from 0.1.0
+
+Back up the controller's existing source, configuration and key securely before upgrading. Keep `controller.json` and `api.key` on the existing instance; the old map entries are enabled by default. Import the updated Egg and follow your panel's supported reinstall/update procedure only during a maintenance window: stopping a live controller can stop managed maps. Alternatively a trusted administrator can replace `controller.py` while the controller is offline. Verify the roster with `map list` and `group list` in read-only mode first. No runtime roster edit requires reimporting the Egg.
