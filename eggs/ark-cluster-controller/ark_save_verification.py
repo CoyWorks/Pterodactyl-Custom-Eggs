@@ -4,6 +4,7 @@ import datetime as dt
 import pathlib
 import re
 import threading
+from ark_integrations import TransientMetadataError
 
 DEFAULTS = {"enabled": False, "method": "pterodactyl", "file": None,
             "timeout_seconds": 120, "poll_interval_seconds": 2, "stable_seconds": 5}
@@ -61,8 +62,10 @@ def panel_stamp(response, filename):
     matches = [entry["attributes"] for entry in response["data"]
                if isinstance(entry, dict) and isinstance(entry.get("attributes"), dict)
                and entry["attributes"].get("name") == filename]
+    if not matches:
+        raise TransientMetadataError("Exact active world file temporarily missing")
     if len(matches) != 1:
-        raise ValueError("Exact active world file missing or ambiguous")
+        raise ValueError("Exact active world file ambiguous")
     row = matches[0]
     if row.get("is_file") is not True or row.get("is_symlink") is not False:
         raise ValueError("Active world must be a regular non-symlink file")
@@ -124,7 +127,15 @@ class SaveVerifier:
             latest_mtime = baseline["mtime_ns"]
             while self.ctl.clock() < deadline:
                 remaining = deadline - self.ctl.clock()
-                stamp = self.sample(name, spec, settings, min(15, remaining))
+                try:
+                    stamp = self.sample(name, spec, settings, min(15, remaining))
+                except (TransientMetadataError, TimeoutError, ConnectionError):
+                    candidate, first_seen = None, None
+                    self.ctl.say(f"{name}: World metadata temporarily unavailable; retrying.")
+                    remaining = deadline - self.ctl.clock()
+                    if remaining > 0:
+                        self.ctl.sleep(min(settings["poll_interval_seconds"], remaining))
+                    continue
                 now = self.ctl.clock()
                 if now >= deadline:
                     break

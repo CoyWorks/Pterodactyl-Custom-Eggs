@@ -286,6 +286,8 @@ class Bridge:
             # Exception classes are useful for diagnostics without exposing paths, keys or player IDs.
             print(f"Backup bridge request failed ({type(exc).__name__})", file=sys.stderr, flush=True)
             result = {"id": ident, "ok": False, "reason": "request rejected or snapshot failed"}
+            if payload.get("action") == "world_stat" and isinstance(exc, FileNotFoundError):
+                result["retryable"] = True
         spool_write(response, (json.dumps(envelope(result, self.secret)) + "\n").encode())
         try:
             path.unlink(missing_ok=True)

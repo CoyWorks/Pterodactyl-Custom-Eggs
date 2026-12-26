@@ -11,7 +11,7 @@ import urllib.error
 from unittest.mock import patch
 
 from test_controller import CONFIG, FakeApi, module
-from ark_integrations import BackupClient, DiscordNotifier, envelope, verify_envelope, spool_write
+from ark_integrations import BackupClient, DiscordNotifier, envelope, verify_envelope, spool_write, TransientMetadataError
 
 PATH = pathlib.Path(__file__).resolve().parents[1] / "backup" / "backup_bridge.py"
 spec = importlib.util.spec_from_file_location("backup_bridge", PATH)
@@ -100,6 +100,13 @@ class IntegrationTests(unittest.TestCase):
             self.assertNotIn("path", stat)
             with self.assertRaises(RuntimeError):
                 client.world_stat("unknown", timeout=5)
+            (self.source / "TheIsland.ark").unlink()
+            with self.assertRaises(TransientMetadataError):
+                client.world_stat("island", timeout=5)
+            (self.source / "TheIsland.ark").mkdir()
+            with self.assertRaises(RuntimeError) as error:
+                client.world_stat("island", timeout=5)
+            self.assertNotIsInstance(error.exception, TransientMetadataError)
 
     def test_world_stat_rejects_noncanonical_scope(self):
         request = dict(self.payload, action="world_stat", include_cluster=True)

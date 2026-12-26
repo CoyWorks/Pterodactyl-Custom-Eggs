@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3-dev — Safe maintenance recovery
+
+- Retry offline state polling until the stop deadline; aborted restarts explicitly report possibly offline maps and retain online restart intent for affected maps.
+- Retry temporary post-RCON metadata observations without accepting an interrupted stability window; identity, authentication and timestamp regressions still fail closed.
+- Repeat confirmed SaveWorld after pre-stop backup attempts; a failed final save blocks all new stop signals.
+- Coordinated restarts require a full-roster offline archive, including disabled and unselected offline maps without powering them on. Refuse before stopping when any unselected map is not confirmed offline.
+- Staging acceptance on real ASE eggs and both verification backends remains required.
+
 ## Host backup tools (development)
 
 - Generalized legacy-compatible independent map/transfer watchers with configurable retention, source verification and SHA-256 sidecars.

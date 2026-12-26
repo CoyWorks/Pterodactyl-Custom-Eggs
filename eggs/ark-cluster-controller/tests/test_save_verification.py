@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from test_controller import CONFIG, FakeApi, module
+from ark_integrations import TransientMetadataError
 from ark_save_verification import panel_stamp, timestamp_ns, verification_settings, is_fresh
 
 
@@ -34,7 +35,10 @@ class VerificationTests(unittest.TestCase):
         self.calls = []
         def read(sid, directory, *, timeout):
             self.calls.append((sid, directory, timeout))
-            return self.metadata.pop(0) if len(self.metadata) > 1 else self.metadata[0]
+            value = self.metadata.pop(0) if len(self.metadata) > 1 else self.metadata[0]
+            if isinstance(value, Exception):
+                raise value
+            return value
         self.api.list_files = read
         self.ctl = module.Controller(self.config, self.api, rcon=self.api, log=self.logs.append,
                                      sleep=lambda n: setattr(self, "now", self.now + n),
@@ -81,6 +85,41 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse(self.ctl.run_target("stop", "island"))
         self.assertEqual([x[0] for x in self.api.events], ["save"])
 
+    def test_panel_transient_error_restarts_stability_window(self):
+        self.metadata = [listing(OLD), listing(NEW), TransientMetadataError("502"),
+                         {"data": []}, listing(NEW)]
+        self.assertTrue(self.ctl.run_target("save", "island"))
+        self.assertEqual(self.now, 5)
+        self.assertTrue(any("SAVE VERIFIED" in line for line in self.logs))
+
+    def test_panel_integrity_failure_is_immediate(self):
+        self.metadata = [listing(OLD), listing(NEW, is_symlink=True)]
+        self.assertFalse(self.ctl.run_target("stop", "island"))
+        self.assertEqual(self.now, 0)
+
+    def test_bridge_transient_and_integrity_errors(self):
+        self.config["backup"] = {"enabled": True}
+        self.config["servers"]["island"]["save_verification"]["method"] = "bridge"
+        def row(mtime, sid="01234567"):
+            return {"server_id": sid, "world_file": "TheIsland.ark",
+                    "stamp": {"mtime_ns": mtime, "size": 20, "inode": 1, "ctime_ns": mtime}}
+        values = [row(10), row(20), TransientMetadataError("missing"), row(20)]
+        def sample(*a, **k):
+            value = values.pop(0) if len(values) > 1 else values[0]
+            if isinstance(value, Exception):
+                raise value
+            return value
+        self.ctl.backup.world_stat = sample
+        self.assertTrue(self.ctl.run_target("save", "island"))
+        self.assertEqual(self.now, 4)
+        values[:] = [row(20), row(30, "89abcdef")]
+        self.assertFalse(self.ctl.run_target("stop", "island"))
+        self.assertEqual(self.now, 4)
+        values[:] = [row(20), TransientMetadataError("missing")]
+        self.assertFalse(self.ctl.run_target("stop", "island"))
+        self.assertEqual(self.now, 14)
+        self.assertNotIn("stop", [e[0] for e in self.api.events])
+
     def test_same_timestamp_size_change_not_fresh(self):
         self.metadata = [listing(OLD), listing(OLD, size=2048)]
         self.assertFalse(self.ctl.run_target("save", "island"))
@@ -95,6 +134,7 @@ class VerificationTests(unittest.TestCase):
 
     def test_backup_uses_observed_file_timestamp(self):
         self.config["backup"] = {"enabled": True, "policy": "required"}
+        self.metadata = [listing(OLD), listing(NEW), listing(NEW), listing(NEW), listing(NEW), listing(NEWER)]
         with patch.object(self.ctl.backup, "snapshot", return_value=True) as snapshot:
             self.assertTrue(self.ctl.run_target("stop", "island"))
         self.assertEqual(snapshot.call_args.kwargs["fresh_after"]["island"], timestamp_ns(NEW) / 10**9)
@@ -129,7 +169,7 @@ class MetadataTests(unittest.TestCase):
         for data in (listing(OLD, is_symlink=True), listing(OLD, size=0),
                      listing("2026-12-26T14:00:00"), listing(OLD, size=True),
                      {"data": []}, {"data": listing(OLD)["data"] * 2}):
-            with self.assertRaises((ValueError, TypeError)):
+            with self.assertRaises((ValueError, TypeError, TransientMetadataError)):
                 panel_stamp(data, "TheIsland.ark")
 
     def test_validate_paths_and_config(self):
