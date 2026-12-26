@@ -4,6 +4,10 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 
 ## Features
 
+- Opt-in player-aware stop/restart and scheduled operations with a persistent execution journal.
+- Optional authenticated backup bridge with verified restore points and coordinated offline snapshots.
+- Optional outbound Discord notifications for health, maintenance and backup events.
+
 - Optional read-only health monitoring: container resources, ARK query reachability, debounced health events.
 - Add, edit, disable and remove local map entries, and manage named groups from the console.
 - Validate and reload configuration without power operations; keep a previous configuration file.
@@ -20,6 +24,9 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - [Importable Egg JSON](egg-ark-cluster-controller.json)
 - [Direct RCON saves and migration](docs/RCON.md)
 - [Installation](docs/INSTALLATION.md)
+- [Player awareness and scheduled maintenance](docs/MAINTENANCE.md)
+- [Backup bridge and restore points](docs/BACKUP.md)
+- [Discord notifications](docs/DISCORD.md)
 - [Health monitoring](docs/HEALTH.md)
 - [Configuration and security](docs/CONFIGURATION.md)
 - [Console commands](docs/COMMANDS.md)

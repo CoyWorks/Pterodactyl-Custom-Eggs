@@ -1,0 +1,362 @@
+"""Player-aware maintenance and persistent calendar scheduler for ARK SE."""
+import datetime as dt
+import json
+import pathlib
+import re
+import threading
+import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+ACTIONS = ("start", "stop", "restart", "save", "backup")
+DISRUPTIVE = ("stop", "restart")
+PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
+                   "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10,
+                   "warnings_seconds": [300, 60, 10]}
+
+
+def player_settings(config):
+    raw = config.get("players", {})
+    if not isinstance(raw, dict) or set(raw) - set(PLAYER_DEFAULTS):
+        raise ValueError("Invalid players configuration")
+    value = {**PLAYER_DEFAULTS, **raw}
+    for key in ("enabled", "force_after_deadline"):
+        if type(value[key]) is not bool:
+            raise ValueError(f"players.{key} must be boolean")
+    if value["policy"] not in ("defer", "skip"):
+        raise ValueError("players.policy must be defer or skip")
+    for key, low, high in (("max_defer_seconds", 0, 86400), ("timeout_seconds", 1, 30), ("probe_interval_seconds", 1, 60)):
+        if type(value[key]) is not int or not low <= value[key] <= high:
+            raise ValueError(f"Invalid players.{key}")
+    warnings = value["warnings_seconds"]
+    if (not isinstance(warnings, list) or len(warnings) > 10 or
+            any(type(n) is not int or not 1 <= n <= 3600 for n in warnings) or len(set(warnings)) != len(warnings)):
+        raise ValueError("players.warnings_seconds must contain distinct positive seconds (max 3600)")
+    return value
+
+
+def timezone(name):
+    if name in ("UTC", "Etc/UTC"):
+        return dt.timezone.utc
+    return ZoneInfo(name)
+
+
+def schedule_settings(config):
+    raw = config.get("scheduler", {})
+    if not isinstance(raw, dict) or set(raw) - {"enabled", "schedules"}:
+        raise ValueError("Invalid scheduler configuration")
+    enabled = raw.get("enabled", False)
+    schedules = raw.get("schedules", [])
+    if type(enabled) is not bool or not isinstance(schedules, list) or len(schedules) > 100:
+        raise ValueError("Invalid scheduler enabled/schedules")
+    ids = set()
+    targets = {"all", *config["servers"], *config.get("groups", {})}
+    for item in schedules:
+        if not isinstance(item, dict) or set(item) - {"name", "action", "target", "time", "timezone", "days", "enabled"}:
+            raise ValueError("Invalid schedule")
+        name = item.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_-]+", name) or name in ids:
+            raise ValueError("Invalid or duplicate schedule name")
+        ids.add(name)
+        if item.get("action") not in ACTIONS or not isinstance(item.get("target"), str) or item["target"] not in targets:
+            raise ValueError(f"{name}: invalid action or target")
+        if not isinstance(item.get("time"), str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", item["time"]):
+            raise ValueError(f"{name}: time must be HH:MM")
+        days = item.get("days")
+        if (not isinstance(days, list) or not days or any(type(x) is not int or not 1 <= x <= 7 for x in days)
+                or len(set(days)) != len(days)):
+            raise ValueError(f"{name}: days must be unique ISO weekdays (1=Monday)")
+        if type(item.get("enabled", True)) is not bool:
+            raise ValueError(f"{name}: enabled must be boolean")
+        try:
+            timezone(item["timezone"])
+        except (KeyError, TypeError, ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"{name}: invalid IANA timezone; install timezone data") from None
+    return {"enabled": enabled, "schedules": schedules}
+
+
+def count_players(reply):
+    """Only explicit ASE empty response is zero. Anything ambiguous is unknown.
+
+    Populated responses may be truncated/multipart; a recognized line still
+    establishes presence (the count is a lower bound, not an exact census).
+    """
+    if not isinstance(reply, bytes):
+        return None
+    try:
+        text = reply.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return None
+    if text.casefold() == "no players connected":
+        return 0
+    lines = text.splitlines()
+    if lines and all(re.fullmatch(r"\s*\d+\.\s+.+,\s*[^,\r\n]+\s*", line) for line in lines):
+        return len(lines)
+    return None
+
+
+class PlayerAwareness:
+    def __init__(self, ctl):
+        self.ctl = ctl
+
+    def observe(self, names):
+        settings = player_settings(self.ctl.config)
+        def one(name):
+            state = self.ctl.state(name)
+            if state == "offline":
+                return 0
+            if state != "running":
+                return None
+            try:
+                reply = self.ctl.rcon.list_players(name, self.ctl.servers[name], timeout=settings["timeout_seconds"])
+                return count_players(reply)
+            except Exception:
+                return None
+        ok, values = self.ctl.parallel(one, names)
+        return {name: values.get(name) for name in names}
+
+    def allow(self, names, *, forced=False):
+        if not player_settings(self.ctl.config)["enabled"] or forced:
+            return True
+        values = self.observe(names)
+        if any(value != 0 for value in values.values()):
+            self.ctl.say("Maintenance blocked: players present or player state unknown.")
+            self.ctl.emit("maintenance_blocked", maps=list(names), reason="players present or unknown")
+            return False
+        return True
+
+    def show(self, target):
+        with self.ctl.lock:
+            names = self.ctl.selected(target)
+            for name, count in self.observe(names).items():
+                detail = "unknown" if count is None else ("empty" if count == 0 else f"at least {count} player(s)")
+                self.ctl.say(f"{name}: {detail}")
+
+    def warn(self, names, seconds):
+        # Broadcast text is fixed and contains no player-identifying data.
+        def one(name):
+            state = self.ctl.state(name)
+            if state == "running":
+                self.ctl.rcon.broadcast(name, self.ctl.servers[name], seconds,
+                                        timeout=player_settings(self.ctl.config)["timeout_seconds"])
+        ok, _ = self.ctl.parallel(one, names)
+        self.ctl.emit("maintenance_warning", maps=list(names), seconds=seconds, broadcast_ok=ok)
+        return ok
+
+
+def next_run(item, now):
+    """First occurrence only on repeated DST minutes; nonexistent minutes skipped."""
+    zone = timezone(item["timezone"])
+    local = now.astimezone(zone)
+    hh, mm = map(int, item["time"].split(":"))
+    for offset in range(9):
+        day = local.date() + dt.timedelta(days=offset)
+        if day.isoweekday() not in item["days"]:
+            continue
+        proposed = dt.datetime.combine(day, dt.time(hh, mm), tzinfo=zone).replace(fold=0)
+        roundtrip = proposed.astimezone(dt.timezone.utc).astimezone(zone)
+        if roundtrip.replace(tzinfo=None) != proposed.replace(tzinfo=None):
+            continue
+        if proposed.timestamp() > now.timestamp():
+            return proposed
+    return None
+
+
+class Scheduler:
+    """One loop, one shared controller operation lock, durable occurrence claims."""
+    def __init__(self, ctl, path, atomic_write, *, wall=time.time):
+        self.ctl, self.path, self.atomic_write, self.wall = ctl, pathlib.Path(path), atomic_write, wall
+        self.pending = {}
+        self.history = {}
+        self.failed = False
+        self.stop_event = threading.Event()
+        self.thread = None
+        try:
+            if self.path.exists():
+                data = json.loads(self.path.read_text())
+                if (not isinstance(data, dict) or data.get("version") != 1
+                        or not isinstance(data.get("history"), dict)
+                        or any(not isinstance(k, str) or not isinstance(v, dict) or
+                               type(v.get("at")) not in (int, float) or
+                               v.get("status") not in ("claimed", "deferred", "countdown", "completed", "failed", "skipped")
+                               for k, v in data["history"].items())):
+                    raise ValueError("invalid scheduler journal")
+                self.history = data["history"]
+                for value in self.history.values():
+                    if value["status"] in ("claimed", "deferred", "countdown"):
+                        value.update(status="skipped", reason="controller restarted; no replay")
+                self.persist()
+        except (OSError, ValueError, TypeError):
+            self.failed = True
+            ctl.say("Scheduler disabled: journal unreadable; review before enabling.")
+
+    def persist(self):
+        # Keep a rolling 45-day journal, including current-minute claims.
+        cutoff = self.wall() - 45 * 86400
+        self.history = {k: v for k, v in self.history.items() if v["at"] >= cutoff}
+        self.atomic_write(self.path, (json.dumps({"version": 1, "history": self.history}, sort_keys=True) + "\n").encode())
+
+    def mark(self, key, status, reason, **extra):
+        previous = self.history.get(key, {})
+        self.history[key] = {**previous, **extra, "at": self.wall(), "status": status, "reason": reason}
+        try:
+            self.persist()
+        except OSError:
+            self.failed = True
+            self.ctl.say("Scheduler disabled: cannot persist journal.")
+            return False
+        if previous.get("status") != status:
+            self.ctl.emit("schedule_" + status, schedule=extra.get("schedule", previous.get("schedule", "")),
+                          reason=reason, maps=extra.get("maps", previous.get("maps", [])))
+        return True
+
+    def start(self):
+        self.thread = threading.Thread(target=self.loop, name="ark-scheduler", daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stop_event.set()
+        if self.thread:
+            self.thread.join(timeout=1)
+
+    def loop(self):
+        while not self.stop_event.is_set():
+            try:
+                self.tick()
+            except Exception:
+                self.ctl.say("Scheduler cycle failed; no automatic retry of claimed jobs.")
+            self.stop_event.wait(1)
+
+    def tick(self):
+        if self.failed or self.stop_event.is_set() or not self.ctl.lock.acquire(blocking=False):
+            return
+        try:
+            settings = schedule_settings(self.ctl.config)
+            if not settings["enabled"] or not self.ctl.enabled:
+                for key in list(self.pending):
+                    self.mark(key, "skipped", "scheduler or live mode disabled")
+                    self.pending.pop(key, None)
+                return
+            now = self.wall()
+            schedules = {s["name"]: s for s in settings["schedules"] if s.get("enabled", True)}
+            for key, job in list(self.pending.items()):
+                if schedules.get(job["schedule"]["name"]) != job["schedule"]:
+                    self.mark(key, "skipped", "schedule changed or disabled")
+                    self.pending.pop(key, None)
+                    continue
+                if player_settings(self.ctl.config) != job["policy"]:
+                    self.mark(key, "skipped", "player policy changed")
+                    self.pending.pop(key, None)
+                    continue
+                self.advance(key, job, self.wall())
+                if self.failed or self.stop_event.is_set():
+                    return
+            for item in schedules.values():
+                now = self.wall()
+                current = dt.datetime.fromtimestamp(now, timezone(item["timezone"]))
+                # Do not replay missed minutes or the second fold of a repeated hour.
+                if current.fold or current.isoweekday() not in item["days"] or current.strftime("%H:%M") != item["time"]:
+                    continue
+                key = f"{item['name']}:{current.date().isoformat()}:{item['time']}"
+                if key in self.history:
+                    continue
+                names = self.ctl.selected(item["target"])
+                if not self.mark(key, "claimed", "schedule due", schedule=item["name"], maps=names):
+                    return
+                if item["action"] in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
+                    self.mark(key, "skipped", "player awareness must be enabled for scheduled stop/restart")
+                    continue
+                if item["action"] == "restart":
+                    try:
+                        states = {name: self.ctl.state(name) for name in names}
+                    except Exception:
+                        self.mark(key, "failed", "could not establish restart targets")
+                        continue
+                    if any(state not in ("offline", "running") for state in states.values()):
+                        self.mark(key, "skipped", "restart target transitioning")
+                        continue
+                    names = [name for name in names if states[name] == "running"]
+                if not names:
+                    self.mark(key, "skipped", "no eligible maps")
+                    continue
+                job = {"schedule": item.copy(), "names": names, "ids": {n: self.ctl.sid(n) for n in names},
+                       "deadline": now + player_settings(self.ctl.config)["max_defer_seconds"], "countdown": None,
+                       "warned": set(), "policy": player_settings(self.ctl.config)}
+                self.pending[key] = job
+                self.advance(key, job, now)
+                if self.failed or self.stop_event.is_set():
+                    return
+        finally:
+            self.ctl.lock.release()
+
+    def advance(self, key, job, now):
+        names, item = job["names"], job["schedule"]
+        def finish(status, reason):
+            self.mark(key, status, reason)
+            self.pending.pop(key, None)
+        if any(n not in self.ctl.servers or not self.ctl.servers[n].get("enabled", True)
+               or self.ctl.sid(n) != job["ids"][n] for n in names):
+            finish("skipped", "target roster changed")
+            return
+        forced = False
+        if item["action"] in DISRUPTIVE:
+            settings = player_settings(self.ctl.config)
+            if not settings["enabled"]:
+                finish("skipped", "player awareness disabled")
+                return
+            if now < job.get("next_probe", 0) and (job["countdown"] is None or now < job["countdown"]):
+                present = job.get("present", True)
+            else:
+                present = any(value != 0 for value in self.ctl.players.observe(names).values())
+                job["present"] = present
+                job["next_probe"] = now + settings["probe_interval_seconds"]
+            forced = present and now >= job["deadline"] and settings["force_after_deadline"]
+            if present and not forced:
+                if settings["policy"] == "skip" or now >= job["deadline"]:
+                    finish("skipped", "players present or unknown")
+                else:
+                    job["countdown"] = None
+                    job["warned"].clear()
+                    if self.history[key]["status"] != "deferred":
+                        self.mark(key, "deferred", "players present or unknown")
+                return
+            warnings = sorted(settings["warnings_seconds"], reverse=True)
+            if job["countdown"] is None:
+                job["countdown"] = now + (warnings[0] if warnings else 0)
+                if not self.mark(key, "countdown", "forced after deadline" if forced else "maps empty"):
+                    return
+            remaining = max(0, job["countdown"] - now)
+            if remaining > 0:
+                due = [n for n in warnings if remaining <= n and n not in job["warned"]]
+                if due:
+                    # If ticks were delayed, announce remaining time once, not every missed warning.
+                    self.ctl.players.warn(names, max(1, int(remaining)))
+                    job["warned"].update(due)
+                return
+            if item["action"] == "restart":
+                try:
+                    if any(self.ctl.state(n) != "running" for n in names):
+                        finish("skipped", "restart target no longer running")
+                        return
+                except Exception:
+                    finish("failed", "restart state unknown")
+                    return
+        if self.failed or self.stop_event.is_set():
+            return
+        try:
+            ok = self.ctl.run(item["action"], names, force_players=forced)
+        except Exception:
+            ok = False
+        finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
+
+    def show(self, history=False):
+        with self.ctl.lock:
+            if history:
+                for key, value in list(sorted(self.history.items(), key=lambda it: it[1]["at"], reverse=True))[:20]:
+                    self.ctl.say(f"{key}: {value['status']} ({value.get('reason', '')})")
+            else:
+                settings = schedule_settings(self.ctl.config)
+                self.ctl.say(f"Scheduler: {'enabled' if settings['enabled'] and not self.failed else 'disabled'}")
+                now = dt.datetime.fromtimestamp(self.wall(), dt.timezone.utc)
+                for item in settings["schedules"]:
+                    due = next_run(item, now) if item.get("enabled", True) else None
+                    self.ctl.say(f"{item['name']}: {item['action']} {item['target']} | next {due.isoformat() if due else 'disabled'}")

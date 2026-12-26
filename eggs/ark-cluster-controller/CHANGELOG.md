@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-dev — Optional maintenance automation
+
+- Fresh RCON player presence, fail-closed maintenance checks, countdown announcements and explicit player-only override.
+- Calendar schedules with IANA timezone, deferral, durable occurrence claims and history.
+- Authenticated host-side backup bridge, verified independent archives and optional coordinated offline full-roster restart backup.
+- Outbound Discord event delivery, bounded retry and deduplication.
+- All new features opt-in; existing backup watchers are unaffected. Live validation and restore drills remain required.
+
 ## 0.2.0-dev — Health monitoring
 
 - Opt-in read-only resource polling, optional A2S_INFO query with challenge, metrics and cached status.

@@ -15,6 +15,14 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all | Run the complete stop workflow, then start all selected maps only if it succeeded. |
 | restart island | Save, stop and start one map. |
 | health [all/alias/group] | Show cached container health and optional ARK query readiness; see [Health Monitoring](HEALTH.md). |
+| players [all/alias/group] | Fresh RCON player presence; unknown is not empty. |
+| stop all force / restart all force | Override player check only; saves and mandatory backups remain enforced. |
+| schedule list / schedule preview | Show configured schedules and next times. |
+| schedule history | Show recent execution claims and results. |
+| schedule enable NAME / schedule disable NAME | Edit an existing schedule's enabled flag. |
+| backup status | Report recent verified restore points. |
+| backup all/alias/group | Save running maps, then request a host snapshot. |
+| discord test | Queue a test notification for configured destinations. |
 | help | Show commands and configured aliases. |
 
 Power and save actions accept a map alias, named group, or `all` and exclude disabled maps. An explicit action against a disabled map is rejected. Status includes disabled maps. No roster or group command stops or starts a game.
@@ -47,3 +55,5 @@ Map options are `id`, `save_command`, `query_host`, `query_port`, `rcon_host`, a
 - **Kill:** avoid it. Forced termination of the controller does not coordinate shutdown of games.
 
 The pre-stop SaveWorld commands use fresh private-network RCON connections in parallel. Only the matching World Saved response counts as confirmation; disk durability is not independently verified. Any missing or failed confirmation aborts before new stop signals. The controller then waits the configured delay and issues graceful stop signals. If a target is already starting, it refuses the shutdown rather than assume a save was possible. If Pterodactyl forces the controller down before its workflow finishes, inspect the target states and guard before resuming.
+
+See [Maintenance](MAINTENANCE.md), [Backup](BACKUP.md) and [Discord](DISCORD.md) for opt-in settings and safety limitations.
