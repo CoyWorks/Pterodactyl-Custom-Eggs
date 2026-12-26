@@ -1,9 +1,10 @@
 # ARK Cluster Controller
 
-A lightweight Pterodactyl server that operates other servers through the **Client API**. It runs no game server, requires no Docker socket or root privileges and uses only Python's standard library.
+A lightweight Pterodactyl server that operates other servers through the **Client API** and private RCON for verified saves. It runs no game server, requires no Docker socket or root privileges and uses only Python's standard library.
 
 ## Features
 
+- Optional read-only health monitoring: container resources, ARK query reachability, debounced health events.
 - Add, edit, disable and remove local map entries, and manage named groups from the console.
 - Validate and reload configuration without power operations; keep a previous configuration file.
 - Start and gracefully stop multiple game servers from one console.
@@ -19,6 +20,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - [Importable Egg JSON](egg-ark-cluster-controller.json)
 - [Direct RCON saves and migration](docs/RCON.md)
 - [Installation](docs/INSTALLATION.md)
+- [Health monitoring](docs/HEALTH.md)
 - [Configuration and security](docs/CONFIGURATION.md)
 - [Console commands](docs/COMMANDS.md)
 - [Troubleshooting and migration](docs/TROUBLESHOOTING.md)

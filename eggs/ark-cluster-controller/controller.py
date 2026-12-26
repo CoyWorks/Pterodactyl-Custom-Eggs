@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pterodactyl cluster controller. Python 3.12+, standard library only."""
 import concurrent.futures
+import datetime
+import math
 import socket
 import struct
 import copy
@@ -40,7 +42,7 @@ class ApiClient:
         self.key_path = pathlib.Path(key_path)
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def request(self, server_id, endpoint, payload=None):
+    def request(self, server_id, endpoint, payload=None, *, timeout=15):
         token = self.key_path.read_text(encoding="utf-8").strip()
         if not token:
             raise RuntimeError("api.key is empty")
@@ -52,7 +54,7 @@ class ApiClient:
             method="GET" if payload is None else "POST",
         )
         try:
-            with self.opener.open(req, timeout=15) as result:
+            with self.opener.open(req, timeout=timeout) as result:
                 raw = result.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
@@ -60,15 +62,17 @@ class ApiClient:
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"API connection failed: {type(exc).__name__}") from None
 
+    def resources(self, server_id, *, timeout=15):
+        return self.request(server_id, "resources", timeout=timeout)["attributes"]
+
     def state(self, server_id):
-        return self.request(server_id, "resources")["attributes"]["current_state"]
+        return self.resources(server_id)["current_state"]
 
     def power(self, server_id, signal):
         self.request(server_id, "power", {"signal": signal})
 
     def command(self, server_id, command):
         self.request(server_id, "command", {"command": command})
-
 
 
 class RconClient:
@@ -187,6 +191,42 @@ def validate_endpoint(spec, prefix):
             raise ValueError(f"Invalid {prefix}_host")
 
 
+HEALTH_DEFAULTS = {
+    "enabled": False,
+    "poll_interval_seconds": 30,
+    "api_timeout_seconds": 10,
+    "query_timeout_seconds": 3,
+    "startup_grace_seconds": 300,
+    "failure_threshold": 3,
+    "recovery_threshold": 2,
+    "max_backoff_seconds": 120,
+    "stale_after_seconds": 180,
+}
+
+
+def health_settings(data):
+    overrides = data.get("health", {})
+    if not isinstance(overrides, dict) or set(overrides) - set(HEALTH_DEFAULTS):
+        raise ValueError("Invalid health configuration")
+    settings = {**HEALTH_DEFAULTS, **overrides}
+    if type(settings["enabled"]) is not bool:
+        raise ValueError("health.enabled must be a boolean")
+    for key, low, high in (
+        ("poll_interval_seconds", 5, 600), ("api_timeout_seconds", 1, 30),
+        ("query_timeout_seconds", 1, 15), ("startup_grace_seconds", 15, 1800),
+        ("failure_threshold", 1, 20), ("recovery_threshold", 1, 20),
+        ("max_backoff_seconds", 5, 1800), ("stale_after_seconds", 10, 3600),
+    ):
+        value = settings[key]
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"health.{key} must be an integer from {low} to {high}")
+    if settings["max_backoff_seconds"] < settings["poll_interval_seconds"]:
+        raise ValueError("health.max_backoff_seconds must be at least poll_interval_seconds")
+    if settings["stale_after_seconds"] <= settings["max_backoff_seconds"]:
+        raise ValueError("health.stale_after_seconds must exceed max_backoff_seconds")
+    return settings
+
+
 def validate_config(data):
     if not isinstance(data, dict):
         raise ValueError("Configuration must be a JSON object")
@@ -225,6 +265,7 @@ def validate_config(data):
         command = spec.get("save_command", "saveworld")
         if not isinstance(command, str) or not command.strip() or "\n" in command or "\r" in command:
             raise ValueError(f"{name}: save_command must be a non-empty single-line game command")
+    health_settings(data)
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
         raise ValueError("groups must be an object")
@@ -249,6 +290,19 @@ class Controller:
         self.clock = clock
         self.log = log
         self.lock = threading.RLock()
+        self.intent_lock = threading.Lock()
+        self.intents = {}
+        self.intent_version = 0
+
+    def record_intent(self, name, desired):
+        # Worker threads run while the caller owns the operation lock.
+        with self.intent_lock:
+            self.intent_version += 1
+            self.intents[self.sid(name)] = (desired, self.clock())
+
+    def intent_snapshot(self):
+        with self.intent_lock:
+            return self.intent_version, self.intents.copy()
 
     def say(self, message):
         self.log(message)
@@ -292,9 +346,11 @@ class Controller:
             self.wait_offline(name)
             current = self.state(name)
         if current in ("running", "starting"):
+            self.record_intent(name, "online")
             self.say(f"{name}: already {current}")
         elif current == "offline":
             self.api.power(self.sid(name), "start")
+            self.record_intent(name, "online")
             self.say(f"{name}: start accepted (use status to check readiness)")
         else:
             raise RuntimeError(f"Unexpected state: {current}")
@@ -314,14 +370,17 @@ class Controller:
     def stop_after_save(self, name, previous):
         current = self.state(name)
         if current == "offline":
+            self.record_intent(name, "offline")
             self.say(f"{name}: already offline")
             return
         if current == "stopping":
+            self.record_intent(name, "offline")
             self.wait_offline(name)
             return
         if previous != "running" or current != "running":
             raise RuntimeError(f"State changed from {previous} to {current}; refusing unsafe stop")
         self.api.power(self.sid(name), "stop")
+        self.record_intent(name, "offline")
         self.say(f"{name}: graceful stop accepted")
         self.wait_offline(name)
 
@@ -392,6 +451,285 @@ class Controller:
 
 
 
+
+A2S_HEADER = b"\xff\xff\xff\xff"
+A2S_REQUEST = A2S_HEADER + b"TSource Engine Query\x00"
+
+
+def parse_a2s_info(packet):
+    """Parse only the fixed Source info prefix; never report unverified player counts."""
+    if len(packet) < 6 or packet[:5] != A2S_HEADER + b"I":
+        raise ValueError("Unsupported or malformed A2S_INFO reply")
+    pos = 6  # header, message type, protocol version
+    # Name, map, folder, game. Do not retain externally supplied strings.
+    for _ in range(4):
+        pos = packet.index(b"\x00", pos) + 1
+    # App ID (2 bytes), players, max players, bots, type, OS, visibility, VAC.
+    if len(packet) < pos + 9 or b"\x00" not in packet[pos + 9:]:
+        raise ValueError("Truncated A2S_INFO reply")
+    return {"players": packet[pos + 2], "max_players": packet[pos + 3]}
+
+
+def a2s_probe(host, port, timeout, *, clock=time.monotonic):
+    """Bounded single-datagram A2S_INFO, including one challenge exchange.
+
+    Split/compressed replies are deliberately unknown until supported.
+    """
+    deadline = clock() + timeout
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_DGRAM)
+    if not addresses:
+        raise OSError("No query address")
+    family, kind, proto, _, address = addresses[0]
+    with socket.socket(family, kind, proto) as sock:
+        sock.connect(address)
+        def exchange(request):
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise TimeoutError("Query timeout")
+            sock.settimeout(remaining)
+            sock.send(request)
+            return sock.recv(65535)
+        packet = exchange(A2S_REQUEST)
+        if packet[:5] == A2S_HEADER + b"A":
+            if len(packet) != 9:
+                raise ValueError("Malformed A2S challenge")
+            packet = exchange(A2S_REQUEST + packet[5:])
+        return parse_a2s_info(packet)
+
+
+def metric(value):
+    return value if (type(value) is int and value >= 0) or (type(value) is float and math.isfinite(value) and value >= 0) else None
+
+
+class HealthMonitor:
+    """Read-only polling; the controller remains the sole power coordinator."""
+    BAD = {"unknown", "unreachable", "degraded", "unexpected-offline"}
+    GOOD = {"ready", "running-unverified"}
+    NEUTRAL = {"offline", "offline-unclassified", "disabled", "starting", "stopping"}
+
+    def __init__(self, ctl, *, probe=a2s_probe, clock=None, wall=time.time, event=None):
+        self.ctl = ctl
+        self.probe = probe
+        self.clock = clock or ctl.clock
+        self.wall = wall
+        self.event = event or (lambda payload: ctl.say("HEALTH_EVENT " + json.dumps(payload, sort_keys=True)))
+        self.records = {}
+        self.lock = threading.Lock()
+        self.poll_lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.thread = None
+
+    def now_iso(self):
+        return datetime.datetime.fromtimestamp(self.wall(), datetime.timezone.utc).isoformat()
+
+    def start(self):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self.loop, name="ark-health", daemon=True)
+            self.thread.start()
+
+    def close(self):
+        self.stop_event.set()
+        if self.thread:
+            self.thread.join(timeout=1)
+
+    def loop(self):
+        # A low-frequency idle tick lets validated runtime reloads enable/disable monitoring.
+        while not self.stop_event.is_set():
+            try:
+                self.poll_once()
+            except Exception:
+                self.ctl.say("Health monitor cycle failed; retrying.")
+            self.stop_event.wait(1)
+
+    def poll_once(self):
+        if not self.poll_lock.acquire(blocking=False):
+            return
+        try:
+            self._poll_once()
+        finally:
+            self.poll_lock.release()
+
+    def _poll_once(self):
+        # Do not delay a power operation, or hold the lock during network I/O.
+        if not self.ctl.lock.acquire(blocking=False):
+            return
+        try:
+            config = copy.deepcopy(self.ctl.config)
+            intent_version, intents = self.ctl.intent_snapshot()
+        finally:
+            self.ctl.lock.release()
+        settings = health_settings(config)
+        if not settings["enabled"]:
+            with self.lock:
+                self.records.clear()
+            return
+        now = self.clock()
+        with self.lock:
+            self.records = {name: record for name, record in self.records.items()
+                            if name in config["servers"] and record["spec"] == config["servers"][name] and record["settings"] == settings}
+            previous = copy.deepcopy(self.records)
+        for name, spec in config["servers"].items():
+            if self.stop_event.is_set():
+                break
+            before = previous.get(name, {})
+            intent = intents.get(spec["id"])
+            if before.get("intent") == intent and now < before.get("next_poll", 0):
+                continue
+            sample = self.sample(spec, settings, before, intent)
+            if self.stop_event.is_set():
+                return
+            # Discard observations if a roster/power mutation took place in flight.
+            # Commit records under the operation lock; emit events outside it.
+            if not self.ctl.lock.acquire(blocking=False):
+                return
+            try:
+                current_version, _ = self.ctl.intent_snapshot()
+                if self.ctl.config != config or current_version != intent_version:
+                    return
+                with self.lock:
+                    events = self.record(name, spec, settings, before, intent, sample)
+            finally:
+                self.ctl.lock.release()
+            for payload in events:
+                try:
+                    self.event(payload)
+                except Exception:
+                    self.ctl.say("Health event delivery failed.")
+
+    def sample(self, spec, settings, before, intent):
+        now = self.clock()
+        desired, requested = intent or ("unknown", None)
+        out = {"panel_state": "unknown", "expected": desired, "metrics": {}, "query": "not-checked",
+               "last_api_success": before.get("last_api_success"), "observed_since": before.get("observed_since"),
+               "last_known_panel_state": before.get("last_known_panel_state"),
+               "ever_ready": before.get("ever_ready", False), "transition_since": before.get("transition_since", now), "sample_time": now, "sample_at": self.now_iso()}
+        def finish(status, reason):
+            out.update(status=status, reason=reason, sample_time=self.clock(), sample_at=self.now_iso())
+            return out
+        try:
+            attrs = self.ctl.api.resources(spec["id"], timeout=settings["api_timeout_seconds"])
+            if not isinstance(attrs, dict) or attrs.get("current_state") not in STATES:
+                raise ValueError("invalid resource response")
+            state = attrs["current_state"]
+        except Exception:
+            return finish("disabled" if not spec.get("enabled", True) else "unknown", "panel resource query failed")
+        out["panel_state"] = state
+        out["last_known_panel_state"] = state
+        out["last_api_success"] = self.now_iso()
+        resources = attrs.get("resources")
+        if isinstance(resources, dict):
+            out["metrics"] = {key: metric(resources.get(key)) for key in
+                              ("cpu_absolute", "memory_bytes", "disk_bytes", "uptime")}
+        if state in ("starting", "running"):
+            if before.get("last_known_panel_state") not in ("starting", "running") or out["observed_since"] is None or before.get("intent") != intent:
+                out["observed_since"] = now
+                out["ever_ready"] = False
+            else:
+                out["ever_ready"] = before.get("ever_ready", False)
+        else:
+            out["observed_since"] = None
+            out["ever_ready"] = False
+        if not spec.get("enabled", True):
+            return finish("disabled", "map excluded from management")
+        grace = settings["startup_grace_seconds"]
+        intent_age = now - requested if requested is not None else None
+        if state == "offline":
+            if desired == "online":
+                if (intent_age is not None and intent_age < grace
+                        and not (before.get("ever_ready") and before.get("intent") == intent)
+                        and not (before.get("status") == "unexpected-offline" and before.get("intent") == intent)):
+                    return finish("starting", "start requested; waiting for container")
+                return finish("unexpected-offline", "controller expected map online")
+            return finish("offline" if desired == "offline" else "offline-unclassified",
+                          "controller requested offline" if desired == "offline" else "no recorded power intent")
+        if state == "stopping":
+            first = before.get("transition_since", now) if before.get("last_known_panel_state") == "stopping" else now
+            out["transition_since"] = first
+            if now - first >= grace:
+                return finish("degraded", "container has not finished stopping")
+            return finish("stopping", "panel reports stopping")
+        if desired == "offline":
+            if intent_age is not None and intent_age < grace:
+                return finish("stopping", "stop requested; waiting for container")
+            return finish("degraded", "controller expected map offline")
+        if state == "starting":
+            if now - out["observed_since"] >= grace:
+                return finish("degraded", "container startup exceeded grace period")
+            return finish("starting", "panel reports starting")
+        if not spec.get("query_host"):
+            return finish("running-unverified", "game query not configured")
+        try:
+            self.probe(spec["query_host"], spec["query_port"], settings["query_timeout_seconds"])
+        except (OSError, ValueError, TimeoutError):
+            out["query"] = "failed"
+            if not out.get("ever_ready") and now - out["observed_since"] < grace:
+                return finish("starting", "game query pending during startup grace")
+            return finish("unreachable", "container running, game query failed")
+        out["query"] = "responsive"
+        out["ever_ready"] = True
+        return finish("ready", "game query responded")
+
+    def record(self, name, spec, settings, before, intent, sample):
+        status, old = sample["status"], before.get("status")
+        bad = before.get("bad", 0) + 1 if status in self.BAD else 0
+        good = before.get("good", 0) + 1 if status in self.GOOD else 0
+        alarm = before.get("alarm", False)
+        events = []
+        def emit(kind):
+            events.append({"kind": kind, "map": name, "status": status, "previous": old,
+                           "expected": sample["expected"], "reason": sample["reason"], "at": sample["sample_at"]})
+        if status != old:
+            emit("health_state_changed")
+        if bad >= settings["failure_threshold"] and not alarm:
+            alarm = True
+            emit("health_alert")
+        elif alarm and good >= settings["recovery_threshold"]:
+            alarm = False
+            emit("health_recovered")
+        elif alarm and status in ("disabled", "offline"):
+            alarm = False
+            emit("health_alert_suppressed")
+        interval = min(settings["max_backoff_seconds"], settings["poll_interval_seconds"] * (2 ** min(bad, 8))) if bad else settings["poll_interval_seconds"]
+        self.records[name] = {**sample, "spec": copy.deepcopy(spec), "settings": copy.deepcopy(settings), "intent": intent,
+                              "bad": bad, "good": good, "alarm": alarm,
+                              "next_poll": self.clock() + interval}
+        return events
+
+    def status(self, target="all"):
+        with self.ctl.lock:
+            names = self.ctl.selected(target, include_disabled=True)
+            settings = health_settings(self.ctl.config)
+            specs = copy.deepcopy(self.ctl.servers)
+        if not settings["enabled"]:
+            self.ctl.say("Health monitoring disabled; set health.enabled=true and config reload.")
+            return
+        with self.lock:
+            rows = {name: copy.deepcopy(self.records.get(name)) for name in names}
+        counts = {}
+        for name, rec in rows.items():
+            if not rec or rec["spec"] != specs[name] or rec["settings"] != settings:
+                status, detail = "unknown", "no current sample"
+            elif self.clock() - rec["sample_time"] > settings["stale_after_seconds"]:
+                status, detail = "stale", f"last sample {rec['sample_at']}; metrics unavailable"
+            else:
+                status = rec["status"]
+                metrics = rec["metrics"]
+                def display(key, factor=1, suffix=""):
+                    value = metrics.get(key)
+                    return "n/a" if value is None else f"{value/factor:.1f}{suffix}"
+                observed = ("n/a" if rec.get("observed_since") is None or rec["panel_state"] not in ("running", "starting")
+                            else f"{rec['sample_time'] - rec['observed_since']:.0f} s")
+                detail = (f"panel={rec['panel_state']} expected={rec['expected']} query={rec['query']} "
+                          f"CPU={display('cpu_absolute', suffix='%')} RAM={display('memory_bytes', 1048576, ' MiB')} "
+                          f"disk={display('disk_bytes', 1048576, ' MiB')} "
+                          f"uptime={display('uptime', 1000, ' s')} observed-active={observed} "
+                          f"sample={rec['sample_at']} last_api_success={rec['last_api_success'] or 'n/a'} "
+                          f"({rec['reason']})")
+            counts[status] = counts.get(status, 0) + 1
+            self.ctl.say(f"{name}: {status} | {detail}")
+        self.ctl.say("Health summary: " + (", ".join(f"{key}={value}" for key, value in sorted(counts.items())) or "no maps"))
+
+
 def atomic_write(path, data):
     """Replace one file atomically, retaining the old file on write failure."""
     path = pathlib.Path(path)
@@ -451,6 +789,10 @@ class ConfigStore:
         self.ctl.config = candidate
         self.ctl.servers = candidate["servers"]
         self.ctl.enabled = candidate.get("enabled", False)
+        with self.ctl.intent_lock:
+            enabled_ids = {spec["id"] for spec in candidate["servers"].values() if spec.get("enabled", True)}
+            self.ctl.intents = {sid: value for sid, value in self.ctl.intents.items() if sid in enabled_ids}
+            self.ctl.intent_version += 1
         self.raw = raw
 
     def change(self, edit):
@@ -573,13 +915,14 @@ def main():
     api = ApiClient(config["panel_url"], ROOT / "api.key")
     ctl = Controller(config, api, log=lambda message: print(message, flush=True))
     store = ConfigStore(path, ctl, raw)
+    monitor = HealthMonitor(ctl)
     guard = ROOT / ".shutdown-incomplete"
 
     def help_text():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
         ctl.say("Maps: map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
-        ctl.say("      config reload")
+        ctl.say("      config reload | health [all|alias|group]")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON before graceful stop.")
 
     ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
@@ -592,6 +935,7 @@ def main():
         elif ctl.selected("all"):
             ctl.run_target("start", "all")
 
+    monitor.start()
     for line in sys.stdin:
         try:
             parts = shlex.split(line)
@@ -602,6 +946,7 @@ def main():
                 help_text()
                 continue
             if parts == ["shutdown"]:
+                monitor.close()
                 with ctl.lock:
                     if not ctl.enabled:
                         ctl.say("Test mode: no game servers stopped.")
@@ -615,6 +960,11 @@ def main():
                             ctl.say("WARNING: shutdown incomplete; autostart will be blocked until explicit start all.")
                 ctl.say("Controller shutting down.")
                 return
+            if parts[0] == "health":
+                if len(parts) > 2:
+                    raise ValueError("Use health [all|alias|group]")
+                monitor.status(parts[1] if len(parts) == 2 else "all")
+                continue
             if parts[0] in ("map", "group", "config"):
                 store.command(parts)
                 continue
@@ -628,6 +978,7 @@ def main():
                 guard.unlink(missing_ok=True)
         except (ValueError, RuntimeError, OSError) as exc:
             ctl.say(f"ERROR: {exc}")
+    monitor.close()
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ The controller reads configuration and secret files next to `controller.py` at s
 | servers | Required | Mapping of unique lowercase aliases to objects with an eight-character Pterodactyl identifier and optional non-empty single-line save_command (default saveworld). |
 | groups | {} | Named lists of existing aliases. Names must not collide with maps or all. |
 
-Each map optionally has `enabled` (defaults to true for v0.1 configurations). Disabled maps remain visible to status but are excluded from all game actions, including controller autostart and shutdown. Changing a roster entry never sends a power or game command. Optional `query_host` + `query_port` and `rcon_host` + `rcon_port` pairs store endpoint metadata. RCON host/port are required for an enabled, running map to save. Query monitoring is not implemented in this branch. Place no secrets in these fields.
+Each map optionally has `enabled` (defaults to true for v0.1 configurations). Disabled maps remain visible to status but are excluded from all game actions, including controller autostart and shutdown. Changing a roster entry never sends a power or game command. Optional `query_host` + `query_port` and `rcon_host` + `rcon_port` pairs store endpoint metadata. RCON host/port are required for an enabled, running map to save. Health monitoring uses the optional query endpoint when enabled. Place no secrets in these fields.
 
 ## Runtime configuration
 
@@ -39,3 +39,7 @@ TLS verification is left enabled. API redirects are rejected to prevent leaking 
 When the panel sends `shutdown`, live mode creates the marker `.shutdown-incomplete` before the stop sequence. It is removed only after a successful stop sequence. After failure or interruption, the marker blocks automatic start on the next controller launch. Examine the map states and logs, then explicitly issue `start all` when appropriate. A successful explicit start-all clears the marker.
 
 A Pterodactyl container marked running means only the controller process is running. It does not imply game readiness.
+
+## Health monitoring
+
+The optional `health` object enables read-only monitoring and controls intervals, timeouts, thresholds and startup grace. See [Health Monitoring](HEALTH.md) for all settings and query-port requirements. Existing configurations default to monitoring disabled.

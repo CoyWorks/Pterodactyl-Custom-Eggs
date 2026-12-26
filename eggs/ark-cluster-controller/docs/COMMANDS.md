@@ -14,6 +14,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | stop ragnarok | Save and stop only one map. |
 | restart all | Run the complete stop workflow, then start all selected maps only if it succeeded. |
 | restart island | Save, stop and start one map. |
+| health [all/alias/group] | Show cached container health and optional ARK query readiness; see [Health Monitoring](HEALTH.md). |
 | help | Show commands and configured aliases. |
 
 Power and save actions accept a map alias, named group, or `all` and exclude disabled maps. An explicit action against a disabled map is rejected. Status includes disabled maps. No roster or group command stops or starts a game.
@@ -25,7 +26,7 @@ Power and save actions accept a map alias, named group, or `all` and exclude dis
 | map list | Show aliases, IDs, enabled status and Pterodactyl state. |
 | map add aberration fedcba98 | Verify API access and add a map. Example ID only. |
 | map edit aberration id=abcdef01 | Change a map's ID after validating access. |
-| map edit aberration query_host=ark.example.invalid query_port=27017 | Store optional future query endpoint metadata. |
+| map edit aberration query_host=ark.example.invalid query_port=27017 | Configure optional health query endpoint metadata. |
 | map edit aberration save_command="SaveWorld" | Set the save command. Quote values containing spaces. |
 | map disable aberration | Exclude from game actions without stopping it. |
 | map enable aberration | Verify API access and include it in game actions again. |

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-dev — Health monitoring
+
+- Opt-in read-only resource polling, optional A2S_INFO query with challenge, metrics and cached status.
+- In-process power intent, startup grace, stale samples, exponential backoff and debounced structured events.
+- No automatic power recovery, player-based decisions or Discord delivery yet.
+
 ## 0.2.0-dev — Direct RCON save hotfix
 
 - Fresh private-network RCON session per SaveWorld command; require exact positive ARK confirmation.
