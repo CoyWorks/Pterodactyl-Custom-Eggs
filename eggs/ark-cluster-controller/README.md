@@ -27,6 +27,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - [SaveWorld file verification](docs/SAVE_VERIFICATION.md)
 - [Direct RCON saves and migration](docs/RCON.md)
 - [Installation](docs/INSTALLATION.md)
+- [Staging acceptance and release gates](docs/STAGING_ACCEPTANCE.md)
 - [Player awareness and scheduled maintenance](docs/MAINTENANCE.md)
 - [Backup bridge and restore points](docs/BACKUP.md)
 - [Standalone host backup and restore tools](backup/host_tools/README.md)
