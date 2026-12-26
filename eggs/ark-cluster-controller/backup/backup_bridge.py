@@ -157,7 +157,22 @@ class Bridge:
                 points.append(item)
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-        return points
+        return sorted(points, key=lambda item: (item.get("created_at", ""), item["archive"]), reverse=True)
+
+    def status(self):
+        points = self.metadata()
+        scopes = {}
+        for item in points:
+            key = (item["mode"], tuple(item["maps"]), item["include_cluster"])
+            scope = scopes.setdefault(key, {"mode": item["mode"], "maps": item["maps"],
+                                           "include_cluster": item["include_cluster"], "retain": self.keep,
+                                           "verified_count": 0, "latest": None})
+            if item["verified"]:
+                scope["verified_count"] += 1
+                if scope["latest"] is None:
+                    scope["latest"] = item["created_at"]
+        # Bound spool responses even if many distinct map selections exist.
+        return {"restore_points": points[:20], "scopes": list(scopes.values())[:20]}
 
     def snapshot(self, payload):
         names = payload["maps"]
@@ -249,11 +264,13 @@ class Bridge:
             # unconfirmed result, which blocks required maintenance.
             spool_write(response, (json.dumps(envelope({"id": ident, "pending": True}, self.secret)) + "\n").encode())
             if payload["action"] == "status":
-                result = {"restore_points": self.metadata()[:20]}
+                result = self.status()
             else:
                 result = self.snapshot(payload)
             result = {"id": ident, "ok": True, **result}
-        except Exception:
+        except Exception as exc:
+            # Exception classes are useful for diagnostics without exposing paths, keys or player IDs.
+            print(f"Backup bridge request failed ({type(exc).__name__})", file=sys.stderr, flush=True)
             result = {"id": ident, "ok": False, "reason": "request rejected or snapshot failed"}
         spool_write(response, (json.dumps(envelope(result, self.secret)) + "\n").encode())
         try:
@@ -271,7 +288,13 @@ class Bridge:
                         self.process(path)
                     except OSError:
                         pass
-                # Expired durable claims are no longer replayable (request TTL 300s).
+                # Expired inputs and durable claims cannot be replayed (request TTL 300s).
+                for path in (self.spool / "requests").glob("*.json"):
+                    try:
+                        if ID.fullmatch(path.stem) and not path.is_symlink() and self.clock() - path.stat().st_mtime > 86400:
+                            path.unlink()
+                    except OSError:
+                        pass
                 for path in (self.spool / "responses").glob("*.json"):
                     try:
                         if ID.fullmatch(path.stem) and not path.is_symlink() and self.clock() - path.stat().st_mtime > 86400:

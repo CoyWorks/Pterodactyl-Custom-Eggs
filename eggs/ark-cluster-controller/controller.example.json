@@ -50,7 +50,8 @@
       300,
       60,
       10
-    ]
+    ],
+    "max_sample_age_seconds": 15
   },
   "scheduler": {
     "enabled": false,
@@ -89,6 +90,7 @@
     },
     "dedup_seconds": 120,
     "timeout_seconds": 5,
-    "max_retries": 2
+    "max_retries": 2,
+    "min_interval_seconds": 1
   }
 }

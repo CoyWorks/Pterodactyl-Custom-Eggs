@@ -17,3 +17,7 @@ Example `discord` section:
 ```
 
 Add other named destinations and corresponding `discord.NAME.key` files if desired. Event filters accept exact names, prefix wildcards or `*`. Enable health monitoring separately to receive health events. Run `config reload`, then `discord test`; inspect actual delivery to the intended channel. Requests are limited to official HTTPS Discord webhook URLs, without redirects or mentions. Delivery is asynchronous and best-effort with bounded retries/queue and deduplication. Delivery failure never changes game power or save decisions. Pending messages are not durable and can be lost when the controller exits. No notifications are sent by default.
+
+### Filtering, rate limits and rotation
+
+The existing destination event array remains supported. A destination can alternatively be configured with `{"events": ["health_*", "backup_*"], "min_severity": "warning"}`. Severity is info, warning or error; health alerts and failures are errors, deferrals/skips/blocked operations/countdowns are warnings. `min_interval_seconds` sets a per-destination minimum send interval (default 1, range 0–60). HTTP 429 Retry-After is respected: if beyond the bounded delivery window, messages are dropped rather than retrying early. Inspect the controller console for generic delivery failures. To rotate a webhook, replace its protected key file atomically, revoke the old webhook in Discord and run `discord test`; no controller restart is necessary. A disabled destination stops queued delivery when the worker next checks configuration.

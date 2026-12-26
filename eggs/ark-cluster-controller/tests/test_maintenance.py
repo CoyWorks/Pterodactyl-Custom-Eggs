@@ -130,6 +130,63 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(self.ctl.run_target("restart", "all"))
         self.assertEqual(set(self.api.states.values()), {"offline"})
 
+    def test_preview_read_only_with_targets_and_policy(self):
+        before = list(self.api.events)
+        self.scheduler.show()
+        self.assertEqual(self.api.events, before)
+        self.assertFalse(self.path.exists())
+        self.assertTrue(any("timezone=UTC" in line and "island" in line for line in self.logs))
+        self.assertTrue(any("policy=defer" in line for line in self.logs))
+
+    def test_manual_power_intent_cancels_pending_restart(self):
+        self.api.players["island"] = b"0. Player, 123"
+        self.scheduler.tick()
+        self.assertTrue(self.ctl.run_target("start", "island"))
+        self.api.players.clear()
+        self.now += 2
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "skipped")
+
+    def test_group_change_cancels_pending_restart(self):
+        self.config["groups"] = {"cluster": ["island", "ragnarok"]}
+        self.config["scheduler"]["schedules"][0]["target"] = "cluster"
+        self.api.players["island"] = b"0. Player, 123"
+        self.scheduler.tick()
+        self.config["groups"]["cluster"] = ["ragnarok"]
+        self.api.players.clear()
+        self.now += 2
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "skipped")
+
+    def test_stale_presence_refreshes_before_probe_interval(self):
+        self.config["players"].update(probe_interval_seconds=60, max_sample_age_seconds=2, warnings_seconds=[10])
+        self.scheduler.tick()
+        self.api.players["island"] = b"0. Player, 123"
+        self.now += 3
+        self.scheduler.tick()
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "deferred")
+        self.assertEqual(self.api.events, [])
+
+    def test_explicit_force_after_deadline(self):
+        self.config["players"]["force_after_deadline"] = True
+        self.api.players["island"] = b"0. Player, 123"
+        self.scheduler.tick()
+        self.now += 61
+        self.scheduler.tick()
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "completed")
+        self.assertEqual([e[0] for e in self.api.events].count("start"), 2)
+
+    def test_schedule_disable_cancels_pending(self):
+        self.config["players"]["warnings_seconds"] = [5]
+        self.scheduler.tick()
+        self.config["scheduler"]["schedules"][0]["enabled"] = False
+        self.now += 6
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "skipped")
+
     def test_bad_journal_refuses_schedule(self):
         self.path.write_text("{", encoding="utf-8")
         restarted = Scheduler(self.ctl, self.path, module.atomic_write, wall=lambda: self.now)

@@ -46,3 +46,7 @@ Scheduled stop/restart requires player awareness. Restart targets only maps alre
 - `config reload` after editing schedules or policies.
 
 Verify the scheduler and countdown in a staging environment before enabling it in production. Never use force as a routine workaround for unverified RCON.
+
+### Pending jobs and preview
+
+`schedule preview` resolves enabled map aliases and prints the time zone, next run, presence policy, countdown and backup policy without RCON or power requests. Cached presence expires after `max_sample_age_seconds` (default 15); a backwards wall-clock change also causes a new sample. A pending disruptive operation is cancelled if a controller power intent changes (even on another map), its map selection/specification changes or its player/backup policy changes. This conservative policy prevents an old maintenance countdown from following a manual operation. External panel actions remain outside the controller's lock.
