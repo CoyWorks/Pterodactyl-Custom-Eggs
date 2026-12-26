@@ -19,8 +19,10 @@ def build():
         "  cat > controller.json <<'JSON'\n" + config + "JSON\nfi\n"
         "touch .pteroignore\n"
         "grep -Fxq 'api.key' .pteroignore || printf 'api.key\\n' >> .pteroignore\n"
+        "grep -Fxq 'rcon.*.key' .pteroignore || printf 'rcon.*.key\\n' >> .pteroignore\n"
         "chmod 644 controller.py controller.json\n"
         "if [ -e api.key ]; then chmod 600 api.key; fi\n"
+        "for key in rcon.*.key; do if [ -f \"$key\" ]; then chmod 600 \"$key\"; fi; done\n"
         "printf 'Controller installed; edit controller.json and provision api.key separately.\\n'\n"
     )
     return {

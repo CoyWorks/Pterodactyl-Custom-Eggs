@@ -40,6 +40,10 @@ On the Wings host, as an authorized administrator, after substituting your **con
 
 Use the actual Wings data directory if customized. Do not grant the service account file access to other servers. Restrict access to the controller console and files to trusted administrators.
 
+## Provision direct RCON
+
+Before enabling live control, follow [Direct RCON saves](RCON.md) to configure map endpoints and protected key files. Without a verified RCON response the controller refuses to stop a running map. Do not expose RCON to the public internet.
+
 ## Verify and activate
 
 1. Start the controller in read-only mode. Verify the console says READ-ONLY TEST and use `status all`. Both running and offline states are valid; HTTP errors are not.

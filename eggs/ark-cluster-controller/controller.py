@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pterodactyl cluster controller. Python 3.12+, standard library only."""
 import concurrent.futures
+import socket
+import struct
 import copy
 import ipaddress
 import os
@@ -19,6 +21,7 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent
 VERSION = "0.2.0-dev"
 STATES = ("offline", "starting", "running", "stopping")
+RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -67,6 +70,104 @@ class ApiClient:
         self.request(server_id, "command", {"command": command})
 
 
+
+class RconClient:
+    """Fresh, private-network-only Source RCON session for each ASE SaveWorld."""
+    def __init__(self, root, *, clock=time.monotonic):
+        self.root = pathlib.Path(root)
+        self.clock = clock
+
+    @staticmethod
+    def private_address(address):
+        ip = ipaddress.ip_address(address.split("%")[0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return any(ip.version == net.version and ip in net for net in RCON_PRIVATE_NETWORKS)
+
+    def remaining(self, deadline):
+        remaining = deadline - self.clock()
+        if remaining <= 0:
+            raise TimeoutError("RCON deadline exceeded")
+        return remaining
+
+    def send(self, sock, request_id, packet_type, body, deadline):
+        if b"\x00" in body or len(body) > 4096:
+            raise ValueError("Invalid RCON packet body")
+        payload = struct.pack("<ii", request_id, packet_type) + body + b"\x00\x00"
+        sock.settimeout(self.remaining(deadline))
+        sock.sendall(struct.pack("<i", len(payload)) + payload)
+
+    def read_exact(self, sock, count, deadline):
+        result = bytearray()
+        while len(result) < count:
+            sock.settimeout(self.remaining(deadline))
+            chunk = sock.recv(count - len(result))
+            if not chunk:
+                raise ConnectionError("RCON disconnected before confirmation")
+            result.extend(chunk)
+        return bytes(result)
+
+    def read_packet(self, sock, deadline):
+        size = struct.unpack("<i", self.read_exact(sock, 4, deadline))[0]
+        if not 10 <= size <= 65536:
+            raise ValueError("Invalid RCON packet size")
+        body = self.read_exact(sock, size, deadline)
+        if body[-2:] != b"\x00\x00" or b"\x00" in body[8:-2]:
+            raise ValueError("Malformed RCON packet")
+        request_id, packet_type = struct.unpack("<ii", body[:8])
+        return request_id, packet_type, body[8:-2]
+
+    def save_world(self, name, spec, *, timeout=60):
+        # Only the known ASE positive response counts as an accepted save.
+        # No console fallback, automatic retry, or arbitrary RCON command.
+        if spec.get("save_command", "saveworld").strip().casefold() != "saveworld":
+            raise ValueError("ARK SE direct saves require the SaveWorld command")
+        if not valid_name(name) or not spec.get("rcon_host") or not spec.get("rcon_port"):
+            raise ValueError("RCON endpoint missing; configure rcon_host and rcon_port")
+        try:
+            password = (self.root / f"rcon.{name}.key").read_bytes().rstrip(b"\r\n")
+        except OSError:
+            raise RuntimeError("RCON key file missing or unreadable") from None
+        if not password or b"\x00" in password or b"\r" in password or b"\n" in password or len(password) > 4096:
+            raise ValueError("Invalid RCON key file")
+        deadline = self.clock() + timeout
+        host, port = spec["rcon_host"], spec["rcon_port"]
+        try:
+            resolved = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            if not resolved or not all(self.private_address(addr[4][0]) for addr in resolved):
+                raise ValueError("RCON must resolve only to private-network addresses")
+            family, kind, proto, _, addr = resolved[0]
+            with socket.socket(family, kind, proto) as sock:
+                sock.settimeout(self.remaining(deadline))
+                sock.connect(addr)
+                self.send(sock, 1, 3, password, deadline)
+                # Source RCON may send an empty type-0 packet before auth response.
+                for _ in range(4):
+                    rid, response_type, response = self.read_packet(sock, deadline)
+                    if rid == -1:
+                        raise RuntimeError("RCON authentication rejected")
+                    if rid != 1:
+                        raise ValueError("Unexpected RCON authentication response ID")
+                    if response_type == 2 and not response:
+                        break
+                    if response_type != 0 or response:
+                        raise ValueError("Unexpected RCON authentication packet")
+                else:
+                    raise RuntimeError("No RCON authentication confirmation")
+                self.send(sock, 2, 2, b"SaveWorld", deadline)
+                for _ in range(4):
+                    rid, response_type, response = self.read_packet(sock, deadline)
+                    if rid != 2 or response_type != 0:
+                        raise ValueError("Unexpected RCON command response")
+                    if response.strip():
+                        if response.strip().lower() == b"world saved":
+                            return
+                        raise RuntimeError("ARK did not return the expected World Saved confirmation")
+                raise RuntimeError("Empty RCON command response; save unconfirmed")
+        except OSError:
+            raise RuntimeError("RCON connection failed, timed out or closed; save unconfirmed") from None
+
+
 def valid_name(name):
     return isinstance(name, str) and bool(re.fullmatch(r"[a-z0-9_-]+", name)) and name != "all"
 
@@ -95,6 +196,7 @@ def validate_config(data):
         raise ValueError("autostart must be a boolean")
     for key, default, low, high in (
         ("save_wait_seconds", 15, 1, 120),
+        ("rcon_timeout_seconds", 60, 1, 180),
         ("stop_timeout_seconds", 180, 15, 900),
         ("max_parallel", 4, 1, 20),
     ):
@@ -137,11 +239,12 @@ def validate_config(data):
 
 
 class Controller:
-    def __init__(self, config, api, *, sleep=time.sleep, clock=time.monotonic, log=print):
+    def __init__(self, config, api, *, rcon=None, sleep=time.sleep, clock=time.monotonic, log=print):
         self.config = validate_config(config)
         self.servers = config["servers"]
         self.enabled = config.get("enabled", False)
         self.api = api
+        self.rcon = rcon if rcon is not None else RconClient(ROOT)
         self.sleep = sleep
         self.clock = clock
         self.log = log
@@ -199,8 +302,8 @@ class Controller:
     def save_one(self, name):
         if self.state(name) != "running":
             raise RuntimeError("Not running; cannot save")
-        self.api.command(self.sid(name), self.servers[name].get("save_command", "saveworld"))
-        self.say(f"{name}: save command accepted by API (not a confirmed disk write)")
+        self.rcon.save_world(name, self.servers[name], timeout=self.config.get("rcon_timeout_seconds", 60))
+        self.say(f"{name}: World Saved (ARK RCON confirmation; disk durability not independently verified)")
 
     def prepare_stop(self, name):
         current = self.state(name)
@@ -235,7 +338,7 @@ class Controller:
                 self.say("STOP ABORTED: a save command failed. No new stop signals sent.")
                 return False
             delay = self.config.get("save_wait_seconds", 15)
-            self.say(f"Waiting {delay}s before sending stop signals.")
+            self.say(f"Waiting {delay}s after confirmed SaveWorld before sending stop signals.")
             self.sleep(delay)
         ok, _ = self.parallel(lambda name: self.stop_after_save(name, states[name]), names)
         return ok
@@ -477,7 +580,7 @@ def main():
         ctl.say("Maps: map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
         ctl.say("      config reload")
-        ctl.say("Stop and Restart first send save commands and wait before graceful stop.")
+        ctl.say("Stop and Restart require a World Saved reply over fresh private RCON before graceful stop.")
 
     ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
     ctl.say("ARK Cluster Controller ready")
