@@ -15,6 +15,10 @@ import urllib.parse
 import urllib.request
 import uuid
 
+class TransientMetadataError(RuntimeError):
+    """A retryable metadata observation failure, not an integrity failure."""
+
+
 BACKUP_DEFAULTS = {"enabled": False, "spool_path": "/ark-backup-bridge", "timeout_seconds": 180,
                    "policy": "off", "coordinated_restart": False}
 
@@ -108,6 +112,8 @@ class BackupClient:
                     raise RuntimeError("Invalid backup response")
                 if not data["ok"]:
                     request_path.unlink(missing_ok=True)
+                    if action == "world_stat" and data.get("retryable") is True:
+                        raise TransientMetadataError("World metadata temporarily unavailable")
                     raise RuntimeError("Backup bridge reported failure")
                 if action == "backup":
                     if (data.get("verified") is not True or data.get("mode") != mode or

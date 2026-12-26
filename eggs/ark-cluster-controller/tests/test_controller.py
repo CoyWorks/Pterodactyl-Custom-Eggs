@@ -3,6 +3,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PATH = pathlib.Path(__file__).resolve().parents[1] / "controller.py"
 spec = importlib.util.spec_from_file_location("controller", PATH)
@@ -27,7 +28,7 @@ class FakeApi:
         self.fail_save = None
         self.fail_stop = None
 
-    def state(self, sid):
+    def state(self, sid, *, timeout=15):
         return self.states[sid]
 
     def command(self, sid, command):
@@ -120,6 +121,86 @@ class ControllerTests(unittest.TestCase):
         self.config["servers"]["ragnarok"]["save_command"] = "save-all"
         self.assertFalse(self.controller.run("save", ["ragnarok"]))
         self.assertEqual(self.api.events, [])
+
+    def test_offline_wait_retries_transient_error(self):
+        now = [0]
+        self.controller.clock = lambda: now[0]
+        self.controller.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        original = self.api.state
+        failed = set()
+        def state(sid, *, timeout=15):
+            if self.api.states[sid] == "offline" and sid not in failed:
+                failed.add(sid)
+                raise RuntimeError("API HTTP 502")
+            return original(sid)
+        self.api.state = state
+        self.assertTrue(self.controller.run("restart", self.names))
+        self.assertEqual(failed, set(self.api.states))
+        self.assertEqual([e[0] for e in self.api.events].count("start"), 2)
+
+    def test_offline_wait_persistent_error_reports_aborted_outage(self):
+        self.config["stop_timeout_seconds"] = 10
+        now = [0]
+        self.controller.clock = lambda: now[0]
+        self.controller.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        original = self.api.state
+        def state(sid, *, timeout=15):
+            if self.api.states[sid] == "offline":
+                self.assertGreater(timeout, 0)
+                raise RuntimeError("API unavailable")
+            return original(sid)
+        self.api.state = state
+        self.assertFalse(self.controller.run("restart", ["island"]))
+        self.assertEqual(now[0], 25)  # initial save delay plus stop timeout
+        self.assertNotIn("start", [e[0] for e in self.api.events])
+        self.assertEqual(self.controller.intent_snapshot()[1]["01234567"][0], "online")
+        self.assertTrue(any("restart_failed" in line for line in self.logs))
+
+    def test_final_save_after_backup_before_any_stop(self):
+        self.config["backup"] = {"enabled": True, "policy": "required"}
+        def snapshot(*a, **k):
+            self.api.events.append(("backup",))
+            return True
+        with patch.object(self.controller.backup, "snapshot", side_effect=snapshot):
+            self.assertTrue(self.controller.run("stop", self.names))
+        self.assertEqual([e[0] for e in self.api.events],
+                         ["save", "save", "wait", "backup", "save", "save", "stop", "stop"])
+
+    def test_final_save_failure_blocks_every_stop(self):
+        self.config["backup"] = {"enabled": True, "policy": "best-effort"}
+        def snapshot(*a, **k):
+            self.api.fail_save = "89abcdef"
+            return False
+        with patch.object(self.controller.backup, "snapshot", side_effect=snapshot):
+            self.assertFalse(self.controller.run("restart", self.names, force_players=True))
+        self.assertNotIn("stop", [e[0] for e in self.api.events])
+        self.assertNotIn("start", [e[0] for e in self.api.events])
+
+    def test_coordinated_restart_includes_offline_disabled_peer(self):
+        self.config["backup"] = {"enabled": True, "coordinated_restart": True}
+        self.config["servers"]["ragnarok"]["enabled"] = False
+        self.api.states["89abcdef"] = "offline"
+        with patch.object(self.controller.backup, "snapshot", return_value=True) as snapshot:
+            self.assertTrue(self.controller.run_target("restart", "all"))
+        snapshot.assert_called_once_with(self.names, mode="coordinated", include_cluster=True)
+        self.assertFalse(any(e[1] == "89abcdef" for e in self.api.events if e[0] in ("stop", "start", "save")))
+
+    def test_coordinated_restart_refuses_unselected_running_peer(self):
+        self.config["backup"] = {"enabled": True, "coordinated_restart": True}
+        self.config["servers"]["ragnarok"]["enabled"] = False
+        with patch.object(self.controller.backup, "snapshot") as snapshot:
+            self.assertFalse(self.controller.run_target("restart", "all"))
+        snapshot.assert_not_called()
+        self.assertEqual(self.api.events, [])
+        self.assertTrue(any("backup_failed" in line for line in self.logs))
+
+    def test_coordinated_restart_keeps_previously_offline_unselected_peer_offline(self):
+        self.config["backup"] = {"enabled": True, "coordinated_restart": True}
+        self.api.states["89abcdef"] = "offline"
+        with patch.object(self.controller.backup, "snapshot", return_value=True) as snapshot:
+            self.assertTrue(self.controller.run("restart", ["island"]))
+        snapshot.assert_called_once_with(self.names, mode="coordinated", include_cluster=True)
+        self.assertEqual(self.api.states["89abcdef"], "offline")
 
     def test_validation_duplicate_ids(self):
         self.config["servers"]["ragnarok"]["id"] = "01234567"

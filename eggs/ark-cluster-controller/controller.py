@@ -25,9 +25,9 @@ ROOT = pathlib.Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings
-from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings
+from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
-VERSION = "0.3.2-dev"
+VERSION = "0.3.3-dev"
 STATES = ("offline", "starting", "running", "stopping")
 RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
 
@@ -66,9 +66,11 @@ class ApiClient:
                     raise RuntimeError("API response too large")
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"API HTTP {exc.code}: {endpoint}") from None
+            error = TransientMetadataError if payload is None and (exc.code in (404, 408, 429) or 500 <= exc.code <= 599) else RuntimeError
+            raise error(f"API HTTP {exc.code}: {endpoint}") from None
         except (urllib.error.URLError, TimeoutError) as exc:
-            raise RuntimeError(f"API connection failed: {type(exc).__name__}") from None
+            error = TransientMetadataError if payload is None else RuntimeError
+            raise error(f"API connection failed: {type(exc).__name__}") from None
 
     def list_files(self, server_id, directory, *, timeout=15):
         query = urllib.parse.urlencode({"directory": "/" + directory.lstrip("/")})
@@ -77,8 +79,8 @@ class ApiClient:
     def resources(self, server_id, *, timeout=15):
         return self.request(server_id, "resources", timeout=timeout)["attributes"]
 
-    def state(self, server_id):
-        return self.resources(server_id)["current_state"]
+    def state(self, server_id, *, timeout=15):
+        return self.resources(server_id, timeout=timeout)["current_state"]
 
     def power(self, server_id, signal):
         self.request(server_id, "power", {"signal": signal})
@@ -378,11 +380,19 @@ class Controller:
     def wait_offline(self, name):
         deadline = self.clock() + self.config.get("stop_timeout_seconds", 180)
         while self.clock() < deadline:
-            if self.state(name) == "offline":
-                self.say(f"{name}: offline")
-                return
-            self.sleep(3)
-        raise RuntimeError("Timed out waiting for offline state")
+            remaining = deadline - self.clock()
+            try:
+                current = self.api.state(self.sid(name), timeout=min(15, remaining))
+            except (RuntimeError, OSError, ValueError, KeyError):
+                self.say(f"{name}: offline state check unavailable; retrying within stop timeout.")
+            else:
+                if current == "offline" and self.clock() < deadline:
+                    self.say(f"{name}: offline")
+                    return
+            remaining = deadline - self.clock()
+            if remaining > 0:
+                self.sleep(min(3, remaining))
+        raise RuntimeError("Timed out waiting for confirmed offline state; map state may be unknown")
 
     def start_one(self, name):
         current = self.state(name)
@@ -445,7 +455,7 @@ class Controller:
                 self.say("STOP ABORTED: a save command failed. No new stop signals sent.")
                 return False
             delay = self.config.get("save_wait_seconds", 15)
-            self.say(f"Waiting {delay}s after confirmed SaveWorld before sending stop signals.")
+            self.say(f"Waiting {delay}s after confirmed SaveWorld.")
             self.sleep(delay)
             settings = backup_settings(self.config)
             if settings["enabled"] and settings["policy"] != "off":
@@ -455,6 +465,14 @@ class Controller:
                     return False
             if not self.players.allow(running, forced=force_players):
                 return False
+            if settings["enabled"] and settings["policy"] != "off":
+                self.say("Final confirmed SaveWorld after backup; no backup delay before stopping.")
+                ok, _ = self.parallel(self.save_one, running)
+                if not ok:
+                    self.say("STOP ABORTED: final save failed. No new stop signals sent.")
+                    return False
+                if not self.players.allow(running, forced=force_players):
+                    return False
         ok, _ = self.parallel(lambda name: self.stop_after_save(name, states[name]), names)
         return ok
 
@@ -502,12 +520,30 @@ class Controller:
         if cmd == "stop":
             return self.stop_group(names, force_players=force_players)
         if cmd == "restart":
-            if not self.stop_group(names, force_players=force_players):
-                self.say("RESTART ABORTED: pre-save or shutdown failed.")
-                return False
             settings = backup_settings(self.config)
-            if settings["coordinated_restart"] and set(names) == set(self.servers):
-                if not self.backup.snapshot(names, mode="coordinated", include_cluster=True):
+            roster = list(self.servers)
+            if settings["coordinated_restart"]:
+                # Include disabled/already-offline peers in the archive, not in power actions.
+                peers = [name for name in roster if name not in names]
+                ok, states = self.parallel(self.state, peers)
+                if not ok or any(state != "offline" for state in states.values()):
+                    self.say("RESTART ABORTED: coordinated backup requires every unselected map to be confirmed offline. No new stop signals sent.")
+                    self.emit("backup_failed", maps=roster, mode="coordinated", reason="unselected map not confirmed offline")
+                    return False
+            before = self.intent_snapshot()[1]
+            if not self.stop_group(names, force_players=force_players):
+                after = self.intent_snapshot()[1]
+                affected = [name for name in names if after.get(self.sid(name)) != before.get(self.sid(name))
+                            and after.get(self.sid(name), (None,))[0] == "offline"]
+                for name in affected:
+                    # Restart intent is online; health must not hide an aborted outage.
+                    self.record_intent(name, "online")
+                self.say("RESTART ABORTED: pre-save or shutdown failed. No start signals sent; check maps that may be offline or stopping.")
+                if affected:
+                    self.emit("restart_failed", maps=affected, reason="shutdown attempted; maps may remain offline or stopping; manual recovery required")
+                return False
+            if settings["coordinated_restart"]:
+                if not self.backup.snapshot(roster, mode="coordinated", include_cluster=True):
                     self.say("RESTART ABORTED: coordinated offline backup failed. Maps remain offline.")
                     return False
             return self.parallel(self.start_one, names)[0]
