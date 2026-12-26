@@ -1,0 +1,136 @@
+import copy
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+
+PATH = pathlib.Path(__file__).resolve().parents[1] / "controller.py"
+spec = importlib.util.spec_from_file_location("controller", PATH)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+CONFIG = {
+    "enabled": True,
+    "panel_url": "https://panel.example.invalid",
+    "save_wait_seconds": 15,
+    "servers": {
+        "island": {"id": "01234567", "save_command": "saveworld"},
+        "ragnarok": {"id": "89abcdef", "save_command": "saveworld"},
+    },
+}
+
+
+class FakeApi:
+    def __init__(self):
+        self.states = {"01234567": "running", "89abcdef": "running"}
+        self.events = []
+        self.fail_save = None
+        self.fail_stop = None
+
+    def state(self, sid):
+        return self.states[sid]
+
+    def command(self, sid, command):
+        self.events.append(("save", sid, command))
+        if sid == self.fail_save:
+            raise RuntimeError("Simulated save error")
+
+    def power(self, sid, signal):
+        self.events.append((signal, sid))
+        if signal == "stop" and sid == self.fail_stop:
+            raise RuntimeError("Simulated stop error")
+        self.states[sid] = "offline" if signal == "stop" else "starting"
+
+
+class ControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.config = copy.deepcopy(CONFIG)
+        self.api = FakeApi()
+        self.logs = []
+        self.controller = module.Controller(
+            self.config, self.api,
+            sleep=lambda seconds: self.api.events.append(("wait", seconds)),
+            log=self.logs.append,
+        )
+        self.names = list(self.config["servers"])
+
+    def test_stop_saves_all_before_wait_and_stop(self):
+        self.assertTrue(self.controller.run("stop", self.names))
+        events = self.api.events
+        self.assertEqual({e[0] for e in events[:2]}, {"save"})
+        self.assertEqual({e[1] for e in events[:2]}, set(self.api.states))
+        self.assertEqual(events[2], ("wait", 15))
+        self.assertEqual([e[0] for e in events[3:]], ["stop", "stop"])
+        self.assertEqual(set(self.api.states.values()), {"offline"})
+
+    def test_restart_stops_all_before_starting_any(self):
+        self.assertTrue(self.controller.run("restart", self.names))
+        self.assertEqual([e[0] for e in self.api.events],
+                         ["save", "save", "wait", "stop", "stop", "start", "start"])
+
+    def test_failed_save_blocks_all_stop_signals(self):
+        self.api.fail_save = "89abcdef"
+        self.assertFalse(self.controller.run("stop", self.names))
+        self.assertTrue(all(e[0] == "save" for e in self.api.events))
+
+    def test_failed_save_blocks_restart(self):
+        self.api.fail_save = "01234567"
+        self.assertFalse(self.controller.run("restart", self.names))
+        self.assertTrue(all(e[0] == "save" for e in self.api.events))
+
+    def test_failed_stop_blocks_restart(self):
+        self.api.fail_stop = "89abcdef"
+        self.assertFalse(self.controller.run("restart", self.names))
+        self.assertNotIn("start", [e[0] for e in self.api.events])
+
+    def test_offline_server_is_not_saved(self):
+        self.api.states["89abcdef"] = "offline"
+        self.assertTrue(self.controller.run("stop", self.names))
+        self.assertNotIn("89abcdef", [e[1] for e in self.api.events if e[0] in ("save", "stop")])
+
+    def test_starting_state_aborts_before_mutations(self):
+        self.api.states["89abcdef"] = "starting"
+        self.assertFalse(self.controller.run("stop", self.names))
+        self.assertEqual(self.api.events, [])
+
+    def test_read_only_blocks_mutations(self):
+        self.controller.enabled = False
+        for action in ("stop", "start", "restart", "save"):
+            self.assertFalse(self.controller.run(action, self.names))
+        self.assertTrue(self.controller.run("status", self.names))
+        self.assertEqual(self.api.events, [])
+
+    def test_single_map_isolation(self):
+        self.assertTrue(self.controller.run("stop", ["island"]))
+        self.assertEqual(self.api.events, [
+            ("save", "01234567", "saveworld"), ("wait", 15), ("stop", "01234567")
+        ])
+
+    def test_start_skips_running_maps(self):
+        self.assertTrue(self.controller.run("start", self.names))
+        self.assertEqual(self.api.events, [])
+
+    def test_game_specific_save_command(self):
+        self.config["servers"]["ragnarok"]["save_command"] = "save-all"
+        self.assertTrue(self.controller.run("save", ["ragnarok"]))
+        self.assertEqual(self.api.events, [("save", "89abcdef", "save-all")])
+
+    def test_validation_duplicate_ids(self):
+        self.config["servers"]["ragnarok"]["id"] = "01234567"
+        with self.assertRaises(ValueError):
+            module.validate_config(self.config)
+
+    def test_validation_rejects_bad_delay(self):
+        self.config["save_wait_seconds"] = -1
+        with self.assertRaises(ValueError):
+            module.validate_config(self.config)
+
+    def test_https_origin_required(self):
+        for url in ("http://panel.example.invalid", "https://user:pass@example.invalid",
+                    "https://panel.example.invalid/api", "https://panel.example.invalid/?x=1"):
+            with self.assertRaises(ValueError):
+                module.ApiClient(url, pathlib.Path("api.key"))
+
+
+if __name__ == "__main__":
+    unittest.main()

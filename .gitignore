@@ -1,0 +1,9 @@
+**/api.key
+**/controller.json
+**/.shutdown-incomplete
+**/*.bak
+**/*.log
+**/__pycache__/
+*.py[cod]
+.venv/
+.env

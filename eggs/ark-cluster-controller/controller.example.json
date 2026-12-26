@@ -1,0 +1,18 @@
+{
+  "panel_url": "https://panel.example.invalid",
+  "enabled": false,
+  "autostart": true,
+  "save_wait_seconds": 15,
+  "stop_timeout_seconds": 180,
+  "max_parallel": 4,
+  "servers": {
+    "island": {
+      "id": "01234567",
+      "save_command": "saveworld"
+    },
+    "ragnarok": {
+      "id": "89abcdef",
+      "save_command": "saveworld"
+    }
+  }
+}
