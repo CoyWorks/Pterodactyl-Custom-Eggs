@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import pathlib
 import tempfile
+import threading
 import unittest
 
 from test_controller import CONFIG, FakeApi, module
@@ -264,6 +265,84 @@ class MaintenanceTests(unittest.TestCase):
     def test_missed_minute_never_replayed(self):
         self.now += 60
         self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+
+    def test_scheduled_save_failure_is_persisted_and_blocks_power(self):
+        self.api.fail_save = "89abcdef"
+        self.scheduler.tick()
+        record = self.scheduler.history["job:2026-12-26:05:00"]
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(json.loads(self.path.read_text())["history"]
+                         ["job:2026-12-26:05:00"]["status"], "failed")
+        self.assertEqual({event[0] for event in self.api.events}, {"save"})
+        self.assertEqual(set(self.api.states.values()), {"running"})
+        original = list(self.api.events)
+        self.api.fail_save = None
+        restarted = Scheduler(self.ctl, self.path, module.atomic_write, wall=lambda: self.now)
+        restarted.tick()
+        self.assertEqual(self.api.events, original)
+
+    def test_manual_operation_lock_prevents_scheduler_overlap(self):
+        entered = threading.Event()
+        release = threading.Event()
+        finished = []
+        def block_manual_save(_):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("test failed to release manual operation")
+        self.ctl.sleep = block_manual_save
+        worker = threading.Thread(target=lambda: finished.append(self.ctl.run_target("stop", "island")))
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            self.scheduler.tick()
+            self.assertEqual(self.scheduler.history, {})
+            self.assertEqual(self.api.events, [("save", "01234567", "saveworld")])
+            self.now += 60
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(finished, [True])
+        self.assertEqual(self.api.events, [("save", "01234567", "saveworld"), ("stop", "01234567")])
+        self.ctl.sleep = lambda _: None
+        self.scheduler.tick()
+        self.assertEqual(self.scheduler.history, {})
+        self.assertEqual(self.api.states["89abcdef"], "running")
+
+    def test_dst_repeated_minute_runs_only_first_fold(self):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo("Europe/Amsterdam")
+        except ZoneInfoNotFoundError:
+            self.skipTest("IANA database not installed on Windows")
+        item = self.config["scheduler"]["schedules"][0]
+        item.update(action="save", target="island", timezone="Europe/Amsterdam", time="02:30", days=[7])
+        # 02:30 CEST, then 02:30 CET one hour later.
+        first = dt.datetime(2026, 10, 25, 0, 30, tzinfo=dt.timezone.utc)
+        self.assertEqual(next_run(item, first - dt.timedelta(minutes=1)).timestamp(), first.timestamp())
+        self.assertEqual(next_run(item, first).date(), dt.date(2026, 11, 1))
+        self.now = first.timestamp()
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [("save", "01234567", "saveworld")])
+        self.now += 3600
+        self.scheduler.tick()
+        restarted = Scheduler(self.ctl, self.path, module.atomic_write, wall=lambda: self.now)
+        restarted.tick()
+        self.assertEqual(self.api.events, [("save", "01234567", "saveworld")])
+        self.assertEqual(list(restarted.history), ["job:2026-10-25:02:30"])
+
+    def test_dst_second_fold_is_skipped_when_first_was_missed(self):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo("Europe/Amsterdam")
+        except ZoneInfoNotFoundError:
+            self.skipTest("IANA database not installed on Windows")
+        self.config["scheduler"]["schedules"][0].update(
+            action="save", target="island", timezone="Europe/Amsterdam", time="02:30", days=[7])
+        self.now = dt.datetime(2026, 10, 25, 1, 30, tzinfo=dt.timezone.utc).timestamp()
+        self.scheduler.tick()
+        self.assertEqual(self.scheduler.history, {})
         self.assertEqual(self.api.events, [])
 
     def test_dst_nonexistent_hour_skipped(self):
