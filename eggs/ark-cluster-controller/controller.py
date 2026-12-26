@@ -21,7 +21,12 @@ import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent
-VERSION = "0.2.0-dev"
+# Tests import this entrypoint via importlib from another directory.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings
+from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings
+VERSION = "0.3.0-dev"
 STATES = ("offline", "starting", "running", "stopping")
 RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
 
@@ -122,10 +127,23 @@ class RconClient:
         return request_id, packet_type, body[8:-2]
 
     def save_world(self, name, spec, *, timeout=60):
-        # Only the known ASE positive response counts as an accepted save.
-        # No console fallback, automatic retry, or arbitrary RCON command.
         if spec.get("save_command", "saveworld").strip().casefold() != "saveworld":
             raise ValueError("ARK SE direct saves require the SaveWorld command")
+        response = self._request(name, spec, b"SaveWorld", timeout=timeout)
+        if response.strip().lower() != b"world saved":
+            raise RuntimeError("ARK did not return the expected World Saved confirmation")
+
+    def list_players(self, name, spec, *, timeout=5):
+        return self._request(name, spec, b"ListPlayers", timeout=timeout)
+
+    def broadcast(self, name, spec, seconds, *, timeout=5):
+        if type(seconds) is not int or not 1 <= seconds <= 3600:
+            raise ValueError("Invalid maintenance warning")
+        command = f"Broadcast Server maintenance in {seconds} seconds.".encode("ascii")
+        self._request(name, spec, command, timeout=timeout, allow_empty=True)
+
+    def _request(self, name, spec, command, *, timeout, allow_empty=False):
+        # Only callers above may send fixed, known ARK commands. Fresh auth per request.
         if not valid_name(name) or not spec.get("rcon_host") or not spec.get("rcon_port"):
             raise ValueError("RCON endpoint missing; configure rcon_host and rcon_port")
         try:
@@ -158,18 +176,16 @@ class RconClient:
                         raise ValueError("Unexpected RCON authentication packet")
                 else:
                     raise RuntimeError("No RCON authentication confirmation")
-                self.send(sock, 2, 2, b"SaveWorld", deadline)
+                self.send(sock, 2, 2, command, deadline)
                 for _ in range(4):
                     rid, response_type, response = self.read_packet(sock, deadline)
                     if rid != 2 or response_type != 0:
                         raise ValueError("Unexpected RCON command response")
-                    if response.strip():
-                        if response.strip().lower() == b"world saved":
-                            return
-                        raise RuntimeError("ARK did not return the expected World Saved confirmation")
-                raise RuntimeError("Empty RCON command response; save unconfirmed")
+                    if response.strip() or allow_empty:
+                        return response
+                raise RuntimeError("Empty RCON command response; command unconfirmed")
         except OSError:
-            raise RuntimeError("RCON connection failed, timed out or closed; save unconfirmed") from None
+            raise RuntimeError("RCON connection failed, timed out or closed; command unconfirmed") from None
 
 
 def valid_name(name):
@@ -266,6 +282,9 @@ def validate_config(data):
         if not isinstance(command, str) or not command.strip() or "\n" in command or "\r" in command:
             raise ValueError(f"{name}: save_command must be a non-empty single-line game command")
     health_settings(data)
+    player_settings(data)
+    backup_settings(data)
+    discord_settings(data)
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
         raise ValueError("groups must be an object")
@@ -276,11 +295,12 @@ def validate_config(data):
                 any(not isinstance(member, str) or member not in maps for member in members)
                 or len(members) != len(set(members))):
             raise ValueError(f"{group}: group must contain unique existing map aliases")
+    schedule_settings(data)
     return data
 
 
 class Controller:
-    def __init__(self, config, api, *, rcon=None, sleep=time.sleep, clock=time.monotonic, log=print):
+    def __init__(self, config, api, *, rcon=None, sleep=time.sleep, clock=time.monotonic, wall=time.time, log=print):
         self.config = validate_config(config)
         self.servers = config["servers"]
         self.enabled = config.get("enabled", False)
@@ -288,7 +308,11 @@ class Controller:
         self.rcon = rcon if rcon is not None else RconClient(ROOT)
         self.sleep = sleep
         self.clock = clock
+        self.wall = wall
         self.log = log
+        self.event_sink = None
+        self.players = PlayerAwareness(self)
+        self.backup = BackupClient(self, ROOT, atomic_write)
         self.lock = threading.RLock()
         self.intent_lock = threading.Lock()
         self.intents = {}
@@ -306,6 +330,15 @@ class Controller:
 
     def say(self, message):
         self.log(message)
+
+    def emit(self, kind, **data):
+        payload = {"kind": kind, "at": datetime.datetime.fromtimestamp(self.wall(), datetime.timezone.utc).isoformat(), **data}
+        self.say(("HEALTH_EVENT " if kind.startswith("health_") else "CONTROLLER_EVENT ") + json.dumps(payload, sort_keys=True))
+        if self.event_sink:
+            try:
+                self.event_sink(payload)
+            except Exception:
+                self.say("Notification dispatch failed.")
 
     def sid(self, name):
         return self.servers[name]["id"]
@@ -384,7 +417,7 @@ class Controller:
         self.say(f"{name}: graceful stop accepted")
         self.wait_offline(name)
 
-    def stop_group(self, names):
+    def stop_group(self, names, *, force_players=False):
         self.say("Pre-stop save phase: checking all selected servers.")
         ok, states = self.parallel(self.prepare_stop, names)
         if not ok:
@@ -392,6 +425,9 @@ class Controller:
             return False
         running = [name for name in names if states[name] == "running"]
         if running:
+            if not self.players.allow(running, forced=force_players):
+                return False
+            save_started = self.wall()
             ok, _ = self.parallel(self.save_one, running)
             if not ok:
                 self.say("STOP ABORTED: a save command failed. No new stop signals sent.")
@@ -399,6 +435,14 @@ class Controller:
             delay = self.config.get("save_wait_seconds", 15)
             self.say(f"Waiting {delay}s after confirmed SaveWorld before sending stop signals.")
             self.sleep(delay)
+            settings = backup_settings(self.config)
+            if settings["enabled"] and settings["policy"] != "off":
+                verified = self.backup.snapshot(running, fresh_after={name: save_started for name in running})
+                if not verified and settings["policy"] == "required":
+                    self.say("STOP ABORTED: required backup failed.")
+                    return False
+            if not self.players.allow(running, forced=force_players):
+                return False
         ok, _ = self.parallel(lambda name: self.stop_after_save(name, states[name]), names)
         return ok
 
@@ -413,7 +457,7 @@ class Controller:
             raise ValueError("Unknown map or group")
         return [name for name in names if include_disabled or self.servers[name].get("enabled", True)]
 
-    def run_target(self, cmd, target):
+    def run_target(self, cmd, target, *, force_players=False):
         # Resolve the roster and execute under the same lock. No config edits
         # can race the operation, including future scheduler invocations.
         with self.lock:
@@ -421,13 +465,18 @@ class Controller:
             if not names:
                 self.say("No eligible maps selected.")
                 return False
-            return self.run(cmd, names)
+            return self.run(cmd, names, force_players=force_players)
 
-    def run(self, cmd, names):
+    def run(self, cmd, names, *, force_players=False):
         with self.lock:
-            return self._run(cmd, list(names))
+            names = list(names)
+            ok = self._run(cmd, names, force_players=force_players)
+            if cmd != "status":
+                self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names,
+                          reason=f"{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
+            return ok
 
-    def _run(self, cmd, names):
+    def _run(self, cmd, names, *, force_players=False):
         if not names or any(name not in self.servers for name in names):
             raise ValueError("Unknown or empty server selection")
         if cmd == "status":
@@ -439,12 +488,33 @@ class Controller:
             self.say("TEST MODE: action blocked. Configure enabled=true and reload to activate.")
             return False
         if cmd == "stop":
-            return self.stop_group(names)
+            return self.stop_group(names, force_players=force_players)
         if cmd == "restart":
-            if not self.stop_group(names):
+            if not self.stop_group(names, force_players=force_players):
                 self.say("RESTART ABORTED: pre-save or shutdown failed.")
                 return False
+            settings = backup_settings(self.config)
+            if settings["coordinated_restart"] and set(names) == set(self.servers):
+                if not self.backup.snapshot(names, mode="coordinated", include_cluster=True):
+                    self.say("RESTART ABORTED: coordinated offline backup failed. Maps remain offline.")
+                    return False
             return self.parallel(self.start_one, names)[0]
+        if cmd == "backup":
+            settings = backup_settings(self.config)
+            if not settings["enabled"]:
+                self.say("Backup bridge disabled.")
+                return False
+            ok, states = self.parallel(self.prepare_stop, names)
+            if not ok or any(state == "stopping" for state in states.values()):
+                return False
+            running = [name for name in names if states[name] == "running"]
+            started = self.wall()
+            if running:
+                if not self.parallel(self.save_one, running)[0]:
+                    return False
+                self.sleep(self.config.get("save_wait_seconds", 15))
+            return self.backup.snapshot(names, fresh_after={name: started for name in running},
+                                        include_cluster=set(names) == set(self.servers))
         if cmd in ("start", "save"):
             return self.parallel(self.start_one if cmd == "start" else self.save_one, names)[0]
         raise ValueError("Unknown command")
@@ -915,14 +985,19 @@ def main():
     api = ApiClient(config["panel_url"], ROOT / "api.key")
     ctl = Controller(config, api, log=lambda message: print(message, flush=True))
     store = ConfigStore(path, ctl, raw)
-    monitor = HealthMonitor(ctl)
+    notifier = DiscordNotifier(ctl, ROOT)
+    ctl.event_sink = notifier.publish
+    monitor = HealthMonitor(ctl, event=lambda payload: ctl.emit(**payload))
+    scheduler = Scheduler(ctl, ROOT / "scheduler-state.json", atomic_write)
     guard = ROOT / ".shutdown-incomplete"
 
     def help_text():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
         ctl.say("Maps: map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
-        ctl.say("      config reload | health [all|alias|group]")
+        ctl.say("      config reload | health [all|alias|group] | players [all|alias|group]")
+        ctl.say("      schedule list/history/enable/disable NAME | backup status | backup all|alias|group | discord test")
+        ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON before graceful stop.")
 
     ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
@@ -935,7 +1010,9 @@ def main():
         elif ctl.selected("all"):
             ctl.run_target("start", "all")
 
+    notifier.start()
     monitor.start()
+    scheduler.start()
     for line in sys.stdin:
         try:
             parts = shlex.split(line)
@@ -946,6 +1023,7 @@ def main():
                 help_text()
                 continue
             if parts == ["shutdown"]:
+                scheduler.close()
                 monitor.close()
                 with ctl.lock:
                     if not ctl.enabled:
@@ -958,8 +1036,36 @@ def main():
                             guard.unlink(missing_ok=True)
                         else:
                             ctl.say("WARNING: shutdown incomplete; autostart will be blocked until explicit start all.")
+                notifier.close()
                 ctl.say("Controller shutting down.")
                 return
+            if parts[0] == "players":
+                if len(parts) > 2:
+                    raise ValueError("Use players [all|alias|group]")
+                ctl.players.show(parts[1] if len(parts) == 2 else "all")
+                continue
+            if parts[0] == "schedule":
+                if parts == ["schedule", "list"] or parts == ["schedule", "preview"]:
+                    scheduler.show()
+                elif parts == ["schedule", "history"]:
+                    scheduler.show(history=True)
+                elif len(parts) == 3 and parts[1] in ("enable", "disable"):
+                    def edit(candidate):
+                        for item in candidate.get("scheduler", {}).get("schedules", []):
+                            if item.get("name") == parts[2]:
+                                item["enabled"] = parts[1] == "enable"
+                                return
+                        raise ValueError("Unknown schedule")
+                    store.change(edit)
+                else:
+                    raise ValueError("Use schedule list/history/preview or schedule enable/disable NAME")
+                continue
+            if parts == ["backup", "status"]:
+                ctl.backup.status()
+                continue
+            if parts == ["discord", "test"]:
+                ctl.say(f"Discord test queued for {notifier.publish({'kind': 'test', 'reason': 'manual test'}, test=True)} destination(s).")
+                continue
             if parts[0] == "health":
                 if len(parts) > 2:
                     raise ValueError("Use health [all|alias|group]")
@@ -970,15 +1076,18 @@ def main():
                 continue
             if parts == ["status"]:
                 parts.append("all")
-            if len(parts) != 2 or parts[0] not in ("status", "start", "stop", "restart", "save"):
+            forced = len(parts) == 3 and parts[0] in ("stop", "restart") and parts[2] == "force"
+            if (not forced and len(parts) != 2) or parts[0] not in ("status", "start", "stop", "restart", "save", "backup"):
                 help_text()
                 continue
-            ok = ctl.run_target(parts[0], parts[1])
+            ok = ctl.run_target(parts[0], parts[1], force_players=forced)
             if ok and parts == ["start", "all"]:
                 guard.unlink(missing_ok=True)
         except (ValueError, RuntimeError, OSError) as exc:
             ctl.say(f"ERROR: {exc}")
+    scheduler.close()
     monitor.close()
+    notifier.close()
 
 
 if __name__ == "__main__":

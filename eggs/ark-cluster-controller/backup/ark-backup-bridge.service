@@ -1,0 +1,21 @@
+[Unit]
+Description=ARK SE authenticated backup request bridge
+After=local-fs.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arkbackup
+Group=arkbackup
+ExecStart=/usr/bin/python3 -u /opt/ark-backup-bridge/backup_bridge.py /etc/ark-backup-bridge/config.json
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ark-backup-bridge /var/backups/ark/controller-restore-points
+
+[Install]
+WantedBy=multi-user.target

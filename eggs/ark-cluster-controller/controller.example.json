@@ -38,5 +38,57 @@
     "recovery_threshold": 2,
     "max_backoff_seconds": 120,
     "stale_after_seconds": 180
+  },
+  "players": {
+    "enabled": false,
+    "policy": "defer",
+    "max_defer_seconds": 1800,
+    "force_after_deadline": false,
+    "timeout_seconds": 5,
+    "probe_interval_seconds": 10,
+    "warnings_seconds": [
+      300,
+      60,
+      10
+    ]
+  },
+  "scheduler": {
+    "enabled": false,
+    "schedules": [
+      {
+        "name": "weekly-restart",
+        "action": "restart",
+        "target": "all",
+        "time": "05:00",
+        "timezone": "Europe/Amsterdam",
+        "days": [
+          1
+        ],
+        "enabled": false
+      }
+    ]
+  },
+  "backup": {
+    "enabled": false,
+    "policy": "off",
+    "spool_path": "/ark-backup-bridge",
+    "timeout_seconds": 180,
+    "coordinated_restart": false
+  },
+  "discord": {
+    "enabled": false,
+    "destinations": {
+      "ops": [
+        "health_alert",
+        "health_recovered",
+        "schedule_*",
+        "backup_*",
+        "operation_*",
+        "maintenance_*"
+      ]
+    },
+    "dedup_seconds": 120,
+    "timeout_seconds": 5,
+    "max_retries": 2
   }
 }

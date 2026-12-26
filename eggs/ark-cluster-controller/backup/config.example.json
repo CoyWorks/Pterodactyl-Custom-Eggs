@@ -1,0 +1,22 @@
+{
+  "spool_path": "/var/lib/ark-backup-bridge",
+  "backup_path": "/var/backups/ark/controller-restore-points",
+  "secret_file": "/etc/ark-backup-bridge/backup.key",
+  "panel_url": "https://panel.example.invalid",
+  "panel_read_key_file": "/etc/ark-backup-bridge/panel-read.key",
+  "maps": {
+    "island": {
+      "id": "01234567",
+      "save_dir": "/var/lib/pterodactyl/volumes/ISLAND_UUID/ShooterGame/Saved/SavedArks",
+      "world_file": "TheIsland.ark"
+    },
+    "ragnarok": {
+      "id": "89abcdef",
+      "save_dir": "/var/lib/pterodactyl/volumes/RAGNAROK_UUID/ShooterGame/Saved/SavedArks",
+      "world_file": "Ragnarok.ark"
+    }
+  },
+  "cluster_dir": "/var/lib/pterodactyl/mounts/ark-cluster/CLUSTER_ID",
+  "retain": 25,
+  "quiet_seconds": 5
+}

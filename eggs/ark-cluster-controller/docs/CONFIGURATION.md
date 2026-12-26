@@ -43,3 +43,7 @@ A Pterodactyl container marked running means only the controller process is runn
 ## Health monitoring
 
 The optional `health` object enables read-only monitoring and controls intervals, timeouts, thresholds and startup grace. See [Health Monitoring](HEALTH.md) for all settings and query-port requirements. Existing configurations default to monitoring disabled.
+
+## Optional maintenance features (0.3.0-dev)
+
+The `players`, `scheduler`, `backup` and `discord` sections are optional and disabled by default. See the [example configuration](../controller.example.json), [maintenance policy and schedules](MAINTENANCE.md), [backup bridge](BACKUP.md) and [Discord notification setup](DISCORD.md). Credentials remain in protected key files rather than JSON. Enable only after verifying fresh RCON and staging behavior.

@@ -10,3 +10,10 @@
 **/controller.json.previous
 **/.controller-*
 **/rcon.*.key
+
+**/backup.key
+**/discord.*.key
+**/panel-read.key
+**/scheduler-state.json
+**/backup/config.json
+**/.message-*

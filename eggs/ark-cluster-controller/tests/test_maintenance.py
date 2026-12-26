@@ -1,0 +1,157 @@
+import copy
+import datetime as dt
+import json
+import pathlib
+import tempfile
+import unittest
+
+from test_controller import CONFIG, FakeApi, module
+from ark_maintenance import Scheduler, count_players, next_run
+
+
+class FakeRcon(FakeApi):
+    def __init__(self):
+        super().__init__()
+        self.players = {}
+        self.warnings = []
+    def list_players(self, name, spec, *, timeout):
+        return self.players.get(name, b"No Players Connected")
+    def broadcast(self, name, spec, seconds, *, timeout):
+        self.warnings.append((name, seconds))
+
+
+class MaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.now = dt.datetime(2026, 12, 26, 5, 0, tzinfo=dt.timezone.utc).timestamp()
+        self.config = copy.deepcopy(CONFIG)
+        self.config["players"] = {"enabled": True, "warnings_seconds": [], "probe_interval_seconds": 1,
+                                  "max_defer_seconds": 60}
+        self.config["scheduler"] = {"enabled": True, "schedules": [
+            {"name":"job","action":"restart","target":"all","time":"05:00","timezone":"UTC","days":[6]}]}
+        self.api = FakeRcon()
+        self.logs = []
+        self.ctl = module.Controller(self.config, self.api, rcon=self.api, log=self.logs.append,
+                                     sleep=lambda _: None, wall=lambda: self.now)
+        self.path = pathlib.Path(self.temp.name) / "journal.json"
+        self.scheduler = Scheduler(self.ctl, self.path, module.atomic_write, wall=lambda: self.now)
+
+    def test_explicit_empty_only(self):
+        self.assertEqual(count_players(b"No Players Connected"), 0)
+        self.assertEqual(count_players(b"0. Player A, 123\n1. Player B, epicid"), 2)
+        for text in (b"", b"error", b"No Players", b"0", b"broken line", b"\xff"):
+            self.assertIsNone(count_players(text))
+
+    def test_player_present_and_unknown_block_manual_stop(self):
+        for reply in (b"0. Player, 123", b"unknown"):
+            self.api.players["island"] = reply
+            self.assertFalse(self.ctl.run_target("stop", "all"))
+        self.assertEqual(self.api.events, [])
+
+    def test_force_bypasses_players_not_save_failure(self):
+        self.api.players["ragnarok"] = b"0. Player, 123"
+        self.api.fail_save = "01234567"
+        self.assertFalse(self.ctl.run_target("restart", "all", force_players=True))
+        self.assertNotIn("stop", [e[0] for e in self.api.events])
+
+    def test_player_rejoins_during_save_wait_blocks_stop(self):
+        self.ctl.sleep = lambda _: self.api.players.update(island=b"0. Player, 123")
+        self.assertFalse(self.ctl.run_target("stop", "all"))
+        self.assertTrue(all(e[0] == "save" for e in self.api.events))
+
+    def test_once_and_no_replay_after_restart(self):
+        self.scheduler.tick()
+        self.assertEqual([e[0] for e in self.api.events].count("start"), 2)
+        original = list(self.api.events)
+        self.scheduler.tick()
+        restarted = Scheduler(self.ctl, self.path, module.atomic_write, wall=lambda: self.now)
+        restarted.tick()
+        self.assertEqual(self.api.events, original)
+
+    def test_occupied_defers_then_runs_when_empty(self):
+        self.api.players["island"] = b"0. Player, 123"
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "deferred")
+        self.now += 5
+        self.api.players["island"] = b"No Players Connected"
+        self.scheduler.tick()
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "completed")
+
+    def test_pending_restart_skipped_on_controller_restart(self):
+        self.api.players["island"] = b"0. Player, 123"
+        self.scheduler.tick()
+        self.api.players.clear()
+        restarted = Scheduler(self.ctl, self.path, module.atomic_write, wall=lambda: self.now)
+        restarted.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(next(iter(restarted.history.values()))["status"], "skipped")
+
+    def test_skip_at_deadline_without_force(self):
+        self.api.players["island"] = b"bad reply"
+        self.scheduler.tick()
+        self.now += 61
+        self.scheduler.tick()
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "skipped")
+        self.assertEqual(self.api.events, [])
+
+    def test_countdown_and_returning_player(self):
+        self.config["players"]["warnings_seconds"] = [5, 1]
+        self.scheduler.tick()
+        self.assertEqual(len(self.api.warnings), 2)
+        self.now += 4
+        self.api.players["island"] = b"0. Player, 123"
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(next(iter(self.scheduler.history.values()))["status"], "deferred")
+
+    def test_offline_map_not_started_by_scheduled_restart(self):
+        self.api.states["89abcdef"] = "offline"
+        self.scheduler.tick()
+        self.assertNotIn("89abcdef", [event[1] for event in self.api.events])
+        self.assertEqual(self.api.states["89abcdef"], "offline")
+
+    def test_scheduler_disabled_in_readonly_mode(self):
+        self.ctl.enabled = False
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(self.scheduler.history, {})
+
+    def test_required_backup_failure_prevents_stops(self):
+        self.config["backup"] = {"enabled": True, "policy": "required"}
+        self.ctl.backup.snapshot = lambda *a, **k: False
+        self.assertFalse(self.ctl.run_target("restart", "all"))
+        self.assertTrue(all(e[0] == "save" for e in self.api.events))
+
+    def test_coordinated_backup_failure_blocks_restart(self):
+        self.config["backup"] = {"enabled": True, "coordinated_restart": True}
+        self.ctl.backup.snapshot = lambda *a, **k: False
+        self.assertFalse(self.ctl.run_target("restart", "all"))
+        self.assertEqual(set(self.api.states.values()), {"offline"})
+
+    def test_bad_journal_refuses_schedule(self):
+        self.path.write_text("{", encoding="utf-8")
+        restarted = Scheduler(self.ctl, self.path, module.atomic_write, wall=lambda: self.now)
+        restarted.tick()
+        self.assertTrue(restarted.failed)
+        self.assertEqual(self.api.events, [])
+
+    def test_missed_minute_never_replayed(self):
+        self.now += 60
+        self.scheduler.tick()
+        self.assertEqual(self.api.events, [])
+
+    def test_dst_nonexistent_hour_skipped(self):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo("Europe/Amsterdam")
+        except ZoneInfoNotFoundError:
+            self.skipTest("IANA database not installed on Windows")
+        item = {"timezone":"Europe/Amsterdam","time":"02:30","days":[7]}
+        before = dt.datetime(2026, 3, 29, 0, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(next_run(item, before).date(), dt.date(2026, 4, 5))
+
+
+if __name__ == "__main__":
+    unittest.main()
