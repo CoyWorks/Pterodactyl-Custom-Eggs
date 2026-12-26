@@ -7,3 +7,5 @@
 *.py[cod]
 .venv/
 .env
+**/controller.json.previous
+**/.controller-*

@@ -6,7 +6,7 @@ A collection of custom Pterodactyl eggs, controllers, installation tools and pra
 
 | Egg | Purpose | Status |
 | --- | --- | --- |
-| [ARK Cluster Controller](eggs/ark-cluster-controller/README.md) | Manage multiple ARK (or compatible game) servers from a single console; save before stop/restart. | Experimental v0.1.0 |
+| [ARK Cluster Controller](eggs/ark-cluster-controller/README.md) | Manage multiple ARK: Survival Evolved map servers from a single console; save before stop/restart. | Experimental v0.2.0-dev |
 
 ## Getting started
 
