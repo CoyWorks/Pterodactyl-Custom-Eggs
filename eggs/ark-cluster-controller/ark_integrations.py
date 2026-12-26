@@ -81,7 +81,7 @@ class BackupClient:
         self.ctl, self.root, self.atomic_write = ctl, pathlib.Path(root), atomic_write
         self.wall, self.clock, self.sleep = wall, clock, sleep
 
-    def request(self, action, *, names=(), mode="independent", fresh_after=None, include_cluster=False):
+    def request(self, action, *, names=(), mode="independent", fresh_after=None, include_cluster=False, timeout=None):
         settings = backup_settings(self.ctl.config)
         if not settings["enabled"]:
             raise RuntimeError("Backup bridge disabled")
@@ -95,14 +95,14 @@ class BackupClient:
         request_path = spool / "requests" / (request_id + ".json")
         response_path = spool / "responses" / (request_id + ".json")
         spool_write(request_path, (json.dumps(envelope(payload, secret)) + "\n").encode())
-        deadline = self.clock() + settings["timeout_seconds"]
+        deadline = self.clock() + (settings["timeout_seconds"] if timeout is None else min(timeout, settings["timeout_seconds"]))
         while self.clock() < deadline:
             if response_path.is_file():
                 if response_path.stat().st_size > 65536:
                     raise RuntimeError("Oversized backup bridge response")
                 data = verify_envelope(json.loads(response_path.read_bytes()), secret)
                 if data.get("id") == request_id and data.get("pending") is True:
-                    self.sleep(1)
+                    self.sleep(min(1, max(0, deadline - self.clock())))
                     continue
                 if data.get("id") != request_id or type(data.get("ok")) is not bool:
                     raise RuntimeError("Invalid backup response")
@@ -116,8 +116,14 @@ class BackupClient:
                         raise RuntimeError("Unverified or mismatched restore point")
                 request_path.unlink(missing_ok=True)
                 return data
-            self.sleep(1)
+            self.sleep(min(1, max(0, deadline - self.clock())))
         raise TimeoutError("Backup bridge timed out; operation unconfirmed")
+
+    def world_stat(self, name, *, timeout):
+        data = self.request("world_stat", names=[name], timeout=timeout)
+        if data.get("map") != name:
+            raise RuntimeError("Mismatched bridge metadata response")
+        return data
 
     def snapshot(self, names, *, mode="independent", fresh_after=None, include_cluster=False):
         try:
@@ -180,7 +186,7 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def event_severity(kind):
-    if kind.endswith("_failed") or kind == "health_alert":
+    if kind.endswith(("_failed", "_timeout")) or kind == "health_alert":
         return "error"
     if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")):
         return "warning"

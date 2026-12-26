@@ -11,14 +11,30 @@
       "save_command": "saveworld",
       "enabled": true,
       "rcon_host": "ark.example.invalid",
-      "rcon_port": 27020
+      "rcon_port": 27020,
+      "save_verification": {
+        "enabled": false,
+        "method": "pterodactyl",
+        "file": "ShooterGame/Saved/SavedArks/TheIsland.ark",
+        "timeout_seconds": 120,
+        "poll_interval_seconds": 2,
+        "stable_seconds": 5
+      }
     },
     "ragnarok": {
       "id": "89abcdef",
       "save_command": "saveworld",
       "enabled": true,
       "rcon_host": "ark.example.invalid",
-      "rcon_port": 27021
+      "rcon_port": 27021,
+      "save_verification": {
+        "enabled": false,
+        "method": "pterodactyl",
+        "file": "ShooterGame/Saved/SavedArks/Ragnarok.ark",
+        "timeout_seconds": 120,
+        "poll_interval_seconds": 2,
+        "stable_seconds": 5
+      }
     }
   },
   "groups": {
@@ -85,7 +101,9 @@
         "schedule_*",
         "backup_*",
         "operation_*",
-        "maintenance_*"
+        "maintenance_*",
+        "save_verified",
+        "save_verification_*"
       ]
     },
     "dedup_seconds": 120,

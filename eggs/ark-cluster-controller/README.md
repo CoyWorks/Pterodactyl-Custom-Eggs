@@ -4,6 +4,8 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 
 ## Features
 
+- Optional per-map world-file verification after confirmed SaveWorld, with stable-file checks and fail-closed shutdown gating.
+
 - Opt-in player-aware stop/restart and scheduled operations with a persistent execution journal.
 - Optional authenticated backup bridge with verified restore points and coordinated offline snapshots.
 - Optional outbound Discord notifications for health, maintenance and backup events.
@@ -22,6 +24,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 ## Quick links
 
 - [Importable Egg JSON](egg-ark-cluster-controller.json)
+- [SaveWorld file verification](docs/SAVE_VERIFICATION.md)
 - [Direct RCON saves and migration](docs/RCON.md)
 - [Installation](docs/INSTALLATION.md)
 - [Player awareness and scheduled maintenance](docs/MAINTENANCE.md)

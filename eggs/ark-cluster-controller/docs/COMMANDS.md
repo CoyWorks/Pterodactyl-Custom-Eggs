@@ -57,3 +57,5 @@ Map options are `id`, `save_command`, `query_host`, `query_port`, `rcon_host`, a
 The pre-stop SaveWorld commands use fresh private-network RCON connections in parallel. Only the matching World Saved response counts as confirmation; disk durability is not independently verified. Any missing or failed confirmation aborts before new stop signals. The controller then waits the configured delay and issues graceful stop signals. If a target is already starting, it refuses the shutdown rather than assume a save was possible. If Pterodactyl forces the controller down before its workflow finishes, inspect the target states and guard before resuming.
 
 See [Maintenance](MAINTENANCE.md), [Backup](BACKUP.md) and [Discord](DISCORD.md) for opt-in settings and safety limitations.
+
+`save-status [all|alias|group]` shows the last observed file verification result and last verified time (in-memory, per current map configuration). See [Save verification](SAVE_VERIFICATION.md). Where enabled, save/backup/stop/restart require both RCON confirmation and a fresh stable world file.

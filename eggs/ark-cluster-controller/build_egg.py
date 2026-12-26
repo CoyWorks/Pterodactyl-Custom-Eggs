@@ -13,13 +13,15 @@ def build():
     config = (HERE / "controller.example.json").read_text(encoding="utf-8")
     maintenance = (HERE / "ark_maintenance.py").read_text(encoding="utf-8")
     integrations = (HERE / "ark_integrations.py").read_text(encoding="utf-8")
+    verification = (HERE / "ark_save_verification.py").read_text(encoding="utf-8")
     script = (
         "#!/bin/ash\nset -eu\ncd /mnt/server\n"
         'if [ -f controller.py ]; then cp -p controller.py "controller.py.pre-install.$(date +%Y%m%d%H%M%S).bak"; fi\n'
         "cat > controller.py <<'PY'\n" + source + "PY\n"
-        'for file in ark_maintenance.py ark_integrations.py; do if [ -f "$file" ]; then cp -p "$file" "$file.pre-install.$(date +%Y%m%d%H%M%S).bak"; fi; done\n'
+        'for file in ark_maintenance.py ark_integrations.py ark_save_verification.py; do if [ -f "$file" ]; then cp -p "$file" "$file.pre-install.$(date +%Y%m%d%H%M%S).bak"; fi; done\n'
         "cat > ark_maintenance.py <<'PY'\n" + maintenance + "PY\n"
         "cat > ark_integrations.py <<'PY'\n" + integrations + "PY\n"
+        "cat > ark_save_verification.py <<'PY'\n" + verification + "PY\n"
         "if [ ! -e controller.json ]; then\n"
         "  cat > controller.json <<'JSON'\n" + config + "JSON\nfi\n"
         "touch .pteroignore\n"
@@ -27,7 +29,7 @@ def build():
         "grep -Fxq 'rcon.*.key' .pteroignore || printf 'rcon.*.key\\n' >> .pteroignore\n"
         "grep -Fxq 'backup.key' .pteroignore || printf 'backup.key\\n' >> .pteroignore\n"
         "grep -Fxq 'discord.*.key' .pteroignore || printf 'discord.*.key\\n' >> .pteroignore\n"
-        "chmod 644 controller.py controller.json ark_maintenance.py ark_integrations.py\n"
+        "chmod 644 controller.py controller.json ark_maintenance.py ark_integrations.py ark_save_verification.py\n"
         "for key in backup.key discord.*.key; do if [ -f \"$key\" ]; then chmod 600 \"$key\"; fi; done\n"
         "if [ -e api.key ]; then chmod 600 api.key; fi\n"
         "for key in rcon.*.key; do if [ -f \"$key\" ]; then chmod 600 \"$key\"; fi; done\n"
