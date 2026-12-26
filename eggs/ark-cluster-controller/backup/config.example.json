@@ -18,5 +18,9 @@
   },
   "cluster_dir": "/var/lib/pterodactyl/mounts/ark-cluster/CLUSTER_ID",
   "retain": 25,
-  "quiet_seconds": 5
+  "quiet_seconds": 5,
+  "watcher_archives": {
+    "maps": {},
+    "cluster": null
+  }
 }

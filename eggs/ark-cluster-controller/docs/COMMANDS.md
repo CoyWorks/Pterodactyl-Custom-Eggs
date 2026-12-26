@@ -20,7 +20,8 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | schedule list / schedule preview | Show configured schedules and next times. |
 | schedule history | Show recent execution claims and results. |
 | schedule enable NAME / schedule disable NAME | Edit an existing schedule's enabled flag. |
-| backup status | Report recent verified restore points. |
+| backup status | Report recent bridge and configured watcher restore points (cached when unchanged). |
+| backup verify | Recheck every configured archive; may be slow. |
 | backup all/alias/group | Save running maps, then request a host snapshot. |
 | discord test | Queue a test notification for configured destinations. |
 | help | Show commands and configured aliases. |

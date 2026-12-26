@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-CONTROLLER_VERSION = "0.3.4-dev"
+CONTROLLER_VERSION = "0.3.5-dev"
 USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
 DISCORD_DRAIN_SECONDS = 5
 
@@ -147,18 +147,34 @@ class BackupClient:
             self.ctl.emit("backup_failed", maps=list(names), mode=mode, reason="backup failed or unconfirmed")
             return False
 
-    def status(self):
+    def status(self, *, force=False):
         try:
-            result = self.request("status")
+            result = self.request("verify" if force else "status")
             for item in result.get("restore_points", [])[:20]:
                 self.ctl.say(f"{item.get('archive', 'unknown')}: {item.get('mode')} maps={','.join(item.get('maps', []))} "
-                             f"cluster={item.get('include_cluster')} verified={item.get('verified')} at={item.get('created_at')}")
+                             f"cluster={item.get('include_cluster')} verified={item.get('verified')} at={item.get('created_at')} "
+                             f"checked={item.get('checked_at', 'unknown')}")
             for scope in result.get("scopes", []):
                 self.ctl.say(f"Retention: {scope.get('mode')} maps={','.join(scope.get('maps', []))} "
                              f"cluster={scope.get('include_cluster')} verified={scope.get('verified_count')}/"
                              f"{scope.get('retain')} latest={scope.get('latest')}")
             if not result.get("restore_points"):
-                self.ctl.say("No restore points reported.")
+                self.ctl.say("No on-demand bridge restore points reported.")
+            watchers = result.get("watcher_scopes")
+            if watchers is None:
+                self.ctl.say("Watcher status unsupported by this bridge version.")
+            elif not watchers:
+                self.ctl.say("No watcher stores configured.")
+            else:
+                for row in watchers:
+                    label = row["map"] if row["scope"] == "independent-world" else "CrossARK"
+                    if not row["available"]:
+                        self.ctl.say(f"Watcher {label}: unavailable (read-only metadata)")
+                        continue
+                    self.ctl.say(f"Watcher {label} ({row['scope']}): SHA-256={row['sha256_count']} "
+                                 f"legacy-CRC={row['legacy_crc_count']} invalid={row['invalid_count']} retain={row['retain']} "
+                                 f"latest={row['latest']} archive={row['latest_archive']} "
+                                 f"verification={row['latest_verification']} checked={row['checked_at']}")
         except Exception:
             self.ctl.say("Backup status unavailable.")
 

@@ -1080,7 +1080,7 @@ def main():
         ctl.say("Maps: map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
         ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
-        ctl.say("      schedule list/history/enable/disable NAME | backup status | backup all|alias|group | discord test")
+        ctl.say("      schedule list/history/enable/disable NAME | backup status|verify | backup all|alias|group | discord test")
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
@@ -1139,8 +1139,8 @@ def main():
                 else:
                     raise ValueError("Use schedule list/history/preview or schedule enable/disable NAME")
                 continue
-            if parts == ["backup", "status"]:
-                ctl.backup.status()
+            if parts in (["backup", "status"], ["backup", "verify"]):
+                ctl.backup.status(force=parts[1] == "verify")
                 continue
             if parts == ["discord", "test"]:
                 ctl.say(f"Discord test queued for {notifier.publish({'kind': 'test', 'reason': 'manual test'}, test=True)} destination(s).")
