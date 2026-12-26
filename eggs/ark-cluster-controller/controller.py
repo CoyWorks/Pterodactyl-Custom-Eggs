@@ -26,7 +26,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings
-VERSION = "0.3.1-dev"
+from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
+VERSION = "0.3.2-dev"
 STATES = ("offline", "starting", "running", "stopping")
 RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
 
@@ -47,7 +48,7 @@ class ApiClient:
         self.key_path = pathlib.Path(key_path)
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def request(self, server_id, endpoint, payload=None, *, timeout=15):
+    def request(self, server_id, endpoint, payload=None, *, timeout=15, max_bytes=None):
         token = self.key_path.read_text(encoding="utf-8").strip()
         if not token:
             raise RuntimeError("api.key is empty")
@@ -60,12 +61,18 @@ class ApiClient:
         )
         try:
             with self.opener.open(req, timeout=timeout) as result:
-                raw = result.read()
+                raw = result.read() if max_bytes is None else result.read(max_bytes + 1)
+                if max_bytes is not None and len(raw) > max_bytes:
+                    raise RuntimeError("API response too large")
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"API HTTP {exc.code}: {endpoint}") from None
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"API connection failed: {type(exc).__name__}") from None
+
+    def list_files(self, server_id, directory, *, timeout=15):
+        query = urllib.parse.urlencode({"directory": "/" + directory.lstrip("/")})
+        return self.request(server_id, "files/list?" + query, timeout=timeout, max_bytes=8 * 1024 * 1024)
 
     def resources(self, server_id, *, timeout=15):
         return self.request(server_id, "resources", timeout=timeout)["attributes"]
@@ -281,6 +288,9 @@ def validate_config(data):
         command = spec.get("save_command", "saveworld")
         if not isinstance(command, str) or not command.strip() or "\n" in command or "\r" in command:
             raise ValueError(f"{name}: save_command must be a non-empty single-line game command")
+        verification = verification_settings(spec)
+        if verification["enabled"] and verification["method"] == "bridge" and not backup_settings(data)["enabled"]:
+            raise ValueError(f"{name}: bridge verification requires backup.enabled")
     health_settings(data)
     player_settings(data)
     backup_settings(data)
@@ -313,6 +323,7 @@ class Controller:
         self.event_sink = None
         self.players = PlayerAwareness(self)
         self.backup = BackupClient(self, ROOT, atomic_write)
+        self.save_verifier = SaveVerifier(self)
         self.lock = threading.RLock()
         self.intent_lock = threading.Lock()
         self.intents = {}
@@ -391,8 +402,9 @@ class Controller:
     def save_one(self, name):
         if self.state(name) != "running":
             raise RuntimeError("Not running; cannot save")
-        self.rcon.save_world(name, self.servers[name], timeout=self.config.get("rcon_timeout_seconds", 60))
-        self.say(f"{name}: World Saved (ARK RCON confirmation; disk durability not independently verified)")
+        spec = self.servers[name]
+        return self.save_verifier.execute(name, spec, lambda: self.rcon.save_world(
+            name, spec, timeout=self.config.get("rcon_timeout_seconds", 60)))
 
     def prepare_stop(self, name):
         current = self.state(name)
@@ -428,7 +440,7 @@ class Controller:
             if not self.players.allow(running, forced=force_players):
                 return False
             save_started = self.wall()
-            ok, _ = self.parallel(self.save_one, running)
+            ok, saves = self.parallel(self.save_one, running)
             if not ok:
                 self.say("STOP ABORTED: a save command failed. No new stop signals sent.")
                 return False
@@ -437,7 +449,7 @@ class Controller:
             self.sleep(delay)
             settings = backup_settings(self.config)
             if settings["enabled"] and settings["policy"] != "off":
-                verified = self.backup.snapshot(running, fresh_after={name: save_started for name in running})
+                verified = self.backup.snapshot(running, fresh_after=backup_freshness(running, saves, save_started))
                 if not verified and settings["policy"] == "required":
                     self.say("STOP ABORTED: required backup failed.")
                     return False
@@ -509,11 +521,13 @@ class Controller:
                 return False
             running = [name for name in names if states[name] == "running"]
             started = self.wall()
+            saves = {}
             if running:
-                if not self.parallel(self.save_one, running)[0]:
+                ok, saves = self.parallel(self.save_one, running)
+                if not ok:
                     return False
                 self.sleep(self.config.get("save_wait_seconds", 15))
-            return self.backup.snapshot(names, fresh_after={name: started for name in running},
+            return self.backup.snapshot(names, fresh_after=backup_freshness(running, saves, started),
                                         include_cluster=set(names) == set(self.servers))
         if cmd in ("start", "save"):
             return self.parallel(self.start_one if cmd == "start" else self.save_one, names)[0]
@@ -796,7 +810,7 @@ class HealthMonitor:
                           f"sample={rec['sample_at']} last_api_success={rec['last_api_success'] or 'n/a'} "
                           f"({rec['reason']})")
             counts[status] = counts.get(status, 0) + 1
-            self.ctl.say(f"{name}: {status} | {detail}")
+            self.ctl.say(f"{name}: {status} | {detail} | {self.ctl.save_verifier.summary(name, specs[name])}")
         self.ctl.say("Health summary: " + (", ".join(f"{key}={value}" for key, value in sorted(counts.items())) or "no maps"))
 
 
@@ -995,10 +1009,10 @@ def main():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
         ctl.say("Maps: map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
-        ctl.say("      config reload | health [all|alias|group] | players [all|alias|group]")
+        ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
         ctl.say("      schedule list/history/enable/disable NAME | backup status | backup all|alias|group | discord test")
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
-        ctl.say("Stop and Restart require a World Saved reply over fresh private RCON before graceful stop.")
+        ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
     ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
     ctl.say("ARK Cluster Controller ready")
@@ -1039,6 +1053,11 @@ def main():
                 notifier.close()
                 ctl.say("Controller shutting down.")
                 return
+            if parts[0] == "save-status":
+                if len(parts) > 2:
+                    raise ValueError("Use save-status [all|alias|group]")
+                ctl.save_verifier.show(parts[1] if len(parts) == 2 else "all")
+                continue
             if parts[0] == "players":
                 if len(parts) > 2:
                     raise ValueError("Use players [all|alias|group]")

@@ -226,13 +226,23 @@ class Bridge:
         finally:
             temp.unlink(missing_ok=True)
 
+    def world_stat(self, name):
+        # Request supplies an alias only: no caller-controlled filesystem paths.
+        spec = self.maps[name]
+        source = pathlib.Path(spec["save_dir"])
+        if not source.is_dir() or source.is_symlink():
+            raise ValueError("Save directory unavailable")
+        inode, size, mtime_ns, ctime_ns = file_stamp(source / spec["world_file"])
+        return {"map": name, "server_id": spec["id"], "world_file": spec["world_file"],
+                "stamp": {"mtime_ns": mtime_ns, "size": size, "inode": inode, "ctime_ns": ctime_ns}}
+
     def check_request(self, payload, ident):
         if set(payload) != {"id", "issued", "action", "maps", "mode", "fresh_after", "include_cluster"} or payload["id"] != ident:
             raise ValueError("Invalid request")
         issued = payload["issued"]
         if type(issued) not in (int, float) or not math.isfinite(issued) or not -10 <= self.clock() - issued <= 300:
             raise ValueError("Expired or future request")
-        if payload["action"] not in ("status", "backup"):
+        if payload["action"] not in ("status", "backup", "world_stat"):
             raise ValueError("Unsupported action")
         names = payload["maps"]
         if (not isinstance(names, list) or any(not isinstance(n, str) or n not in self.maps for n in names)
@@ -246,6 +256,8 @@ class Bridge:
         if (not isinstance(fresh, dict) or any(n not in names or type(t) not in (int, float) or not math.isfinite(t)
                                              or t < 0 or t > self.clock()+10 for n, t in fresh.items())):
             raise ValueError("Invalid freshness request")
+        if payload["action"] == "world_stat" and (len(names) != 1 or fresh or payload["include_cluster"] or payload["mode"] != "independent"):
+            raise ValueError("Invalid world metadata scope")
 
     def process(self, path):
         ident = path.stem
@@ -265,6 +277,8 @@ class Bridge:
             spool_write(response, (json.dumps(envelope({"id": ident, "pending": True}, self.secret)) + "\n").encode())
             if payload["action"] == "status":
                 result = self.status()
+            elif payload["action"] == "world_stat":
+                result = self.world_stat(payload["maps"][0])
             else:
                 result = self.snapshot(payload)
             result = {"id": ident, "ok": True, **result}

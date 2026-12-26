@@ -20,3 +20,5 @@ Test a manual save on a disposable map, verify the reply and actual current worl
 **Upgrading while maps are live:** stopping/restarting the old controller normally triggers cluster shutdown. Back up the existing controller and configure new credentials first, and perform a controlled upgrade when the games are already safely offline. Do not select restart in the panel just to load the new source while players are present.
 
 Reference: https://developer.valvesoftware.com/wiki/Source_RCON_Protocol
+
+For additional evidence of a completed world save, enable [world-file verification](SAVE_VERIFICATION.md) per map. RCON confirmation remains mandatory.

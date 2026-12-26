@@ -47,3 +47,7 @@ The optional `health` object enables read-only monitoring and controls intervals
 ## Optional maintenance features (0.3.0-dev)
 
 The `players`, `scheduler`, `backup` and `discord` sections are optional and disabled by default. See the [example configuration](../controller.example.json), [maintenance policy and schedules](MAINTENANCE.md), [backup bridge](BACKUP.md) and [Discord notification setup](DISCORD.md). Credentials remain in protected key files rather than JSON. Enable only after verifying fresh RCON and staging behavior.
+
+## Per-map SaveWorld file verification
+
+Each server entry can optionally include `save_verification` (disabled by default). See [Save verification](SAVE_VERIFICATION.md) for backend permissions, timeouts and example paths. Configure via JSON and `config reload`.

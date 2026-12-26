@@ -85,6 +85,30 @@ class IntegrationTests(unittest.TestCase):
         result = verify_envelope(json.loads(response.read_bytes()), b"test-secret")
         self.assertTrue(result["verified"] and result["ok"])
 
+    def test_world_stat_bridge_authenticated_roundtrip(self):
+        config = copy.deepcopy(CONFIG)
+        ctl = module.Controller(config, FakeApi(), log=lambda _: None)
+        def process_sleep(_):
+            for path in (self.spool / "requests").glob("*.json"):
+                self.backup.process(path)
+        client = BackupClient(ctl, self.root, module.atomic_write, sleep=process_sleep)
+        with patch("ark_integrations.backup_settings", return_value={"enabled": True, "spool_path": str(self.spool), "timeout_seconds": 5}):
+            stat = client.world_stat("island", timeout=5)
+            self.assertEqual(stat["server_id"], "01234567")
+            self.assertEqual(stat["world_file"], "TheIsland.ark")
+            self.assertEqual(stat["stamp"]["size"], 5)
+            self.assertNotIn("path", stat)
+            with self.assertRaises(RuntimeError):
+                client.world_stat("unknown", timeout=5)
+
+    def test_world_stat_rejects_noncanonical_scope(self):
+        request = dict(self.payload, action="world_stat", include_cluster=True)
+        with self.assertRaises(ValueError):
+            self.backup.check_request(request, request["id"])
+        request = dict(request, include_cluster=False, maps=["../island"])
+        with self.assertRaises(ValueError):
+            self.backup.check_request(request, request["id"])
+
     def test_backup_client_roundtrip(self):
         config = copy.deepcopy(CONFIG)
         # Production spool paths are POSIX; use the local path via isolated settings mock.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2-dev — Verified world-file saves
+
+- Opt-in per-map SaveWorld verification through Panel file listing or authenticated host bridge metadata.
+- Fresh baseline, positive RCON confirmation, bounded polling and stable-file checks; failure gates shutdown and backup operations.
+- `save-status`, health summaries, events and verified source timestamps for backup freshness.
+- Existing configurations are unchanged until enabled; real ASE acceptance tests remain necessary.
+
 ## 0.3.1-dev — Maintenance hardening
 
 - Cancel stale pending operations when controller power intent, selected maps or maintenance policies change. Explicit preview and configurable player sample age.

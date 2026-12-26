@@ -61,3 +61,7 @@ Back up the controller's existing source, configuration and key securely before 
 ## Upgrade to 0.3.0-dev
 
 The updated installer preserves the current configuration and key files and installs `controller.py`, `ark_maintenance.py` and `ark_integrations.py`. When updating manually, copy all three together while the controller is offline. Back up these files and `scheduler-state.json` before upgrading. Existing configuration continues to work; new sections default off. Review [maintenance](MAINTENANCE.md), [backup](BACKUP.md) and [Discord](DISCORD.md) separately, then enable only tested features. Do not reinstall or stop an active live controller without checking the game shutdown behavior.
+
+## Upgrade to 0.3.2-dev
+
+The installer additionally installs `ark_save_verification.py`; copy all four controller modules together for manual upgrades. Preserve the existing configuration and protected keys. Enable [SaveWorld verification](SAVE_VERIFICATION.md) individually after testing the chosen backend. If using the bridge, upgrade its script and adjacent integration module together before enabling the new metadata operation.
