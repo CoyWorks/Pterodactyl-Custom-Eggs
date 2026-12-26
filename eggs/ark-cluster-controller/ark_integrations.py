@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import math
 import os
 import tempfile
 import pathlib
@@ -135,6 +136,10 @@ class BackupClient:
             for item in result.get("restore_points", [])[:20]:
                 self.ctl.say(f"{item.get('archive', 'unknown')}: {item.get('mode')} maps={','.join(item.get('maps', []))} "
                              f"cluster={item.get('include_cluster')} verified={item.get('verified')} at={item.get('created_at')}")
+            for scope in result.get("scopes", []):
+                self.ctl.say(f"Retention: {scope.get('mode')} maps={','.join(scope.get('maps', []))} "
+                             f"cluster={scope.get('include_cluster')} verified={scope.get('verified_count')}/"
+                             f"{scope.get('retain')} latest={scope.get('latest')}")
             if not result.get("restore_points"):
                 self.ctl.say("No restore points reported.")
         except Exception:
@@ -142,7 +147,7 @@ class BackupClient:
 
 
 DISCORD_DEFAULTS = {"enabled": False, "destinations": {}, "dedup_seconds": 120,
-                    "timeout_seconds": 5, "max_retries": 2}
+                    "timeout_seconds": 5, "max_retries": 2, "min_interval_seconds": 1}
 
 
 def discord_settings(config):
@@ -152,14 +157,18 @@ def discord_settings(config):
     value = {**DISCORD_DEFAULTS, **data}
     if type(value["enabled"]) is not bool:
         raise ValueError("discord.enabled must be boolean")
-    for key, low, high in (("dedup_seconds", 0, 3600), ("timeout_seconds", 1, 15), ("max_retries", 0, 3)):
+    for key, low, high in (("dedup_seconds", 0, 3600), ("timeout_seconds", 1, 15), ("max_retries", 0, 3), ("min_interval_seconds", 0, 60)):
         if type(value[key]) is not int or not low <= value[key] <= high:
             raise ValueError(f"Invalid discord.{key}")
     destinations = value["destinations"]
     if not isinstance(destinations, dict) or len(destinations) > 10:
         raise ValueError("Invalid Discord destinations")
-    for name, events in destinations.items():
+    for name, rule in destinations.items():
+        events = rule.get("events") if isinstance(rule, dict) else rule
+        severity = rule.get("min_severity", "info") if isinstance(rule, dict) else "info"
         if (not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_-]+", name) or not isinstance(events, list) or not events
+                or (isinstance(rule, dict) and set(rule) - {"events", "min_severity"})
+                or severity not in ("info", "warning", "error")
                 or any(not isinstance(event, str) or not re.fullmatch(r"(?:[a-z][a-z0-9_]*\*?|\*)", event) for event in events)):
             raise ValueError("Invalid Discord destination/events")
     return value
@@ -170,6 +179,14 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def event_severity(kind):
+    if kind.endswith("_failed") or kind == "health_alert":
+        return "error"
+    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")):
+        return "warning"
+    return "info"
+
+
 class DiscordNotifier:
     def __init__(self, ctl, root, *, clock=time.monotonic, opener=None):
         self.ctl, self.root, self.clock = ctl, pathlib.Path(root), clock
@@ -178,6 +195,7 @@ class DiscordNotifier:
         self.stop_event = threading.Event()
         self.thread = None
         self.seen = {}
+        self.next_send = {}
         self.lock = threading.Lock()
 
     def start(self):
@@ -200,8 +218,9 @@ class DiscordNotifier:
             return 0
         # Render only named controller-generated fields, never secrets/player names.
         kind = str(event.get("kind", "event"))[:80]
-        parts = [kind.replace("_", " ")]
-        for field in ("map", "maps", "schedule", "status", "reason", "seconds", "mode", "archive", "at"):
+        severity = event_severity(kind)
+        parts = [severity.upper(), kind.replace("_", " ")]
+        for field in ("map", "maps", "schedule", "action", "status", "reason", "seconds", "mode", "archive", "at"):
             if field in event:
                 value = event[field]
                 if isinstance(value, list):
@@ -212,8 +231,11 @@ class DiscordNotifier:
         with self.lock:
             now = self.clock()
             self.seen = {key: when for key, when in self.seen.items() if now - when < settings["dedup_seconds"]}
-            for name, patterns in settings["destinations"].items():
-                if not test and not self.matches(kind, patterns):
+            for name, rule in settings["destinations"].items():
+                patterns = rule.get("events") if isinstance(rule, dict) else rule
+                minimum = rule.get("min_severity", "info") if isinstance(rule, dict) else "info"
+                levels = ("info", "warning", "error")
+                if not test and (levels.index(severity) < levels.index(minimum) or not self.matches(kind, patterns)):
                     continue
                 identity = (name, kind, event.get("map"), tuple(event.get("maps", [])), event.get("schedule"), event.get("status"), event.get("reason"), event.get("seconds"))
                 if not test and identity in self.seen:
@@ -253,6 +275,12 @@ class DiscordNotifier:
             if self.stop_event.is_set():
                 return
             try:
+                wait = max(0, self.next_send.get(name, 0) - self.clock())
+                if wait > max(30, settings.get("min_interval_seconds", 1)):
+                    raise RuntimeError("Discord delivery deferred beyond limit")
+                if wait and self.stop_event.wait(wait):
+                    return
+                self.next_send[name] = self.clock() + settings.get("min_interval_seconds", 1)
                 with self.opener.open(req, timeout=settings["timeout_seconds"]) as response:
                     response.read(1024)
                 return
@@ -260,7 +288,14 @@ class DiscordNotifier:
                 if error.code != 429 and error.code < 500:
                     raise RuntimeError("Discord rejected notification") from None
                 try:
-                    delay = max(0.5, min(30, float(error.headers.get("Retry-After", 2 ** attempt))))
+                    delay = float(error.headers.get("Retry-After", 2 ** attempt))
+                    if not math.isfinite(delay) or delay < 0:
+                        raise ValueError("Invalid retry delay")
+                    delay = max(0.5, delay)
+                    if error.code == 429:
+                        self.next_send[name] = max(self.next_send.get(name, 0), self.clock() + delay)
+                    if delay > 30:
+                        raise RuntimeError("Discord retry deferred beyond delivery limit") from None
                 except (TypeError, ValueError):
                     delay = 2 ** attempt
             except (urllib.error.URLError, TimeoutError, OSError):

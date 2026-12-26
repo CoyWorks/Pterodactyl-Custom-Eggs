@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1-dev — Maintenance hardening
+
+- Cancel stale pending operations when controller power intent, selected maps or maintenance policies change. Explicit preview and configurable player sample age.
+- Backward-compatible Discord severity routing and per-destination pacing; respect extended rate limits.
+- Backup retention scope summaries and expired spool cleanup; additional regression cases.
+
 ## 0.3.0-dev — Optional maintenance automation
 
 - Fresh RCON player presence, fail-closed maintenance checks, countdown announcements and explicit player-only override.

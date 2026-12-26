@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 ACTIONS = ("start", "stop", "restart", "save", "backup")
 DISRUPTIVE = ("stop", "restart")
 PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
-                   "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10,
+                   "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10, "max_sample_age_seconds": 15,
                    "warnings_seconds": [300, 60, 10]}
 
 
@@ -24,7 +24,7 @@ def player_settings(config):
             raise ValueError(f"players.{key} must be boolean")
     if value["policy"] not in ("defer", "skip"):
         raise ValueError("players.policy must be defer or skip")
-    for key, low, high in (("max_defer_seconds", 0, 86400), ("timeout_seconds", 1, 30), ("probe_interval_seconds", 1, 60)):
+    for key, low, high in (("max_defer_seconds", 0, 86400), ("timeout_seconds", 1, 30), ("probe_interval_seconds", 1, 60), ("max_sample_age_seconds", 1, 60)):
         if type(value[key]) is not int or not low <= value[key] <= high:
             raise ValueError(f"Invalid players.{key}")
     warnings = value["warnings_seconds"]
@@ -206,7 +206,7 @@ class Scheduler:
             return False
         if previous.get("status") != status:
             self.ctl.emit("schedule_" + status, schedule=extra.get("schedule", previous.get("schedule", "")),
-                          reason=reason, maps=extra.get("maps", previous.get("maps", [])))
+                          reason=reason, maps=extra.get("maps", previous.get("maps", [])), status=status)
         return True
 
     def start(self):
@@ -260,6 +260,7 @@ class Scheduler:
                 if key in self.history:
                     continue
                 names = self.ctl.selected(item["target"])
+                selected = list(names)
                 if not self.mark(key, "claimed", "schedule due", schedule=item["name"], maps=names):
                     return
                 if item["action"] in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
@@ -280,7 +281,10 @@ class Scheduler:
                     continue
                 job = {"schedule": item.copy(), "names": names, "ids": {n: self.ctl.sid(n) for n in names},
                        "deadline": now + player_settings(self.ctl.config)["max_defer_seconds"], "countdown": None,
-                       "warned": set(), "policy": player_settings(self.ctl.config)}
+                       "warned": set(), "policy": player_settings(self.ctl.config),
+                       "selected": selected, "intent_version": self.ctl.intent_snapshot()[0],
+                       "specs": {n: dict(self.ctl.servers[n]) for n in names},
+                       "backup_policy": dict(self.ctl.config.get("backup", {}))}
                 self.pending[key] = job
                 self.advance(key, job, now)
                 if self.failed or self.stop_event.is_set():
@@ -297,17 +301,29 @@ class Scheduler:
                or self.ctl.sid(n) != job["ids"][n] for n in names):
             finish("skipped", "target roster changed")
             return
+        if set(self.ctl.selected(item["target"])) != set(job["selected"]) or any(
+                self.ctl.servers[n] != job["specs"][n] for n in names):
+            finish("skipped", "target selection or configuration changed")
+            return
+        if self.ctl.config.get("backup", {}) != job["backup_policy"]:
+            finish("skipped", "backup policy changed")
+            return
         forced = False
         if item["action"] in DISRUPTIVE:
+            if self.ctl.intent_snapshot()[0] != job["intent_version"]:
+                finish("skipped", "power intent changed during maintenance wait")
+                return
             settings = player_settings(self.ctl.config)
             if not settings["enabled"]:
                 finish("skipped", "player awareness disabled")
                 return
-            if now < job.get("next_probe", 0) and (job["countdown"] is None or now < job["countdown"]):
+            if (0 <= now - job.get("sample_at", float("-inf")) < settings["max_sample_age_seconds"]
+                    and now < job.get("next_probe", 0) and (job["countdown"] is None or now < job["countdown"])):
                 present = job.get("present", True)
             else:
                 present = any(value != 0 for value in self.ctl.players.observe(names).values())
                 job["present"] = present
+                job["sample_at"] = now
                 job["next_probe"] = now + settings["probe_interval_seconds"]
             forced = present and now >= job["deadline"] and settings["force_after_deadline"]
             if present and not forced:
@@ -359,4 +375,12 @@ class Scheduler:
                 now = dt.datetime.fromtimestamp(self.wall(), dt.timezone.utc)
                 for item in settings["schedules"]:
                     due = next_run(item, now) if item.get("enabled", True) else None
-                    self.ctl.say(f"{item['name']}: {item['action']} {item['target']} | next {due.isoformat() if due else 'disabled'}")
+                    targets = ", ".join(self.ctl.selected(item["target"])) or "(none)"
+                    self.ctl.say(f"{item['name']}: {item['action']} {item['target']} [{targets}] | "
+                                 f"timezone={item['timezone']} | next {due.isoformat() if due else 'disabled'}")
+                    if item["action"] in DISRUPTIVE:
+                        policy = player_settings(self.ctl.config)
+                        self.ctl.say(f"  players={'enabled' if policy['enabled'] else 'disabled (job blocked)'} "
+                                     f"policy={policy['policy']} max_defer={policy['max_defer_seconds']}s "
+                                     f"force={policy['force_after_deadline']} warnings={policy['warnings_seconds']} "
+                                     f"backup={self.ctl.config.get('backup', {}).get('policy', 'off')}")

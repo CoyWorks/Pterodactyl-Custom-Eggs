@@ -26,7 +26,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings
-VERSION = "0.3.0-dev"
+VERSION = "0.3.1-dev"
 STATES = ("offline", "starting", "running", "stopping")
 RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
 

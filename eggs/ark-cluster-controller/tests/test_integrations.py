@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 from test_controller import CONFIG, FakeApi, module
@@ -118,6 +119,65 @@ class IntegrationTests(unittest.TestCase):
         name, content, settings = notifier.queue.get_nowait()
         notifier.deliver(name, content, settings)
         self.assertEqual(opener.body["allowed_mentions"], {"parse":[]})
+
+    def test_backup_status_scope_and_corruption(self):
+        first = self.backup.snapshot(self.payload)
+        status = self.backup.status()
+        self.assertEqual(status["scopes"][0]["retain"], 1)
+        self.assertEqual(status["scopes"][0]["verified_count"], 1)
+        self.assertEqual(status["scopes"][0]["latest"], first["created_at"])
+        (self.backup.output / first["archive"]).write_bytes(b"corrupt")
+        self.assertEqual(self.backup.status()["scopes"][0]["verified_count"], 0)
+
+    def test_failed_partial_archive_does_not_evict_valid(self):
+        first = self.backup.snapshot(self.payload)
+        with patch.object(bridge, "verify_archive", side_effect=ValueError("test failure")):
+            with self.assertRaises(ValueError):
+                self.backup.snapshot(self.payload)
+        self.assertTrue((self.backup.output / first["archive"]).exists())
+        self.assertEqual(len(self.backup.metadata()), 1)
+        self.assertEqual(list(self.backup.output.glob("*.partial")), [])
+
+    def test_backup_timeout_and_unavailable_bridge(self):
+        ctl = module.Controller(copy.deepcopy(CONFIG), FakeApi(), log=lambda _: None)
+        now = [0]
+        client = BackupClient(ctl, self.root, module.atomic_write, clock=lambda: now[0],
+                              sleep=lambda n: now.__setitem__(0, now[0] + n))
+        with patch("ark_integrations.backup_settings", return_value={"enabled": True, "spool_path": str(self.spool), "timeout_seconds": 5}):
+            self.assertFalse(client.snapshot(["island"]))
+            self.assertEqual(now[0], 5)
+        with patch("ark_integrations.backup_settings", return_value={"enabled": True, "spool_path": str(self.root / "missing"), "timeout_seconds": 5}):
+            self.assertFalse(client.snapshot(["island"]))
+
+    def test_discord_severity_routing(self):
+        config = copy.deepcopy(CONFIG)
+        config["discord"] = {"enabled": True, "destinations": {"ops": {"events": ["*"], "min_severity": "warning"}}}
+        ctl = module.Controller(config, FakeApi(), log=lambda _: None)
+        notifier = DiscordNotifier(ctl, self.root)
+        self.assertEqual(notifier.publish({"kind": "operation_completed"}), 0)
+        self.assertEqual(notifier.publish({"kind": "schedule_deferred"}), 1)
+        self.assertEqual(notifier.publish({"kind": "backup_failed"}), 1)
+        self.assertEqual(notifier.publish({"kind": "test"}, test=True), 1)
+
+    def test_discord_rate_limit_blocks_early_retry(self):
+        config = copy.deepcopy(CONFIG)
+        config["discord"] = {"enabled": True, "destinations": {"ops": ["*"]}}
+        ctl = module.Controller(config, FakeApi(), log=lambda _: None)
+        (self.root / "discord.ops.key").write_text("https://discord.com/api/webhooks/123/token")
+        class Opener:
+            calls = 0
+            def open(self, request, timeout):
+                self.calls += 1
+                raise urllib.error.HTTPError(request.full_url, 429, "rate limited", {"Retry-After": "120"}, None)
+        opener = Opener()
+        notifier = DiscordNotifier(ctl, self.root, opener=opener, clock=lambda: 0)
+        notifier.publish({"kind": "backup_failed"})
+        name, content, settings = notifier.queue.get_nowait()
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                notifier.deliver(name, content, settings)
+        self.assertEqual(opener.calls, 1)
+        self.assertEqual(notifier.next_send[name], 120)
 
     def test_discord_failure_does_not_break_game_operation(self):
         api = FakeApi()
