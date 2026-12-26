@@ -1,5 +1,8 @@
 import copy
 import hashlib
+import io
+import os
+import tarfile
 import importlib.util
 import json
 import pathlib
@@ -55,6 +58,132 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(self.backup.metadata()[0]["verified"])
         (self.backup.output / second["archive"]).write_bytes(b"corrupt")
         self.assertFalse(self.backup.metadata()[0]["verified"])
+
+    def test_cache_unchanged_and_explicit_recheck(self):
+        point = self.backup.snapshot(self.payload)
+        path = self.backup.output / point["archive"]
+        with patch.object(bridge, "file_digest", wraps=bridge.file_digest) as digest:
+            self.assertTrue(self.backup.status()["restore_points"][0]["verified"])
+            self.assertTrue(self.backup.status()["restore_points"][0]["verified"])
+            digest.assert_not_called()
+            self.assertTrue(self.backup.status(force=True)["restore_points"][0]["verified"])
+            digest.assert_called_once_with(path)
+        # Replacing a sidecar invalidates a cached result even when the archive is unchanged.
+        sidecar = path.with_name(path.name + ".json")
+        meta = json.loads(sidecar.read_text())
+        meta["sha256"] = "0" * 64
+        sidecar.write_text(json.dumps(meta))
+        self.assertFalse(self.backup.status()["restore_points"][0]["verified"])
+
+    def test_retention_does_not_hash_unrelated_scope(self):
+        other = self.backup.snapshot(self.payload)
+        other_path = self.backup.output / other["archive"]
+        self.backup.cache.clear()  # cold bridge process
+        payload = dict(self.payload, include_cluster=False)
+        with patch.object(bridge, "file_digest", wraps=bridge.file_digest) as digest:
+            first = self.backup.snapshot(payload)
+            second = self.backup.snapshot(payload)
+        self.assertNotIn(other_path, [call.args[0] for call in digest.call_args_list])
+        self.assertTrue(other_path.exists())
+        self.assertFalse((self.backup.output / first["archive"]).exists())
+        self.assertTrue((self.backup.output / second["archive"]).exists())
+
+    def test_invalid_fresh_archive_cannot_evict_previous(self):
+        point = self.backup.snapshot(self.payload)
+        actual = bridge.file_digest
+        def fail_new(path):
+            if path.name.startswith("restore-") and path.name != point["archive"]:
+                return "0" * 64
+            return actual(path)
+        with patch.object(bridge, "file_digest", side_effect=fail_new):
+            with self.assertRaises(ValueError):
+                self.backup.snapshot(self.payload)
+        self.assertTrue((self.backup.output / point["archive"]).exists())
+
+    def make_watcher_archive(self, directory, name, member, *, sidecar=False):
+        path = directory / name
+        with tarfile.open(path, "w:gz") as archive:
+            data = b"example"
+            info = tarfile.TarInfo(member)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        if sidecar:
+            path.with_name(path.name + ".json").write_text(json.dumps({
+                "archive": path.name, "sha256": bridge.file_digest(path)}))
+        return path
+
+    def test_read_only_watcher_status_and_cache(self):
+        world = self.root / "watcher-world"
+        cluster = self.root / "watcher-cluster"
+        world.mkdir()
+        cluster.mkdir()
+        valid = self.make_watcher_archive(world, "ark-save-20261226T120000.000000000Z-"+"a"*24+".tar.gz",
+                                          "TheIsland.ark", sidecar=True)
+        legacy = self.make_watcher_archive(world, "ark-save-20261226T110000.000000000Z-"+"b"*24+".tar.gz",
+                                           "TheIsland.ark")
+        corrupt = world / ("ark-save-20261226T130000.000000000Z-"+"c"*24+".tar.gz")
+        corrupt.write_bytes(b"not an archive")
+        (world / ".partial").write_bytes(b"partial")
+        transfer = self.make_watcher_archive(cluster, "ark-cluster-20261226T120000.000000Z-"+"d"*24+".tar.gz",
+                                             "transfer", sidecar=True)
+        self.backup.watcher_stores = self.backup.watcher_config({
+            "maps":{"island":{"directory":str(world),"retain":25}},
+            "cluster":{"directory":str(cluster),"retain":25}})
+        result = self.backup.status()
+        rows = result["watcher_scopes"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[0]["sha256_count"], rows[0]["legacy_crc_count"], rows[0]["invalid_count"]), (1, 1, 1))
+        self.assertEqual(rows[0]["latest_archive"], valid.name)
+        self.assertEqual(rows[0]["latest_verification"], "sha256")
+        self.assertEqual(rows[1]["latest_archive"], transfer.name)
+        self.assertEqual(rows[1]["scope"], "independent-cluster")
+        self.assertNotIn(str(self.root), json.dumps(rows))
+        import ark_archive
+        with patch.object(ark_archive, "verify", wraps=ark_archive.verify) as verify:
+            self.backup.status()
+            self.assertEqual([x.args[0] for x in verify.call_args_list], [corrupt])
+            self.backup.status(force=True)
+            self.assertEqual(verify.call_count, 5)
+        valid.write_bytes(b"corrupt")
+        self.assertEqual(self.backup.status()["watcher_scopes"][0]["latest_archive"], legacy.name)
+        self.assertTrue(valid.exists() and corrupt.exists() and transfer.exists())
+
+    def test_unavailable_watcher_and_invalid_configuration(self):
+        missing = self.root / "missing"
+        self.backup.watcher_stores = self.backup.watcher_config({
+            "maps":{"island":{"directory":str(missing),"retain":25}}})
+        self.assertFalse(self.backup.status()["watcher_scopes"][0]["available"])
+        for bad in ({"maps":{"foreign":{"directory":str(missing),"retain":25}}},
+                    {"maps":{"island":{"directory":str(self.source),"retain":25}}},
+                    {"cluster":{"directory":str(self.spool),"retain":25}}):
+            with self.assertRaises(ValueError):
+                self.backup.watcher_config(bad)
+
+    def test_controller_reports_watcher_inventory_separately(self):
+        logs = []
+        ctl = module.Controller(copy.deepcopy(CONFIG), FakeApi(), log=logs.append)
+        client = BackupClient(ctl, self.root, module.atomic_write)
+        row = {"scope": "independent-world", "map": "island", "available": True,
+               "sha256_count": 1, "legacy_crc_count": 2, "invalid_count": 0, "retain": 25,
+               "latest": "2026-12-26T12:00:00+00:00", "latest_archive": "example.tar.gz",
+               "latest_verification": "sha256", "checked_at": "2026-12-26T12:01:00+00:00"}
+        with patch.object(client, "request", return_value={"restore_points": [], "scopes": [], "watcher_scopes": [row]}) as request:
+            client.status(force=True)
+        request.assert_called_once_with("verify")
+        self.assertTrue(any("Watcher island (independent-world): SHA-256=1 legacy-CRC=2" in line for line in logs))
+        self.assertTrue(any("No on-demand bridge restore points" in line for line in logs))
+
+    def test_explicit_verify_authenticated_request(self):
+        self.backup.snapshot(self.payload)
+        payload = dict(self.payload, action="verify", maps=[], include_cluster=False)
+        path = self.spool / "requests" / (payload["id"]+".json")
+        spool_write(path, json.dumps(envelope(payload, b"test-secret")).encode())
+        with patch.object(bridge, "file_digest", wraps=bridge.file_digest) as digest:
+            self.backup.process(path)
+            digest.assert_called_once()
+        data = verify_envelope(json.loads((self.spool / "responses" / path.name).read_bytes()), b"test-secret")
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["restore_points"][0]["verified"])
 
     def test_unstable_and_stale_world_never_publish(self):
         self.payload["fresh_after"] = {"island": time.time() + 100}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5-dev — Backup status and verification performance
+
+- Bounded process-local archive verification cache using regular-file and sidecar inode/device/size/mtime/ctime/mode. Explicit `backup verify` bypasses cached results.
+- Scope-specific on-demand retention; a newly published archive must pass verification before pruning. Invalid archives are preserved for investigation.
+- Optional read-only watcher inventory per map and CrossARK store; distinct SHA-256 and legacy CRC counts, invalid and unavailable status, retention and latest archive timestamps. No restore or watcher mutation via bridge.
+- First/cold scan and full verification still read archive bytes; restore requires fresh verification. Staging acceptance and actual ASE restore validation remain necessary.
+
 ## 0.3.4-dev — Scheduler and Discord reliability
 
 - Claim all schedules matching a single sampled minute before executing any operation; independently track power intent changes per target map.

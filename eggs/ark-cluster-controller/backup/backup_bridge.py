@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Node-side allowlisted ARK snapshot bridge. No shell, Docker socket or remote restore."""
+from collections import OrderedDict
 import datetime as dt
 import hashlib
 import json
@@ -15,6 +16,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 
 # Install this file alongside the controller's ark_integrations.py.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -23,6 +25,9 @@ from ark_integrations import RejectRedirect, envelope, local_secret, spool_write
 ID = re.compile(r"[0-9a-f]{32}")
 NAME = re.compile(r"[a-z0-9_-]+")
 ARCHIVE = re.compile(r"restore-[0-9]{8}T[0-9]{6}-[0-9a-f]{32}\.tar\.gz")
+
+DIGEST = re.compile(r"[a-f0-9]{64}")
+CACHE_LIMIT = 4096
 
 
 def stream_digest(stream):
@@ -42,6 +47,24 @@ def file_stamp(path):
     if not stat.S_ISREG(info.st_mode):
         raise ValueError("Non-regular snapshot entry")
     return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def regular_stamp(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Non-regular archive or sidecar")
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode)
+
+
+def verification_key(archive, sidecar, *, optional=False):
+    first = regular_stamp(archive)
+    try:
+        meta = regular_stamp(sidecar)
+    except FileNotFoundError:
+        if not optional:
+            raise
+        meta = None
+    return first, meta
 
 
 def verify_archive(path, hashes):
@@ -96,6 +119,8 @@ class Bridge:
         self.secret = local_secret(config["secret_file"])
         self.offline_check = offline_check or self.all_offline
         self.output.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.cache = OrderedDict()
+        self.watcher_stores = self.watcher_config(config.get("watcher_archives", {}))
 
     def all_offline(self):
         url = urllib.parse.urlsplit(self.config["panel_url"])
@@ -141,26 +166,144 @@ class Bridge:
                     files[f"cluster/{path.relative_to(source).as_posix()}"] = (path, file_stamp(path))
         return files
 
-    def metadata(self):
+    def watcher_config(self, raw):
+        if not isinstance(raw, dict) or set(raw) - {"maps", "cluster"}:
+            raise ValueError("Invalid watcher archive configuration")
+        maps = raw.get("maps", {})
+        if not isinstance(maps, dict) or set(maps) - set(self.maps) or len(maps) > 20:
+            raise ValueError("Invalid watcher map aliases")
+        specs = [(alias, self.maps[alias]["world_file"], spec) for alias, spec in maps.items()]
+        if raw.get("cluster") is not None:
+            specs.append((None, None, raw["cluster"]))
+        stores = []
+        paths = []
+        protected = [self.spool.resolve(), self.output.resolve()]
+        if specs:
+            protected.append(pathlib.Path(self.config["cluster_dir"]).resolve())
+        protected.extend(pathlib.Path(spec["save_dir"]).resolve() for spec in self.maps.values())
+        for alias, world, spec in specs:
+            if not isinstance(spec, dict) or set(spec) != {"directory", "retain"}:
+                raise ValueError("Invalid watcher store")
+            directory = pathlib.Path(spec["directory"])
+            retain = spec["retain"]
+            if not directory.is_absolute() or directory.is_symlink() or type(retain) is not int or not 1 <= retain <= 1000:
+                raise ValueError("Invalid watcher store path or retention")
+            resolved = directory.resolve()
+            if any(resolved == other or resolved in other.parents or other in resolved.parents
+                   for other in [*protected, *paths]):
+                raise ValueError("Watcher directories must be distinct from other stores and saves")
+            paths.append(resolved)
+            stores.append((alias, world, resolved, retain))
+        return stores
+
+    def cached_verify(self, archive, sidecar, verify, *, identity, optional=False, force=False):
+        # Process-local cache keyed by regular-file and sidecar identity.
+        # A restore always needs a fresh independent check.
+        path = str(archive)
+        if force:
+            self.cache.pop(path, None)
+        try:
+            key = (identity, verification_key(archive, sidecar, optional=optional))
+            previous = self.cache.get(path)
+            if previous is not None and previous[0] == key:
+                self.cache.move_to_end(path)
+                return previous[1], previous[2]
+            self.cache.pop(path, None)
+            method = verify()
+            if not method or key[1] != verification_key(archive, sidecar, optional=optional):
+                return None, None
+            checked = dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).isoformat()
+            self.cache[path] = (key, method, checked)
+            while len(self.cache) > CACHE_LIMIT:
+                self.cache.popitem(last=False)
+            return method, checked
+        except (OSError, ValueError, TypeError, KeyError, EOFError, AttributeError, OverflowError, tarfile.TarError, zlib.error):
+            self.cache.pop(path, None)
+            return None, None
+
+    def read_metadata(self, path):
+        if regular_stamp(path)[2] > 65536:
+            raise ValueError("Oversized metadata")
+        item = json.loads(path.read_bytes())
+        name = item["archive"]
+        maps = item["maps"]
+        if (not ARCHIVE.fullmatch(name) or path.name != name + ".json" or
+                item["mode"] not in ("independent", "coordinated") or
+                not isinstance(maps, list) or not maps or len(maps) > 100 or
+                any(not isinstance(alias, str) or not NAME.fullmatch(alias) for alias in maps) or
+                sorted(set(maps)) != maps or type(item["include_cluster"]) is not bool or
+                item["verified"] is not True or not DIGEST.fullmatch(item["sha256"]) or
+                type(item["file_count"]) is not int or item["file_count"] < 1):
+            raise ValueError("Invalid snapshot metadata")
+        timestamp = dt.datetime.fromisoformat(item["created_at"])
+        if timestamp.tzinfo is None:
+            raise ValueError("Missing timezone")
+        return {key: item[key] for key in ("archive", "mode", "maps", "include_cluster", "created_at", "verified", "sha256", "file_count")}
+
+    def metadata(self, scope=None, *, force=False):
         points = []
-        for path in sorted(self.output.glob("restore-*.tar.gz.json"), reverse=True):
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
-                continue
+        for path in self.output.glob("restore-*.tar.gz.json"):
             try:
-                item = json.loads(path.read_bytes())
-                archive_name = item["archive"]
-                if not ARCHIVE.fullmatch(archive_name) or path.name != archive_name + ".json":
+                meta_stamp = regular_stamp(path)
+                item = self.read_metadata(path)
+                if scope is not None and (item["mode"], item["maps"], item["include_cluster"]) != scope:
                     continue
-                archive = self.output / archive_name
-                item["verified"] = (archive.is_file() and not archive.is_symlink()
-                                    and file_digest(archive) == item["sha256"])
+                archive = self.output / item["archive"]
+                method, checked = self.cached_verify(
+                    archive, path, lambda: "sha256" if file_digest(archive) == item["sha256"] else None,
+                    identity=("bridge", item["sha256"]), force=force)
+                item["verified"] = method == "sha256" and regular_stamp(path) == meta_stamp
+                item["checked_at"] = checked if item["verified"] else None
                 points.append(item)
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-        return sorted(points, key=lambda item: (item.get("created_at", ""), item["archive"]), reverse=True)
+        return sorted(points, key=lambda item: (item["created_at"], item["archive"]), reverse=True)
 
-    def status(self):
-        points = self.metadata()
+    def watcher_status(self, *, force=False):
+        if not self.watcher_stores:
+            return []
+        # The host-only verifier is installed next to this script. Import only
+        # when configured so old standalone bridge installations keep working.
+        helper = str(pathlib.Path(__file__).resolve().parent / "host_tools")
+        if helper not in sys.path:
+            sys.path.insert(0, helper)
+        from ark_archive import MAP_RE, CLUSTER_RE, archive_time, verify
+        rows = []
+        for alias, world, directory, retain in self.watcher_stores:
+            row = {"scope": "independent-world" if alias is not None else "independent-cluster",
+                   "map": alias, "retain": retain, "available": False,
+                   "sha256_count": 0, "legacy_crc_count": 0, "invalid_count": 0,
+                   "latest": None, "latest_archive": None, "latest_verification": None, "checked_at": None}
+            rows.append(row)
+            try:
+                if directory.is_symlink() or not directory.is_dir() or directory.resolve() != directory:
+                    continue
+                pattern = MAP_RE if world is not None else CLUSTER_RE
+                candidates = []
+                for path in directory.iterdir():
+                    if pattern.fullmatch(path.name):
+                        try:
+                            candidates.append((archive_time(path, world), path))
+                        except (ValueError, OSError):
+                            row["invalid_count"] += 1
+                row["available"] = True
+                for date, path in sorted(candidates, reverse=True):
+                    sidecar = path.with_name(path.name + ".json")
+                    method, checked = self.cached_verify(path, sidecar, lambda: verify(path, world),
+                                                        identity=("watcher", world), optional=True, force=force)
+                    if method not in ("sha256", "legacy-crc"):
+                        row["invalid_count"] += 1
+                        continue
+                    row["sha256_count" if method == "sha256" else "legacy_crc_count"] += 1
+                    if row["latest"] is None:
+                        row.update(latest=date.isoformat(), latest_archive=path.name,
+                                   latest_verification=method, checked_at=checked)
+            except OSError:
+                row["available"] = False
+        return rows
+
+    def status(self, *, force=False):
+        points = self.metadata(force=force)
         scopes = {}
         for item in points:
             key = (item["mode"], tuple(item["maps"]), item["include_cluster"])
@@ -171,8 +314,8 @@ class Bridge:
                 scope["verified_count"] += 1
                 if scope["latest"] is None:
                     scope["latest"] = item["created_at"]
-        # Bound spool responses even if many distinct map selections exist.
-        return {"restore_points": points[:20], "scopes": list(scopes.values())[:20]}
+        return {"restore_points": points[:20], "scopes": list(scopes.values())[:20],
+                "watcher_scopes": self.watcher_status(force=force)}
 
     def snapshot(self, payload):
         names = payload["maps"]
@@ -215,13 +358,14 @@ class Bridge:
             atomic_metadata(self.output / (name + ".json"), meta)
             # Retention is separate per selection/mode/cluster scope; no partial
             # or corrupted restore point may evict a valid point.
-            points = [item for item in self.metadata() if item["verified"] and
-                      (item["mode"], item["maps"], item["include_cluster"]) ==
-                      (mode, sorted(names), include_cluster)]
+            points = [item for item in self.metadata((mode, sorted(names), include_cluster)) if item["verified"]]
+            if not any(item["archive"] == name for item in points):
+                raise ValueError("New restore point failed post-publication verification; retention skipped")
             older = [item for item in points if item["archive"] != name]
             for old in older[self.keep - 1:]:
                 (self.output / old["archive"]).unlink(missing_ok=True)
                 (self.output / (old["archive"] + ".json")).unlink(missing_ok=True)
+                self.cache.pop(str(self.output / old["archive"]), None)
             return meta
         finally:
             temp.unlink(missing_ok=True)
@@ -242,7 +386,7 @@ class Bridge:
         issued = payload["issued"]
         if type(issued) not in (int, float) or not math.isfinite(issued) or not -10 <= self.clock() - issued <= 300:
             raise ValueError("Expired or future request")
-        if payload["action"] not in ("status", "backup", "world_stat"):
+        if payload["action"] not in ("status", "verify", "backup", "world_stat"):
             raise ValueError("Unsupported action")
         names = payload["maps"]
         if (not isinstance(names, list) or any(not isinstance(n, str) or n not in self.maps for n in names)
@@ -258,6 +402,8 @@ class Bridge:
             raise ValueError("Invalid freshness request")
         if payload["action"] == "world_stat" and (len(names) != 1 or fresh or payload["include_cluster"] or payload["mode"] != "independent"):
             raise ValueError("Invalid world metadata scope")
+        if payload["action"] in ("status", "verify") and (names or fresh or payload["include_cluster"] or payload["mode"] != "independent"):
+            raise ValueError("Invalid status scope")
 
     def process(self, path):
         ident = path.stem
@@ -275,8 +421,8 @@ class Bridge:
             # Durable claim before any backup; a bridge restart leaves an
             # unconfirmed result, which blocks required maintenance.
             spool_write(response, (json.dumps(envelope({"id": ident, "pending": True}, self.secret)) + "\n").encode())
-            if payload["action"] == "status":
-                result = self.status()
+            if payload["action"] in ("status", "verify"):
+                result = self.status(force=payload["action"] == "verify")
             elif payload["action"] == "world_stat":
                 result = self.world_stat(payload["maps"][0])
             else:
