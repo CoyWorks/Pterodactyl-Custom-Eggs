@@ -19,7 +19,7 @@ class ClusterConfigTests(unittest.TestCase):
         self.api = FakeApi()
         self.api.states["fedcba98"] = "offline"
         self.logs = []
-        self.ctl = module.Controller(copy.deepcopy(CONFIG), self.api, sleep=lambda _: None, log=self.logs.append)
+        self.ctl = module.Controller(copy.deepcopy(CONFIG), self.api, rcon=self.api, sleep=lambda _: None, log=self.logs.append)
         self.store = module.ConfigStore(self.path, self.ctl, self.original)
 
     def cmd(self, line):
