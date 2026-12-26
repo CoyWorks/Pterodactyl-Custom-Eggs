@@ -17,3 +17,6 @@
 **/scheduler-state.json
 **/backup/config.json
 **/.message-*
+
+**/host_tools/host.json
+**/panel-read.key
