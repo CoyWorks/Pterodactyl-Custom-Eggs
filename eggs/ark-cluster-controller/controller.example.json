@@ -22,5 +22,16 @@
       "island",
       "ragnarok"
     ]
+  },
+  "health": {
+    "enabled": false,
+    "poll_interval_seconds": 30,
+    "api_timeout_seconds": 10,
+    "query_timeout_seconds": 3,
+    "startup_grace_seconds": 300,
+    "failure_threshold": 3,
+    "recovery_threshold": 2,
+    "max_backoff_seconds": 120,
+    "stale_after_seconds": 180
   }
 }
