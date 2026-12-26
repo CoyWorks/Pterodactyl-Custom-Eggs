@@ -18,7 +18,7 @@ import uuid
 
 # Install this file alongside the controller's ark_integrations.py.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from ark_integrations import RejectRedirect, envelope, local_secret, spool_write, verify_envelope
+from ark_integrations import RejectRedirect, envelope, local_secret, spool_write, verify_envelope, USER_AGENT
 
 ID = re.compile(r"[0-9a-f]{32}")
 NAME = re.compile(r"[a-z0-9_-]+")
@@ -105,7 +105,7 @@ class Bridge:
         opener = urllib.request.build_opener(RejectRedirect())
         for item in self.maps.values():
             request = urllib.request.Request(url.geturl().rstrip("/") + f"/api/client/servers/{item['id']}/resources",
-                                             headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+                                             headers={"Authorization": "Bearer " + token, "Accept": "application/json", "User-Agent": USER_AGENT})
             with opener.open(request, timeout=10) as response:
                 attrs = json.loads(response.read(65536))["attributes"]
             if attrs.get("current_state") != "offline":

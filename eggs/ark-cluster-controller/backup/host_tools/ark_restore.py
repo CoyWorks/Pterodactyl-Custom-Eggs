@@ -43,7 +43,7 @@ class OfflineGuard:
 
     def request(self, uuid, suffix=""):
         req = urllib.request.Request(self.base + "/api/client/servers/" + uuid[:8] + suffix,
-                                     headers={"Authorization": "Bearer " + self.token, "Accept": "application/json"})
+                                     headers={"Authorization": "Bearer " + self.token, "Accept": "application/json", "User-Agent": "CoyWorks-ARK-Host-Restore/1.0"})
         try:
             with self.opener.open(req, timeout=15) as response:
                 return json.loads(response.read(1024 * 1024))["attributes"]

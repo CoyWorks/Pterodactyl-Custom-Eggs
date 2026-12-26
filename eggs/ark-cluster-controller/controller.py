@@ -25,9 +25,9 @@ ROOT = pathlib.Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings
-from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError
+from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
-VERSION = "0.3.3-dev"
+VERSION = CONTROLLER_VERSION
 STATES = ("offline", "starting", "running", "stopping")
 RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
 
@@ -56,7 +56,7 @@ class ApiClient:
             f"{self.base}/api/client/servers/{server_id}/{endpoint}",
             data=None if payload is None else json.dumps(payload).encode(),
             headers={"Authorization": "Bearer " + token, "Accept": "application/json",
-                     "Content-Type": "application/json"},
+                     "Content-Type": "application/json", "User-Agent": USER_AGENT},
             method="GET" if payload is None else "POST",
         )
         try:
@@ -330,16 +330,23 @@ class Controller:
         self.intent_lock = threading.Lock()
         self.intents = {}
         self.intent_version = 0
+        self.intent_revisions = {}
 
     def record_intent(self, name, desired):
         # Worker threads run while the caller owns the operation lock.
         with self.intent_lock:
             self.intent_version += 1
-            self.intents[self.sid(name)] = (desired, self.clock())
+            sid = self.sid(name)
+            self.intents[sid] = (desired, self.clock())
+            self.intent_revisions[sid] = self.intent_version
 
     def intent_snapshot(self):
         with self.intent_lock:
             return self.intent_version, self.intents.copy()
+
+    def map_intent_versions(self, names):
+        with self.intent_lock:
+            return {self.sid(name): self.intent_revisions.get(self.sid(name), 0) for name in names}
 
     def say(self, message):
         self.log(message)
@@ -906,13 +913,18 @@ class ConfigStore:
                 raise RuntimeError(f"{name}: unexpected API state; configuration unchanged")
 
     def activate(self, candidate, raw):
+        previous = self.ctl.servers
         self.ctl.config = candidate
         self.ctl.servers = candidate["servers"]
         self.ctl.enabled = candidate.get("enabled", False)
         with self.ctl.intent_lock:
             enabled_ids = {spec["id"] for spec in candidate["servers"].values() if spec.get("enabled", True)}
             self.ctl.intents = {sid: value for sid, value in self.ctl.intents.items() if sid in enabled_ids}
+            self.ctl.intent_revisions = {sid: value for sid, value in self.ctl.intent_revisions.items() if sid in enabled_ids}
             self.ctl.intent_version += 1
+            for name, spec in candidate["servers"].items():
+                if spec.get("enabled", True) and previous.get(name) != spec:
+                    self.ctl.intent_revisions[spec["id"]] = self.ctl.intent_version
         self.raw = raw
 
     def change(self, edit):
@@ -1028,6 +1040,28 @@ class ConfigStore:
         self.ctl.say("Configuration saved. No game power signals sent.")
 
 
+def shutdown_maps(ctl, guard):
+    """Stop eligible maps and report a failed shutdown before notifier drain."""
+    with ctl.lock:
+        if not ctl.enabled:
+            ctl.say("Test mode: no game servers stopped.")
+            return
+        names = ctl.selected("all")
+        if not names:
+            ctl.say("No enabled maps; no game servers stopped.")
+            return
+        guard.touch()
+        try:
+            ok = ctl.run_target("stop", "all")
+        except Exception:
+            ok = False
+        if ok:
+            guard.unlink(missing_ok=True)
+        else:
+            ctl.say("WARNING: shutdown incomplete; autostart will be blocked until explicit start all.")
+            ctl.emit("shutdown_failed", maps=names, reason="shutdown incomplete; autostart blocked")
+
+
 def main():
     path = ROOT / "controller.json"
     raw = path.read_bytes()
@@ -1075,17 +1109,7 @@ def main():
             if parts == ["shutdown"]:
                 scheduler.close()
                 monitor.close()
-                with ctl.lock:
-                    if not ctl.enabled:
-                        ctl.say("Test mode: no game servers stopped.")
-                    elif not ctl.selected("all"):
-                        ctl.say("No enabled maps; no game servers stopped.")
-                    else:
-                        guard.touch()
-                        if ctl.run_target("stop", "all"):
-                            guard.unlink(missing_ok=True)
-                        else:
-                            ctl.say("WARNING: shutdown incomplete; autostart will be blocked until explicit start all.")
+                shutdown_maps(ctl, guard)
                 notifier.close()
                 ctl.say("Controller shutting down.")
                 return

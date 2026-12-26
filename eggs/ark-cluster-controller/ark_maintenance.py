@@ -1,4 +1,5 @@
 """Player-aware maintenance and persistent calendar scheduler for ARK SE."""
+import copy
 import datetime as dt
 import json
 import pathlib
@@ -9,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ACTIONS = ("start", "stop", "restart", "save", "backup")
 DISRUPTIVE = ("stop", "restart")
+POWER_ACTIONS = ("start", *DISRUPTIVE)
 PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
                    "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10, "max_sample_age_seconds": 15,
                    "warnings_seconds": [300, 60, 10]}
@@ -236,33 +238,38 @@ class Scheduler:
                     self.mark(key, "skipped", "scheduler or live mode disabled")
                     self.pending.pop(key, None)
                 return
+            # Claim every occurrence due at the same sampled instant before
+            # any state probe, warning, or long-running controller operation.
             now = self.wall()
             schedules = {s["name"]: s for s in settings["schedules"] if s.get("enabled", True)}
-            for key, job in list(self.pending.items()):
-                if schedules.get(job["schedule"]["name"]) != job["schedule"]:
-                    self.mark(key, "skipped", "schedule changed or disabled")
-                    self.pending.pop(key, None)
-                    continue
-                if player_settings(self.ctl.config) != job["policy"]:
-                    self.mark(key, "skipped", "player policy changed")
-                    self.pending.pop(key, None)
-                    continue
-                self.advance(key, job, self.wall())
-                if self.failed or self.stop_event.is_set():
-                    return
+            due = []
             for item in schedules.values():
-                now = self.wall()
                 current = dt.datetime.fromtimestamp(now, timezone(item["timezone"]))
-                # Do not replay missed minutes or the second fold of a repeated hour.
                 if current.fold or current.isoweekday() not in item["days"] or current.strftime("%H:%M") != item["time"]:
                     continue
                 key = f"{item['name']}:{current.date().isoformat()}:{item['time']}"
                 if key in self.history:
                     continue
                 names = self.ctl.selected(item["target"])
-                selected = list(names)
                 if not self.mark(key, "claimed", "schedule due", schedule=item["name"], maps=names):
                     return
+                due.append((key, item, names))
+
+            # Older pending jobs retain precedence; release stale reservations.
+            for key, job in list(self.pending.items()):
+                if schedules.get(job["schedule"]["name"]) != job["schedule"]:
+                    self.mark(key, "skipped", "schedule changed or disabled")
+                    self.pending.pop(key, None)
+                elif player_settings(self.ctl.config) != job["policy"]:
+                    self.mark(key, "skipped", "player policy changed")
+                    self.pending.pop(key, None)
+                if self.failed:
+                    return
+
+            reserved = {name for job in self.pending.values()
+                        if job["schedule"]["action"] in POWER_ACTIONS for name in job["names"]}
+            for key, item, selected in due:
+                names = list(selected)
                 if item["action"] in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
                     self.mark(key, "skipped", "player awareness must be enabled for scheduled stop/restart")
                     continue
@@ -279,14 +286,23 @@ class Scheduler:
                 if not names:
                     self.mark(key, "skipped", "no eligible maps")
                     continue
-                job = {"schedule": item.copy(), "names": names, "ids": {n: self.ctl.sid(n) for n in names},
+                if item["action"] in POWER_ACTIONS:
+                    if reserved.intersection(names):
+                        self.mark(key, "skipped", "overlapping scheduled power operation; earlier claim takes precedence")
+                        continue
+                    reserved.update(names)
+                job = {"schedule": copy.deepcopy(item), "names": names, "ids": {n: self.ctl.sid(n) for n in names},
                        "deadline": now + player_settings(self.ctl.config)["max_defer_seconds"], "countdown": None,
-                       "warned": set(), "policy": player_settings(self.ctl.config),
-                       "selected": selected, "intent_version": self.ctl.intent_snapshot()[0],
-                       "specs": {n: dict(self.ctl.servers[n]) for n in names},
-                       "backup_policy": dict(self.ctl.config.get("backup", {}))}
+                       "warned": set(), "policy": copy.deepcopy(player_settings(self.ctl.config)),
+                       "selected": selected, "intent_versions": self.ctl.map_intent_versions(names),
+                       "specs": {n: copy.deepcopy(self.ctl.servers[n]) for n in names},
+                       "backup_policy": copy.deepcopy(self.ctl.config.get("backup", {}))}
                 self.pending[key] = job
-                self.advance(key, job, now)
+            if self.failed or self.stop_event.is_set():
+                return
+            # Execute serially, in claim order, with fresh time for each job.
+            for key, job in list(self.pending.items()):
+                self.advance(key, job, self.wall())
                 if self.failed or self.stop_event.is_set():
                     return
         finally:
@@ -309,10 +325,10 @@ class Scheduler:
             finish("skipped", "backup policy changed")
             return
         forced = False
+        if item["action"] in POWER_ACTIONS and self.ctl.map_intent_versions(names) != job["intent_versions"]:
+            finish("skipped", "target map power intent changed during maintenance wait")
+            return
         if item["action"] in DISRUPTIVE:
-            if self.ctl.intent_snapshot()[0] != job["intent_version"]:
-                finish("skipped", "power intent changed during maintenance wait")
-                return
             settings = player_settings(self.ctl.config)
             if not settings["enabled"]:
                 finish("skipped", "player awareness disabled")

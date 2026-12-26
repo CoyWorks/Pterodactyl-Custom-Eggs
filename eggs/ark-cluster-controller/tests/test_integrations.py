@@ -140,6 +140,7 @@ class IntegrationTests(unittest.TestCase):
         class Opener:
             def open(self, request, timeout):
                 self.body = json.loads(request.data)
+                self.agent = request.get_header('User-agent')
                 return Response()
         opener = Opener()
         notifier = DiscordNotifier(ctl, self.root, opener=opener)
@@ -150,6 +151,7 @@ class IntegrationTests(unittest.TestCase):
         name, content, settings = notifier.queue.get_nowait()
         notifier.deliver(name, content, settings)
         self.assertEqual(opener.body["allowed_mentions"], {"parse":[]})
+        self.assertEqual(opener.agent, module.USER_AGENT)
 
     def test_backup_status_scope_and_corruption(self):
         first = self.backup.snapshot(self.payload)
@@ -209,6 +211,92 @@ class IntegrationTests(unittest.TestCase):
                 notifier.deliver(name, content, settings)
         self.assertEqual(opener.calls, 1)
         self.assertEqual(notifier.next_send[name], 120)
+
+    def test_panel_and_bridge_user_agent(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, *a): return b'{"attributes":{"current_state":"offline"}}'
+        class Opener:
+            def open(self, request, timeout):
+                self.agent = request.get_header("User-agent")
+                return Response()
+        opener = Opener()
+        (self.root / "api.key").write_text("test-key")
+        api = module.ApiClient("https://panel.example.invalid", self.root / "api.key")
+        api.opener = opener
+        self.assertEqual(api.state("01234567"), "offline")
+        self.assertEqual(opener.agent, module.USER_AGENT)
+        self.backup.config.update(panel_url="https://panel.example.invalid", panel_read_key_file=str(self.root / "api.key"))
+        with patch.object(bridge.urllib.request, "build_opener", return_value=opener):
+            self.assertTrue(self.backup.all_offline())
+        self.assertEqual(opener.agent, module.USER_AGENT)
+
+    def make_notifier(self, opener):
+        config = copy.deepcopy(CONFIG)
+        config["discord"] = {"enabled": True, "destinations": {"ops": ["*"]}, "min_interval_seconds": 0}
+        logs = []
+        ctl = module.Controller(config, FakeApi(), log=logs.append)
+        (self.root / "discord.ops.key").write_text("https://discord.com/api/webhooks/123/token")
+        return DiscordNotifier(ctl, self.root, opener=opener), logs
+
+    def test_discord_close_drains_queued_notifications(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, *a): return b""
+        class Opener:
+            calls = 0
+            def open(self, req, timeout):
+                self.calls += 1
+                return Response()
+        opener = Opener()
+        notifier, logs = self.make_notifier(opener)
+        for i in range(3):
+            notifier.publish({"kind": "operation_failed", "reason": str(i)})
+        notifier.start()
+        notifier.close()
+        self.assertEqual(opener.calls, 3)
+        self.assertEqual(notifier.queue.unfinished_tasks, 0)
+        self.assertEqual(notifier.publish({"kind": "test"}, test=True), 0)
+        self.assertFalse(any("deadline reached" in line for line in logs))
+
+    def test_discord_close_is_bounded_even_if_opener_stalls(self):
+        entered, release = threading.Event(), threading.Event()
+        class Opener:
+            def open(self, req, timeout):
+                entered.set()
+                release.wait(5)
+                raise TimeoutError()
+        notifier, logs = self.make_notifier(Opener())
+        notifier.publish({"kind": "operation_failed"})
+        notifier.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            with patch("ark_integrations.DISCORD_DRAIN_SECONDS", 0.1):
+                started = time.monotonic()
+                notifier.close()
+                self.assertLess(time.monotonic() - started, 1)
+            self.assertTrue(notifier.stop_event.is_set())
+            self.assertTrue(any("delivery unconfirmed" in line for line in logs))
+        finally:
+            release.set()
+            notifier.thread.join(timeout=2)
+
+    def test_shutdown_failed_event_and_guard(self):
+        ctl = module.Controller(copy.deepcopy(CONFIG), FakeApi(), log=lambda _: None)
+        events = []
+        ctl.event_sink = events.append
+        guard = self.root / ".shutdown-incomplete"
+        with patch.object(ctl, "run_target", return_value=False):
+            module.shutdown_maps(ctl, guard)
+        self.assertTrue(guard.exists())
+        self.assertEqual(events[-1]["kind"], "shutdown_failed")
+        self.assertEqual(events[-1]["maps"], ["island", "ragnarok"])
+        self.assertEqual(module.DiscordNotifier(ctl, self.root).publish(events[-1]), 0)
+        with patch.object(ctl, "run_target", return_value=True):
+            module.shutdown_maps(ctl, guard)
+        self.assertFalse(guard.exists())
 
     def test_discord_failure_does_not_break_game_operation(self):
         api = FakeApi()

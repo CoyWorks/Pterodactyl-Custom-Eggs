@@ -15,6 +15,11 @@ import urllib.parse
 import urllib.request
 import uuid
 
+CONTROLLER_VERSION = "0.3.4-dev"
+USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
+DISCORD_DRAIN_SECONDS = 5
+
+
 class TransientMetadataError(RuntimeError):
     """A retryable metadata observation failure, not an integrity failure."""
 
@@ -204,20 +209,36 @@ class DiscordNotifier:
         self.ctl, self.root, self.clock = ctl, pathlib.Path(root), clock
         self.opener = opener or urllib.request.build_opener(RejectRedirect())
         self.queue = queue.Queue(maxsize=100)
-        self.stop_event = threading.Event()
+        self.stop_event = threading.Event()  # hard cancellation after drain deadline
+        self.closing = threading.Event()
         self.thread = None
         self.seen = {}
         self.next_send = {}
         self.lock = threading.Lock()
 
     def start(self):
-        self.thread = threading.Thread(target=self.loop, name="ark-discord", daemon=True)
-        self.thread.start()
+        with self.lock:
+            if self.thread is None and not self.closing.is_set():
+                self.thread = threading.Thread(target=self.loop, name="ark-discord", daemon=True)
+                self.thread.start()
 
     def close(self):
-        self.stop_event.set()
+        # No new messages after this point. Let the daemon finish accepted
+        # messages, but do not wait indefinitely on a socket/DNS/rate limit.
+        with self.lock:
+            if self.closing.is_set():
+                return
+            self.closing.set()
+            if self.thread is None and not self.queue.empty():
+                self.thread = threading.Thread(target=self.loop, name="ark-discord", daemon=True)
+                self.thread.start()
         if self.thread:
-            self.thread.join(timeout=1)
+            self.thread.join(timeout=DISCORD_DRAIN_SECONDS)
+        self.stop_event.set()
+        with self.queue.all_tasks_done:
+            unfinished = self.queue.unfinished_tasks
+        if unfinished:
+            self.ctl.say(f"Discord shutdown drain deadline reached: {unfinished} notification(s) queued or in flight; delivery unconfirmed.")
 
     @staticmethod
     def matches(kind, patterns):
@@ -241,6 +262,8 @@ class DiscordNotifier:
         content = "**ARK SE:** " + " | ".join(parts)
         queued = 0
         with self.lock:
+            if self.closing.is_set():
+                return 0
             now = self.clock()
             self.seen = {key: when for key, when in self.seen.items() if now - when < settings["dedup_seconds"]}
             for name, rule in settings["destinations"].items():
@@ -262,6 +285,8 @@ class DiscordNotifier:
 
     def loop(self):
         while not self.stop_event.is_set():
+            if self.closing.is_set() and self.queue.empty():
+                return
             try:
                 name, content, settings = self.queue.get(timeout=0.5)
             except queue.Empty:
@@ -282,7 +307,7 @@ class DiscordNotifier:
                 or not re.fullmatch(r"/api(?:/v\d+)?/webhooks/\d+/[A-Za-z0-9_-]+", parsed.path)):
             raise ValueError("Invalid Discord webhook destination")
         body = json.dumps({"content": content, "allowed_mentions": {"parse": []}}).encode()
-        req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
         for attempt in range(settings["max_retries"] + 1):
             if self.stop_event.is_set():
                 return

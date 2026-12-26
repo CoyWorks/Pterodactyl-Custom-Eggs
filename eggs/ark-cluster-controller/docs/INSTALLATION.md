@@ -50,7 +50,7 @@ Before enabling live control, follow [Direct RCON saves](RCON.md) to configure m
 2. Verify the target server's console save and graceful shutdown independently during a maintenance window. Check that the actual world save files are updated.
 3. Stop the controller while it is still in read-only mode. Edit `controller.json` and set `enabled: true`. If you want manual control only, set `autostart: false`.
 4. Start the controller. With autostart enabled it starts configured offline game servers; already running or starting servers are skipped. Use `status all` for current state.
-5. On non-production servers, test `save all`, `stop all`, `start all`, `restart all`, and the top-level Panel Stop and Restart buttons. Verify Wings' stop timeout is long enough for the pre-save delay and actual target shutdown.
+5. On non-production servers, test `save all`, `stop all`, `start all`, `restart all`, and the top-level Panel Stop and Restart buttons. Verify Wings' stop timeout is long enough for the saves, optional backup, actual target shutdown and the up-to-five-second Discord drain.
 
 Do not enable on an active production cluster until these behaviors have been verified.
 
@@ -60,7 +60,7 @@ Back up the controller's existing source, configuration and key securely before 
 
 ## Upgrade to 0.3.0-dev
 
-The updated installer preserves the current configuration and key files and installs `controller.py`, `ark_maintenance.py` and `ark_integrations.py`. When updating manually, copy all three together while the controller is offline. Back up these files and `scheduler-state.json` before upgrading. Existing configuration continues to work; new sections default off. Review [maintenance](MAINTENANCE.md), [backup](BACKUP.md) and [Discord](DISCORD.md) separately, then enable only tested features. Do not reinstall or stop an active live controller without checking the game shutdown behavior.
+The updated installer preserves the current configuration and key files and installs `controller.py`, `ark_maintenance.py`, `ark_integrations.py` and `ark_save_verification.py`. When updating manually, copy all four together while the controller is offline. Back up these files and `scheduler-state.json` before upgrading. Existing configuration continues to work; new sections default off. Review [maintenance](MAINTENANCE.md), [backup](BACKUP.md) and [Discord](DISCORD.md) separately, then enable only tested features. Do not reinstall or stop an active live controller without checking the game shutdown behavior.
 
 ## Upgrade to 0.3.2-dev
 

@@ -102,6 +102,7 @@
         "backup_*",
         "operation_*",
         "maintenance_*",
+        "shutdown_failed",
         "save_verified",
         "save_verification_*"
       ]
