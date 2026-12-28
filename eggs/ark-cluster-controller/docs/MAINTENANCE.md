@@ -11,6 +11,15 @@ All new features are disabled unless explicitly enabled in `controller.json`. En
 - `force_after_deadline`: false by default; explicitly enabling it permits occupied/unknown maps to be stopped after the deadline and countdown.
 - `timeout_seconds`, `probe_interval_seconds`: RCON timeout and presence refresh interval.
 - `warnings_seconds`: remaining seconds for best-effort RCON Broadcast announcements (default 300, 60, 10); empty list disables countdown.
+- `manual_force_delay_seconds`: default duration for an explicitly requested manual forced countdown (default 300, range 1–3600).
+
+## Announced forced manual maintenance
+
+Use `restart all force in 5m`, `stop island force in 60s`, or `restart all force countdown` (configured default). This is separate from both ordinary player-aware maintenance and the existing immediate `force` override. It does not require the calendar scheduler or player-awareness policy to be enabled, but requires live mode, and every map in the selected alias/group/all must be enabled and confirmed running. Delays support whole seconds or minutes, between 1 second and 1 hour.
+
+The controller broadcasts immediately, then at configured `warnings_seconds` milestones shorter than the requested delay; an empty milestone list still sends the initial warning. The timer is monotonic and starts after the initial RCON exchange; later warnings never shorten the advertised remaining time. Broadcast exchange success is not proof that the client displayed the message. Failed exchanges, missed milestones, changed config/targets or a target not running before execution abort the delayed operation. The final countdown is followed by the normal save/verification/required-backup/graceful-shutdown workflow with **only** player presence overridden. Shutdown begins no earlier than the countdown ending; actual restart time includes the normal save/backup and startup durations.
+
+Use `maintenance status` to see the remaining time or `maintenance cancel` before the shutdown phase. A cancellation is logged and emitted to Discord; it does not automatically send a second in-game Broadcast. To guarantee warning capacity, this version permits only one pending manual countdown and reserves all controller mutations (including disjoint maps and config reload/edit) during it. A calendar job already pending prevents a new manual countdown; calendar occurrences due during a countdown are claimed and skipped. Read-only status remains available, although a bounded RCON exchange may briefly occupy the shared lock. After the countdown enters shutdown, cancellation is no longer possible. The timer is memory-only and never replayed on controller restart; ordinary controller shutdown/autostart behavior is unchanged. Direct Panel or other external power actions are outside this reservation.
 
 ## Configure schedules
 

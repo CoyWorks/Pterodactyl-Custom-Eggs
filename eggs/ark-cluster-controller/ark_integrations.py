@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-CONTROLLER_VERSION = "0.3.5-dev"
+CONTROLLER_VERSION = "0.3.6-dev"
 USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
 DISCORD_DRAIN_SECONDS = 5
 
@@ -215,7 +215,7 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
 def event_severity(kind):
     if kind.endswith(("_failed", "_timeout")) or kind == "health_alert":
         return "error"
-    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")):
+    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind == "maintenance_countdown":
         return "warning"
     return "info"
 
@@ -269,7 +269,7 @@ class DiscordNotifier:
         kind = str(event.get("kind", "event"))[:80]
         severity = event_severity(kind)
         parts = [severity.upper(), kind.replace("_", " ")]
-        for field in ("map", "maps", "schedule", "action", "status", "reason", "seconds", "mode", "archive", "at"):
+        for field in ("map", "maps", "schedule", "maintenance_id", "action", "status", "reason", "seconds", "broadcast_ok", "mode", "archive", "at"):
             if field in event:
                 value = event[field]
                 if isinstance(value, list):
@@ -288,7 +288,7 @@ class DiscordNotifier:
                 levels = ("info", "warning", "error")
                 if not test and (levels.index(severity) < levels.index(minimum) or not self.matches(kind, patterns)):
                     continue
-                identity = (name, kind, event.get("map"), tuple(event.get("maps", [])), event.get("schedule"), event.get("status"), event.get("reason"), event.get("seconds"))
+                identity = (name, kind, event.get("map"), tuple(event.get("maps", [])), event.get("schedule"), event.get("status"), event.get("reason"), event.get("seconds"), event.get("action"), event.get("maintenance_id"), event.get("broadcast_ok"))
                 if not test and identity in self.seen:
                     continue
                 try:

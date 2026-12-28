@@ -17,6 +17,9 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | health [all/alias/group] | Show cached container health and optional ARK query readiness; see [Health Monitoring](HEALTH.md). |
 | players [all/alias/group] | Fresh RCON player presence; unknown is not empty. |
 | stop all force / restart all force | Override player check only; saves and mandatory backups remain enforced. |
+| restart all force in 5m / stop island force in 60s | Announce a one-off forced operation, wait, then use the existing safe workflow even if players remain online. |
+| restart all force countdown | Use the configured manual force delay (default 300 seconds). |
+| maintenance status / maintenance cancel | Show or cancel an outstanding manual countdown before its shutdown phase. |
 | schedule list / schedule preview | Show configured schedules and next times. |
 | schedule history | Show recent execution claims and results. |
 | schedule enable NAME / schedule disable NAME | Edit an existing schedule's enabled flag. |

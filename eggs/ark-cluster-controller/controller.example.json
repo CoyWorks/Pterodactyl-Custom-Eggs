@@ -59,6 +59,7 @@
     "enabled": false,
     "policy": "defer",
     "max_defer_seconds": 1800,
+    "manual_force_delay_seconds": 300,
     "force_after_deadline": false,
     "timeout_seconds": 5,
     "probe_interval_seconds": 10,
