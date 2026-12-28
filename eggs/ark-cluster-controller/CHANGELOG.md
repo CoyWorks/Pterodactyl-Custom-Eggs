@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — First production-targeted release
+
+- Consolidate the tested 0.3.x development series: cluster and group operations, private RCON saves, stable world-file verification, player-aware scheduling and announced forced maintenance, health monitoring, Discord notifications, and optional authenticated backup integration.
+- Staging acceptance included actual ASE maps: confirmed fresh world saves, independent backup creation, Epic player protection, scheduled deferred maintenance and manual announced forced restarts, including cancellation. Discord delivery and health recovery were observed.
+- This release changes the version and release documentation only; the staging-tested implementation is unchanged. Deployment remains read-only by default and should be validated per installation.
+- Steam-specific acceptance, real failure-injection tests and a full game-world or coordinated-cluster restore drill have not been independently completed. Keep existing backup safeguards; an archive verification is not a restore test.
+
 ## 0.3.6-dev — Announced manual forced maintenance
 
 - Add delayed forced stop/restart with configurable default delay and warning milestones, plus status and cancellation in the controller console.

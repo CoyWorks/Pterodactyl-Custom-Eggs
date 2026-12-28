@@ -2,6 +2,8 @@
 
 A lightweight Pterodactyl server that operates other servers through the **Client API** and private RCON for verified saves. It runs no game server, requires no Docker socket or root privileges and uses only Python's standard library.
 
+**Current release: v0.4.0** — tested on an isolated ASE/Pterodactyl staging cluster. See the [changelog](CHANGELOG.md) for acceptance scope and remaining validation.
+
 ## Features
 
 - Optional per-map world-file verification after confirmed SaveWorld, with stable-file checks and fail-closed shutdown gating.
