@@ -52,3 +52,7 @@ python3 build_egg.py --check
 Use `python3 build_egg.py` after source or example config changes. The JSON is self-contained and does not download the source from GitHub during installation.
 
 **Important:** A confirmed World Saved RCON response is not proof of durable disk storage. The delay is a best-effort settling period; the target server's normal shutdown must also perform its own save. No console fallback is used. This controller never issues a kill signal to a managed server.
+
+## Optional private web dashboard
+
+An experimental, opt-in browser interface for Start, Save and Stop is described in [Private web dashboard](docs/WEB_UI.md). Advanced operations remain in the controller console.
