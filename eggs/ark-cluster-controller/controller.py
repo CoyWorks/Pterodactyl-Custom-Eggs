@@ -1108,6 +1108,8 @@ def main():
     notifier.start()
     monitor.start()
     scheduler.start()
+    from ark_web import start_web
+    web = start_web(ctl, monitor, guard, ROOT)
     for line in sys.stdin:
         try:
             parts = shlex.split(line)
@@ -1118,6 +1120,8 @@ def main():
                 help_text()
                 continue
             if parts == ["shutdown"]:
+                if web:
+                    web.close()
                 scheduler.close()
                 monitor.close()
                 shutdown_maps(ctl, guard)
@@ -1193,6 +1197,8 @@ def main():
                 guard.unlink(missing_ok=True)
         except (ValueError, RuntimeError, OSError) as exc:
             ctl.say(f"ERROR: {exc}")
+    if web:
+        web.close()
     scheduler.close()
     monitor.close()
     notifier.close()
