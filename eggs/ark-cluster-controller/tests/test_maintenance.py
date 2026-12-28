@@ -58,6 +58,41 @@ class DelayedForceTests(unittest.TestCase):
         self.advance(60)
         self.assertEqual(len(self.api.events), 6)
 
+    def test_player_joins_during_forced_countdown_and_events_are_correlated(self):
+        events = []
+        self.ctl.event_sink = events.append
+        self.assertTrue(self.scheduler.queue_manual("stop", "island", 20))
+        self.api.players["island"] = b"0. Player, epicid"
+        self.advance(10)
+        self.api.players["island"] = b"unrecognized reply"
+        self.advance(5)
+        self.assertEqual(self.api.events, [])
+        self.advance(5)
+        self.assertEqual(self.api.events, [("save", "01234567", "saveworld"), ("stop", "01234567")])
+        manual_events = [e for e in events if e["kind"].startswith("maintenance_")]
+        self.assertEqual([e["kind"] for e in manual_events],
+                         ["maintenance_warning", "maintenance_countdown", "maintenance_warning",
+                          "maintenance_warning", "maintenance_completed"])
+        self.assertEqual(len({e["maintenance_id"] for e in manual_events}), 1)
+        self.assertTrue(all(e["action"] == "stop" and e["maps"] == ["island"] for e in manual_events))
+
+    def test_cancelled_and_failed_jobs_emit_distinct_events(self):
+        events = []
+        self.ctl.event_sink = events.append
+        self.scheduler.queue_manual("restart", "all", 20)
+        self.scheduler.manual.cancel()
+        self.scheduler.queue_manual("restart", "all", 20)
+        self.api.fail_warning = "island"
+        self.advance(10)
+        cancellations = [e for e in events if e["kind"] == "maintenance_cancelled"]
+        failures = [e for e in events if e["kind"] == "maintenance_failed"]
+        self.assertEqual(len(cancellations), 1)
+        self.assertEqual(len(failures), 1)
+        self.assertNotEqual(cancellations[0]["maintenance_id"], failures[0]["maintenance_id"])
+        failed_warning = next(e for e in events if e["kind"] == "maintenance_warning" and not e["broadcast_ok"])
+        self.assertEqual(failed_warning["maintenance_id"], failures[0]["maintenance_id"])
+        self.assertEqual(self.api.events, [])
+
     def test_cancel_and_conflicting_operations(self):
         self.scheduler.queue_manual("stop", "island", 20)
         with self.assertRaises(ValueError):

@@ -321,6 +321,29 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(notifier.publish({"kind": "backup_failed"}), 1)
         self.assertEqual(notifier.publish({"kind": "test"}, test=True), 1)
 
+    def test_manual_maintenance_discord_correlation_and_warning_outcomes(self):
+        config = copy.deepcopy(CONFIG)
+        config["discord"] = {"enabled": True, "destinations": {
+            "ops": {"events": ["maintenance_*"], "min_severity": "warning"}}}
+        ctl = module.Controller(config, FakeApi(), log=lambda _: None)
+        notifier = DiscordNotifier(ctl, self.root, clock=lambda: 0)
+        warning = {"kind": "maintenance_warning", "maps": ["island"], "seconds": 30,
+                   "action": "restart", "maintenance_id": "job1", "broadcast_ok": True}
+        self.assertEqual(notifier.publish(warning), 1)
+        self.assertEqual(notifier.publish(warning), 0)
+        self.assertEqual(notifier.publish({**warning, "maintenance_id": "job2"}), 1)
+        self.assertEqual(notifier.publish({**warning, "broadcast_ok": False}), 1)
+        self.assertEqual(notifier.publish({"kind": "maintenance_countdown", "maintenance_id": "job1"}), 1)
+        self.assertEqual(notifier.publish({"kind": "maintenance_failed", "maintenance_id": "job1"}), 1)
+        self.assertEqual(notifier.publish({"kind": "maintenance_completed", "maintenance_id": "job1"}), 0)
+        messages = [notifier.queue.get_nowait()[1] for _ in range(5)]
+        self.assertIn("maintenance_id: job1", messages[0])
+        self.assertIn("broadcast_ok: True", messages[0])
+        self.assertIn("maintenance_id: job2", messages[1])
+        self.assertIn("broadcast_ok: False", messages[2])
+        self.assertIn("WARNING | maintenance countdown", messages[3])
+        self.assertIn("ERROR | maintenance failed", messages[4])
+
     def test_discord_rate_limit_blocks_early_retry(self):
         config = copy.deepcopy(CONFIG)
         config["discord"] = {"enabled": True, "destinations": {"ops": ["*"]}}
