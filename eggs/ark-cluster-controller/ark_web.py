@@ -1,0 +1,357 @@
+"""Opt-in, private web console for the existing ARK controller.
+
+No direct power/RCON client, arbitrary command endpoint, or secret exposure.
+Run behind a trusted HTTPS reverse proxy for non-loopback deployments.
+"""
+import base64
+import collections
+import datetime as dt
+import hmac
+import http.server
+import ipaddress
+import json
+import os
+import pathlib
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+
+from ark_web_assets import HTML, CSS, JS
+
+
+def load_settings(root):
+    path = pathlib.Path(root) / "webui.json"
+    if not path.exists():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    allowed = {"enabled", "bind", "port", "origin", "allowed_clients"}
+    if not isinstance(raw, dict) or set(raw) - allowed or type(raw.get("enabled", False)) is not bool:
+        raise ValueError("Invalid webui.json")
+    if not raw.get("enabled", False):
+        return None
+    bind = ipaddress.IPv4Address(raw.get("bind", "127.0.0.1"))
+    port = raw.get("port", 65004)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError("Invalid web listener port")
+    clients = raw.get("allowed_clients", ["127.0.0.1"])
+    private = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"))
+    if not isinstance(clients, list) or not clients or len(clients) > 32:
+        raise ValueError("Configure exact trusted client IPv4 addresses")
+    clients = {ipaddress.IPv4Address(x) for x in clients}
+    if any(not any(x in net for net in private) for x in clients):
+        raise ValueError("Only private client addresses are permitted")
+    if not bind.is_unspecified and not any(bind in net for net in private):
+        raise ValueError("Only a private listener is permitted")
+    origin = raw.get("origin", f"http://127.0.0.1:{port}")
+    url = urllib.parse.urlsplit(origin)
+    if (url.scheme not in ("http", "https") or not url.hostname or url.username or url.password
+            or url.path or url.query or url.fragment or not re.fullmatch(r"[A-Za-z0-9.:-]+", url.netloc)
+            or origin != f"{url.scheme}://{url.netloc}" or url.port == 0):
+        raise ValueError("Configure one exact origin (scheme, host and optional port)")
+    if url.scheme == "http" and (not bind.is_loopback or url.hostname != "127.0.0.1" or url.port != port
+                                  or any(not x.is_loopback for x in clients)):
+        raise ValueError("Non-loopback web access requires an HTTPS reverse proxy")
+    key = pathlib.Path(root) / "webui.key"
+    if key.is_symlink() or not key.is_file():
+        raise ValueError("Create a private webui.key with a random password")
+    if key.stat().st_mode & 0o077 and os.name != "nt":
+        raise ValueError("webui.key must have mode 600 or 400")
+    password = key.read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", password):
+        raise ValueError("webui.key must contain 64 lowercase random hex characters")
+    return {"bind": str(bind), "port": port, "origin": origin, "host": url.netloc,
+            "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
+
+
+def event_text(payload):
+    """Render only fixed event text; never forward raw logs or arbitrary fields."""
+    kind = payload.get("kind")
+    action = payload.get("action")
+    if kind in ("operation_completed", "operation_failed"):
+        if action not in ("start", "stop", "save", "restart", "backup"):
+            return None
+        return (f"{action.capitalize()} {'request completed' if kind == 'operation_completed' else 'failed or refused'}",
+                "success" if kind == "operation_completed" else "error")
+    messages = {
+        "save_rcon_confirmed": ("World Saved acknowledged", "info"),
+        "save_file_updated": ("Save file updated; checking stability", "info"),
+        "save_verified": ("Save verified", "success"),
+        "save_verification_failed": ("Save verification failed", "error"),
+        "save_verification_timeout": ("Save verification timed out", "error"),
+        "maintenance_blocked": ("Stop blocked: players present or player state unknown", "warning"),
+        "maintenance_warning": ("Maintenance warning sent", "warning"),
+        "backup_completed": ("Backup verified", "success"),
+        "backup_failed": ("Backup failed or unconfirmed", "error"),
+        "health_alert": ("Health alert", "warning"),
+        "health_recovered": ("Health recovered", "success"),
+        "shutdown_failed": ("Shutdown incomplete", "error"),
+    }
+    return messages.get(kind)
+
+
+class WebConsole:
+    def __init__(self, ctl, monitor, guard, settings, *, clock=time.monotonic):
+        self.ctl, self.monitor, self.guard, self.settings = ctl, monitor, guard, settings
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.events = collections.deque(maxlen=150)
+        self.job = None
+        self.challenge = None
+        self.csrf = secrets.token_urlsafe(32)
+        self.closing = False
+        self.cached_maps = []
+        self.httpd = None
+
+    def note(self, message, level="info", targets=()):
+        with self.lock:
+            self.events.append({"at": dt.datetime.now(dt.timezone.utc).isoformat(), "message": message,
+                                "level": level, "targets": list(targets)})
+
+    def publish(self, event):
+        rendered = event_text(event)
+        if rendered is None:
+            return
+        targets = event.get("maps", [event.get("map")])
+        if not isinstance(targets, (list, tuple)):
+            targets = []
+        targets = [x for x in targets if isinstance(x, str) and re.fullmatch(r"[a-z0-9_-]{1,64}", x)]
+        self.note(*rendered, targets=targets)
+
+    def snapshot(self):
+        available = self.ctl.lock.acquire(blocking=False)
+        live = False
+        try:
+            if available:
+                live = self.ctl.enabled and not self.ctl.manual_maintenance_pending
+                config = self.ctl.config
+                with self.monitor.lock:
+                    records = dict(self.monitor.records)
+                with self.ctl.save_verifier.lock:
+                    saves = dict(self.ctl.save_verifier.records)
+                rows = []
+                health = config.get("health", {})
+                _, intents = self.ctl.intent_snapshot()
+                for alias, spec in self.ctl.servers.items():
+                    rec = records.get(alias, {})
+                    save = saves.get(alias, {})
+                    fresh = (health.get("enabled", False) and rec.get("spec") == spec
+                             and rec.get("intent") == intents.get(spec["id"])
+                             and all(rec.get("settings", {}).get(k) == v for k, v in health.items())
+                             and self.ctl.clock() - rec.get("sample_time", -1e20) <= health.get("stale_after_seconds", 180))
+                    verified = save.get("verified_at") if save.get("spec") == spec else None
+                    rows.append({"alias": alias, "enabled": spec.get("enabled", True),
+                                 "state": rec.get("panel_state", "unknown") if fresh else "unknown",
+                                 "health": rec.get("status", "unknown") if fresh else "unknown",
+                                 "last_save": dt.datetime.fromtimestamp(verified, dt.timezone.utc).isoformat() if verified is not None else None})
+                self.cached_maps = rows
+        finally:
+            if available:
+                self.ctl.lock.release()
+        with self.lock:
+            busy = not available or bool(self.job and self.job["state"] == "running")
+            return {"maps": list(self.cached_maps), "live": bool(live), "busy": busy or self.closing,
+                    "job": dict(self.job) if self.job else None, "events": list(self.events), "csrf": self.csrf}
+
+    def roster(self, target):
+        if not isinstance(target, str) or (target != "all" and target not in self.ctl.servers):
+            raise ValueError("Unknown map")
+        names = self.ctl.selected(target)
+        if not names:
+            raise ValueError("No enabled maps selected")
+        return tuple((name, self.ctl.sid(name)) for name in names)
+
+    def prepare_stop(self, target):
+        if not self.ctl.lock.acquire(blocking=False):
+            raise ValueError("Controller busy; try again")
+        try:
+            if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
+                raise ValueError("Controller is read-only or maintenance is pending")
+            roster = self.roster(target)
+            phrase = "STOP " + ("ALL" if target == "all" else target)
+            token = secrets.token_urlsafe(24)
+            with self.lock:
+                if self.closing or self.job and self.job["state"] == "running":
+                    raise ValueError("Controller busy; try again")
+                self.challenge = (token, target, roster, phrase, self.clock() + 60)
+            return {"token": token, "phrase": phrase, "maps": [name for name, _ in roster]}
+        finally:
+            self.ctl.lock.release()
+
+    def submit(self, action, target, token=None, confirmation=None):
+        if action not in ("start", "stop", "save"):
+            raise ValueError("Unsupported action")
+        if not self.ctl.lock.acquire(blocking=False):
+            raise ValueError("Controller busy; try again")
+        try:
+            if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
+                raise ValueError("Controller is read-only or maintenance is pending")
+            roster = self.roster(target)
+            with self.lock:
+                if self.closing or self.job and self.job["state"] == "running":
+                    raise ValueError("Controller busy; try again")
+                if action == "stop":
+                    challenge = self.challenge
+                    self.challenge = None  # one attempt, even if invalid
+                    if (not challenge or not isinstance(token, str) or not hmac.compare_digest(token, challenge[0])
+                            or (target, roster, confirmation) != challenge[1:4] or self.clock() >= challenge[4]):
+                        raise ValueError("Stop confirmation expired or invalid; review the target again")
+                self.job = {"id": secrets.token_hex(8), "action": action, "target": target, "state": "running"}
+            ident = self.job["id"]
+        finally:
+            self.ctl.lock.release()
+        threading.Thread(target=self.execute, args=(ident, action, target, roster), daemon=True).start()
+        return {"accepted": True, "id": ident}
+
+    def execute(self, ident, action, target, roster):
+        ok = False
+        acquired = self.ctl.lock.acquire(blocking=False)
+        try:
+            if not acquired:
+                self.note("Action refused: another operation started", "warning")
+                return
+            with self.lock:
+                if self.closing:
+                    return
+            if not self.ctl.enabled or self.ctl.manual_maintenance_pending or self.roster(target) != roster:
+                self.note("Action refused: configuration changed", "warning")
+                return
+            names = [name for name, _ in roster]
+            self.note(f"{action.capitalize()} requested", targets=names)
+            if action == "save" and target == "all":
+                # Offline worlds are already stopped; do not make a cluster save
+                # fail solely because a map is intentionally offline.
+                states = {name: self.ctl.state(name) for name in names}
+                if any(state not in ("running", "offline") for state in states.values()):
+                    self.note("Save refused: map state transitional or unknown", "warning", names)
+                    return
+                names = [name for name in names if states[name] == "running"]
+                if not names:
+                    self.note("No running maps to save", "info")
+                    ok = True
+                    return
+            ok = self.ctl.run(action, names)  # all existing fail-closed gates apply
+            if ok and action == "start" and target == "all":
+                self.guard.unlink(missing_ok=True)
+        except Exception:
+            self.note("Action failed; inspect the Pterodactyl console", "error")
+        finally:
+            if acquired:
+                self.ctl.lock.release()
+            with self.lock:
+                if self.job and self.job["id"] == ident:
+                    self.job["state"] = "completed" if ok else "failed"
+
+    def start(self):
+        console = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            # Do not log Authorization, request paths or request bodies.
+            def log_message(self, *_):
+                pass
+
+            def setup(self):
+                self.request.settimeout(8)
+                super().setup()
+
+            def send(self, code, body, content_type="application/json", *, authenticate=False):
+                raw = body.encode("utf-8") if isinstance(body, str) else json.dumps(body).encode("utf-8")
+                self.send_response(code)
+                if authenticate:
+                    self.send_header("WWW-Authenticate", 'Basic realm="ARK Controller", charset="UTF-8"')
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def authorized(self):
+                if (ipaddress.ip_address(self.client_address[0]) not in console.settings["clients"]
+                        or self.headers.get_all("Host") != [console.settings["host"]]):
+                    self.send(403, {"error": "Forbidden"})
+                    return False
+                auth = self.headers.get_all("Authorization")
+                if (not auth or len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), console.settings["authorization"].encode())):
+                    self.send(401, {"error": "Authentication required"}, authenticate=True)
+                    return False
+                return True
+
+            def do_GET(self):
+                if not self.authorized():
+                    return
+                assets = {"/": (HTML, "text/html; charset=utf-8"), "/style.css": (CSS, "text/css; charset=utf-8"),
+                          "/app.js": (JS, "application/javascript; charset=utf-8")}
+                if self.path in assets:
+                    self.send(200, *assets[self.path])
+                elif self.path == "/api/state":
+                    self.send(200, console.snapshot())
+                else:
+                    self.send(404, {"error": "Not found"})
+
+            def do_POST(self):
+                if not self.authorized():
+                    return
+                if (self.headers.get_all("Origin") != [console.settings["origin"]]
+                        or self.headers.get_all("X-CSRF-Token") != [console.csrf]):
+                    self.send(403, {"error": "Origin or CSRF check failed"})
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length")
+                    if (self.headers.get("Transfer-Encoding") or not lengths or len(lengths) != 1
+                            or self.headers.get("Content-Type") != "application/json"):
+                        raise ValueError("Invalid request")
+                    size = int(lengths[0])
+                    if not 0 < size <= 4096:
+                        raise ValueError("Invalid request size")
+                    data = json.loads(self.rfile.read(size))
+                    if not isinstance(data, dict):
+                        raise ValueError("Invalid request")
+                    if self.path == "/api/prepare-stop" and set(data) == {"target"}:
+                        self.send(200, console.prepare_stop(data["target"]))
+                    elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation"} and {"action", "target"} <= set(data):
+                        self.send(202, console.submit(**data))
+                    else:
+                        self.send(404, {"error": "Unknown request"})
+                except (ValueError, TypeError, UnicodeError) as exc:
+                    # Do not echo malformed JSON or caller-supplied values.
+                    self.send(409, {"error": str(exc) if type(exc) is ValueError and not isinstance(exc, json.JSONDecodeError) else "Invalid request"})
+
+        self.httpd = http.server.ThreadingHTTPServer((self.settings["bind"], self.settings["port"]), Handler)
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.note("Web console ready", "success")
+
+    def close(self):
+        with self.lock:
+            self.closing = True
+            self.challenge = None
+        if self.httpd:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+
+def start_web(ctl, monitor, guard, root):
+    try:
+        settings = load_settings(root)
+        if settings is None:
+            return None
+        web = WebConsole(ctl, monitor, guard, settings)
+        previous = ctl.event_sink
+
+        def dispatch(event):
+            web.publish(event)
+            if previous:
+                previous(event)
+
+        web.start()
+        ctl.event_sink = dispatch
+        ctl.say("Private web console enabled.")
+        return web
+    except Exception:
+        ctl.say("Web console not started: check webui.json, webui.key and listener configuration.")
+        return None
