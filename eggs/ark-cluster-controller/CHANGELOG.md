@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.6-dev — Announced manual forced maintenance
+
+- Add delayed forced stop/restart with configurable default delay and warning milestones, plus status and cancellation in the controller console.
+- Require successful RCON warning exchanges for every selected running map; missed/failed warnings or changed targets cancel the countdown without issuing new stop signals.
+- Reserve the controller during a countdown, skip due scheduled jobs, and never replay a manual timer after controller restart. Presence is the only overridden safeguard; the existing save, backup and graceful shutdown gates still apply.
+- Real client-visible warning and forced maintenance staging acceptance remain required (#29).
+
 ## 0.3.5-dev — Backup status and verification performance
 
 - Bounded process-local archive verification cache using regular-file and sidecar inode/device/size/mtime/ctime/mode. Explicit `backup verify` bypasses cached results.

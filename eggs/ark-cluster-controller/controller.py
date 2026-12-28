@@ -24,7 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 # Tests import this entrypoint via importlib from another directory.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings
+from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
 VERSION = CONTROLLER_VERSION
@@ -327,6 +327,7 @@ class Controller:
         self.backup = BackupClient(self, ROOT, atomic_write)
         self.save_verifier = SaveVerifier(self)
         self.lock = threading.RLock()
+        self.manual_maintenance_pending = False
         self.intent_lock = threading.Lock()
         self.intents = {}
         self.intent_version = 0
@@ -507,7 +508,11 @@ class Controller:
     def run(self, cmd, names, *, force_players=False):
         with self.lock:
             names = list(names)
-            ok = self._run(cmd, names, force_players=force_players)
+            if cmd != "status" and self.manual_maintenance_pending:
+                self.say("Action blocked: delayed maintenance pending; use maintenance cancel first.")
+                ok = False
+            else:
+                ok = self._run(cmd, names, force_players=force_players)
             if cmd != "status":
                 self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names,
                           reason=f"{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
@@ -929,6 +934,8 @@ class ConfigStore:
 
     def change(self, edit):
         with self.ctl.lock:
+            if self.ctl.manual_maintenance_pending:
+                raise RuntimeError("Cancel delayed maintenance before changing configuration")
             if self.path.read_bytes() != self.raw:
                 raise RuntimeError("Configuration changed on disk; run config reload first")
             candidate = copy.deepcopy(self.ctl.config)
@@ -944,6 +951,8 @@ class ConfigStore:
 
     def reload(self):
         with self.ctl.lock:
+            if self.ctl.manual_maintenance_pending:
+                raise RuntimeError("Cancel delayed maintenance before reloading configuration")
             raw = self.path.read_bytes()
             if raw == self.raw:
                 return
@@ -1082,6 +1091,8 @@ def main():
         ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
         ctl.say("      schedule list/history/enable/disable NAME | backup status|verify | backup all|alias|group | discord test")
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
+        ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
+        ctl.say("      maintenance status | maintenance cancel")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
     ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
@@ -1139,6 +1150,14 @@ def main():
                 else:
                     raise ValueError("Use schedule list/history/preview or schedule enable/disable NAME")
                 continue
+            if parts[0] == "maintenance":
+                if parts == ["maintenance", "status"]:
+                    scheduler.manual.show()
+                elif parts == ["maintenance", "cancel"]:
+                    scheduler.manual.cancel()
+                else:
+                    raise ValueError("Use maintenance status or maintenance cancel")
+                continue
             if parts in (["backup", "status"], ["backup", "verify"]):
                 ctl.backup.status(force=parts[1] == "verify")
                 continue
@@ -1155,6 +1174,16 @@ def main():
                 continue
             if parts == ["status"]:
                 parts.append("all")
+            if (parts[0] in ("stop", "restart") and len(parts) >= 3 and parts[2] == "force"
+                    and len(parts) != 3):
+                if len(parts) == 5 and parts[3] == "in":
+                    seconds = parse_delay(parts[4])
+                elif len(parts) == 4 and parts[3] == "countdown":
+                    seconds = None
+                else:
+                    raise ValueError("Use stop/restart TARGET force in DURATION or force countdown")
+                scheduler.queue_manual(parts[0], parts[1], seconds)
+                continue
             forced = len(parts) == 3 and parts[0] in ("stop", "restart") and parts[2] == "force"
             if (not forced and len(parts) != 2) or parts[0] not in ("status", "start", "stop", "restart", "save", "backup"):
                 help_text()

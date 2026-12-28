@@ -20,4 +20,6 @@ Add other named destinations and corresponding `discord.NAME.key` files if desir
 
 ### Filtering, rate limits and rotation
 
+Manual delayed maintenance emits `maintenance_countdown`, `maintenance_warning`, `maintenance_cancelled`, `maintenance_failed` and `maintenance_completed` through the same event pipeline. Include `maintenance_*` to receive them. Discord delivery is best-effort; the required in-game RCON warning exchanges, not the webhook, gate the delayed shutdown.
+
 The existing destination event array remains supported. A destination can alternatively be configured with `{"events": ["health_*", "backup_*"], "min_severity": "warning"}`. Severity is info, warning or error; health alerts and failures are errors, deferrals/skips/blocked operations/countdowns are warnings. `min_interval_seconds` sets a per-destination minimum send interval (default 1, range 0–60). HTTP 429 Retry-After is respected: if beyond the bounded delivery window, messages are dropped rather than retrying early. Inspect the controller console for generic delivery failures. To rotate a webhook, replace its protected key file atomically, revoke the old webhook in Discord and run `discord test`; no controller restart is necessary. A disabled destination stops queued delivery when the worker next checks configuration.

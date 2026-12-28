@@ -7,7 +7,7 @@ import threading
 import unittest
 
 from test_controller import CONFIG, FakeApi, module
-from ark_maintenance import Scheduler, count_players, next_run
+from ark_maintenance import Scheduler, count_players, next_run, parse_delay
 
 
 class FakeRcon(FakeApi):
@@ -15,10 +15,187 @@ class FakeRcon(FakeApi):
         super().__init__()
         self.players = {}
         self.warnings = []
+        self.fail_warning = None
     def list_players(self, name, spec, *, timeout):
         return self.players.get(name, b"No Players Connected")
     def broadcast(self, name, spec, seconds, *, timeout):
+        if self.fail_warning == name:
+            raise RuntimeError("Simulated broadcast failure")
         self.warnings.append((name, seconds))
+
+
+class DelayedForceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.now = 100.0
+        self.config = copy.deepcopy(CONFIG)
+        self.config["players"] = {"enabled": True, "warnings_seconds": [10, 5],
+                                  "manual_force_delay_seconds": 20}
+        self.api = FakeRcon()
+        self.logs = []
+        self.ctl = module.Controller(self.config, self.api, rcon=self.api, log=self.logs.append,
+                                     sleep=lambda _: None, clock=lambda: self.now)
+        self.path = pathlib.Path(self.temp.name) / "journal.json"
+        self.scheduler = Scheduler(self.ctl, self.path, module.atomic_write)
+
+    def advance(self, seconds):
+        self.now += seconds
+        self.scheduler.tick()
+
+    def test_force_countdown_remains_pending_when_occupied_then_restarts(self):
+        self.api.players = {"island": b"0. Player, 123", "ragnarok": b"unknown"}
+        self.assertTrue(self.scheduler.queue_manual("restart", "all"))
+        self.assertEqual(len(self.api.warnings), 2)
+        self.advance(10)
+        self.advance(5)
+        self.assertEqual(self.api.events, [])
+        self.assertCountEqual([w[1] for w in self.api.warnings], [20, 20, 10, 10, 5, 5])
+        self.advance(5)
+        self.assertEqual([e[0] for e in self.api.events], ["save", "save", "stop", "stop", "start", "start"])
+        self.assertIsNone(self.scheduler.manual.job)
+        self.assertFalse(self.ctl.manual_maintenance_pending)
+        self.advance(60)
+        self.assertEqual(len(self.api.events), 6)
+
+    def test_cancel_and_conflicting_operations(self):
+        self.scheduler.queue_manual("stop", "island", 20)
+        with self.assertRaises(ValueError):
+            self.scheduler.queue_manual("restart", "all", 20)
+        for action in ("stop", "restart", "start", "save", "backup"):
+            self.assertFalse(self.ctl.run_target(action, "ragnarok", force_players=True))
+        self.assertTrue(self.ctl.run_target("status", "all"))
+        raw = json.dumps(self.config).encode()
+        config_path = pathlib.Path(self.temp.name) / "controller.json"
+        config_path.write_bytes(raw)
+        store = module.ConfigStore(config_path, self.ctl, raw)
+        with self.assertRaises(RuntimeError):
+            store.change(lambda c: c.update(enabled=False))
+        with self.assertRaises(RuntimeError):
+            store.reload()
+        self.assertEqual(config_path.read_bytes(), raw)
+        self.scheduler.manual.show()
+        self.assertTrue(any("20s remaining" in line for line in self.logs))
+        self.assertTrue(self.scheduler.manual.cancel())
+        self.advance(30)
+        self.assertEqual(self.api.events, [])
+
+    def test_manual_stop_bypasses_presence_but_not_failed_save(self):
+        self.api.players["island"] = b"0. Player, epicid"
+        self.scheduler.queue_manual("stop", "all", 1)
+        self.api.fail_save = "01234567"
+        self.advance(1)
+        self.assertTrue(self.api.events)
+        self.assertTrue(all(e[0] == "save" for e in self.api.events))
+        self.assertFalse(self.ctl.manual_maintenance_pending)
+
+    def test_required_backup_and_file_verification_not_bypassed(self):
+        self.config["backup"] = {"enabled": True, "policy": "required"}
+        self.ctl.backup.snapshot = lambda *a, **k: False
+        self.scheduler.queue_manual("restart", "all", 1)
+        self.advance(1)
+        self.assertTrue(self.api.events)
+        self.assertTrue(all(e[0] == "save" for e in self.api.events))
+        self.api.events.clear()
+        self.config["servers"]["island"]["save_verification"] = {
+            "enabled": True, "method": "pterodactyl", "file": "ShooterGame/Saved/SavedArks/TheIsland.ark"}
+        self.scheduler.queue_manual("stop", "all", 1)
+        self.advance(1)
+        self.assertNotIn("stop", [e[0] for e in self.api.events])
+
+    def test_broadcast_failure_at_start_and_milestone(self):
+        self.api.fail_warning = "island"
+        self.assertFalse(self.scheduler.queue_manual("restart", "all", 20))
+        self.assertIsNone(self.scheduler.manual.job)
+        self.api.fail_warning = None
+        self.scheduler.queue_manual("restart", "all", 20)
+        self.api.fail_warning = "ragnarok"
+        self.advance(10)
+        self.assertIsNone(self.scheduler.manual.job)
+        self.advance(10)
+        self.assertEqual(self.api.events, [])
+
+    def test_missed_warning_aborts(self):
+        self.scheduler.queue_manual("restart", "all", 20)
+        self.advance(21)
+        self.assertEqual(self.api.events, [])
+        self.assertIsNone(self.scheduler.manual.job)
+
+    def test_slow_warning_exchange_preserves_advertised_time(self):
+        self.scheduler.queue_manual("stop", "island", 20)
+        original = self.api.broadcast
+        def delayed(*args, **kwargs):
+            original(*args, **kwargs)
+            self.now += 3
+        self.api.broadcast = delayed
+        self.advance(10)
+        self.advance(5)
+        self.advance(2)
+        self.assertEqual(self.api.events, [])
+        self.advance(3)
+        self.assertEqual([e[0] for e in self.api.events], ["save", "stop"])
+
+    def test_configuration_state_or_intent_change_aborts(self):
+        self.scheduler.queue_manual("stop", "all", 1)
+        self.config["save_wait_seconds"] = 20
+        self.advance(1)
+        self.scheduler.queue_manual("stop", "all", 1)
+        self.api.states["89abcdef"] = "offline"
+        self.advance(1)
+        self.api.states["89abcdef"] = "running"
+        self.scheduler.queue_manual("stop", "all", 1)
+        self.ctl.record_intent("island", "online")
+        self.advance(1)
+        self.assertEqual(self.api.events, [])
+
+    def test_due_calendar_job_is_skipped_during_manual_countdown(self):
+        wall = dt.datetime(2026, 12, 26, 5, 0, tzinfo=dt.timezone.utc).timestamp()
+        self.scheduler.wall = lambda: wall
+        self.config["scheduler"] = {"enabled": True, "schedules": [
+            {"name": "job", "action": "save", "target": "all", "time": "05:00", "timezone": "UTC", "days": [6]}]}
+        self.scheduler.queue_manual("stop", "island", 1)
+        self.advance(1)
+        self.assertEqual(self.scheduler.history["job:2026-12-26:05:00"]["status"], "skipped")
+        self.assertEqual(self.api.events, [("save", "01234567", "saveworld"), ("stop", "01234567")])
+        self.advance(1)
+        self.assertEqual(len(self.api.events), 2)
+
+    def test_existing_scheduled_job_prevents_manual_countdown(self):
+        self.scheduler.pending["existing"] = {}
+        with self.assertRaises(ValueError):
+            self.scheduler.queue_manual("stop", "island", 1)
+        self.assertEqual(self.api.warnings, [])
+
+    def test_pending_not_replayed_by_new_controller(self):
+        self.scheduler.queue_manual("restart", "all", 20)
+        # A fresh process has no in-memory reservation or timer.
+        replacement = module.Controller(copy.deepcopy(self.config), self.api, rcon=self.api,
+                                        sleep=lambda _: None, clock=lambda: self.now)
+        restarted = Scheduler(replacement, self.path, module.atomic_write)
+        self.now += 60
+        restarted.tick()
+        self.assertEqual(self.api.events, [])
+        self.assertIsNone(restarted.manual.job)
+
+    def test_readonly_and_disabled_or_offline_target(self):
+        self.ctl.enabled = False
+        with self.assertRaises(ValueError):
+            self.scheduler.queue_manual("stop", "all", 1)
+        self.ctl.enabled = True
+        self.config["servers"]["island"]["enabled"] = False
+        with self.assertRaises(ValueError):
+            self.scheduler.queue_manual("stop", "all", 1)
+        self.config["servers"]["island"]["enabled"] = True
+        self.api.states["89abcdef"] = "offline"
+        with self.assertRaises(ValueError):
+            self.scheduler.queue_manual("stop", "all", 1)
+
+    def test_parse_delay(self):
+        self.assertEqual(parse_delay("5m"), 300)
+        self.assertEqual(parse_delay("3600s"), 3600)
+        for value in ("0s", "-1m", "61m", "3601s", "1.5m", "5", "1h"):
+            with self.assertRaises(ValueError):
+                parse_delay(value)
 
 
 class MaintenanceTests(unittest.TestCase):

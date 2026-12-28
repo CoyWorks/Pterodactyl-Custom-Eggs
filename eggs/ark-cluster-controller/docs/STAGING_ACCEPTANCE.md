@@ -40,6 +40,12 @@ Enable `players.enabled`, ordinary defer/skip policy and short staging-only coun
 - PA-04: simulate an unavailable player probe on one staging map. Unknown must not be interpreted as empty; no ordinary unattended stop. Return the probe to normal, disconnect both clients and confirm an empty-map scheduled restart succeeds.
 - PA-05: separately verify an explicit force override bypasses only presence. SV-03/SV-04 must still block it.
 
+### Announced manual forced maintenance (#29)
+
+- MF-01: connect a disposable Steam or Epic client to a running staging target. Run `restart all force in 30s` with warning milestones below 30s. Confirm in-game broadcasts and Discord events, remain connected through the deadline, and verify saves, graceful shutdown, start and actual readiness. Repeat with a single-map stop and the other client platform.
+- MF-02: queue a countdown, verify `maintenance status`, attempt conflicting operations/config edits and cancel. Confirm no power requests; verify a due calendar occurrence is skipped, a pending calendar job prevents a new countdown and a new process does not replay the manual timer.
+- MF-03: with a staging-only controlled warning or mandatory save/verification/backup failure, confirm no new stop signal. Record the observed failure event. Do not treat Discord delivery as proof of an in-game warning.
+
 ## 4. Scheduling (#4)
 
 Use [Maintenance](MAINTENANCE.md) with an explicit IANA time zone and times a few minutes in the future. Disable or remove test schedules after each case.
@@ -87,6 +93,7 @@ Copy this table for each tested revision. Use the test IDs above and redact path
 | --- | --- | --- | --- |
 | #13 | SV-01–04, both exact world files and both backends | NOT RUN | |
 | #3 | PA-01–05, Steam and Epic presence | NOT RUN | |
+| #29 | MF-01–03, announced forced maintenance | NOT RUN | |
 | #4 | SC-01–05, journal and restart behavior | NOT RUN | |
 | #23 | GS-01–03, egg stop persistence and final save gate | NOT RUN | |
 | #5 | BK-01–06, verified restore drills | NOT RUN | |

@@ -2,10 +2,12 @@
 import copy
 import datetime as dt
 import json
+import math
 import pathlib
 import re
 import threading
 import time
+import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ACTIONS = ("start", "stop", "restart", "save", "backup")
@@ -13,7 +15,7 @@ DISRUPTIVE = ("stop", "restart")
 POWER_ACTIONS = ("start", *DISRUPTIVE)
 PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
                    "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10, "max_sample_age_seconds": 15,
-                   "warnings_seconds": [300, 60, 10]}
+                   "warnings_seconds": [300, 60, 10], "manual_force_delay_seconds": 300}
 
 
 def player_settings(config):
@@ -26,7 +28,7 @@ def player_settings(config):
             raise ValueError(f"players.{key} must be boolean")
     if value["policy"] not in ("defer", "skip"):
         raise ValueError("players.policy must be defer or skip")
-    for key, low, high in (("max_defer_seconds", 0, 86400), ("timeout_seconds", 1, 30), ("probe_interval_seconds", 1, 60), ("max_sample_age_seconds", 1, 60)):
+    for key, low, high in (("max_defer_seconds", 0, 86400), ("timeout_seconds", 1, 30), ("probe_interval_seconds", 1, 60), ("max_sample_age_seconds", 1, 60), ("manual_force_delay_seconds", 1, 3600)):
         if type(value[key]) is not int or not low <= value[key] <= high:
             raise ValueError(f"Invalid players.{key}")
     warnings = value["warnings_seconds"]
@@ -133,16 +135,135 @@ class PlayerAwareness:
                 detail = "unknown" if count is None else ("empty" if count == 0 else f"at least {count} player(s)")
                 self.ctl.say(f"{name}: {detail}")
 
-    def warn(self, names, seconds):
+    def warn(self, names, seconds, *, require_running=False, action=None, maintenance_id=None):
         # Broadcast text is fixed and contains no player-identifying data.
         def one(name):
             state = self.ctl.state(name)
             if state == "running":
                 self.ctl.rcon.broadcast(name, self.ctl.servers[name], seconds,
                                         timeout=player_settings(self.ctl.config)["timeout_seconds"])
+            elif require_running:
+                raise RuntimeError("Maintenance warning target not running")
         ok, _ = self.ctl.parallel(one, names)
-        self.ctl.emit("maintenance_warning", maps=list(names), seconds=seconds, broadcast_ok=ok)
+        details = {"action": action, "maintenance_id": maintenance_id} if maintenance_id else {}
+        self.ctl.emit("maintenance_warning", maps=list(names), seconds=seconds, broadcast_ok=ok, **details)
         return ok
+
+
+def parse_delay(value):
+    match = re.fullmatch(r"([0-9]{1,4})([sm])", value)
+    if not match:
+        raise ValueError("Delay must be 1s–3600s or 1m–60m")
+    seconds = int(match[1]) * (60 if match[2] == "m" else 1)
+    if not 1 <= seconds <= 3600:
+        raise ValueError("Delay must be between 1 and 3600 seconds")
+    return seconds
+
+
+class DelayedMaintenance:
+    """Single nonpersistent countdown, advanced by the scheduler's shared lock.
+
+    All mutating controller operations are reserved while a countdown is pending.
+    This avoids long unrelated operations delaying required warning milestones.
+    """
+    def __init__(self, ctl):
+        self.ctl = ctl
+        self.job = None
+
+    def queue(self, action, target, seconds=None):
+        with self.ctl.lock:
+            if self.job or self.ctl.manual_maintenance_pending:
+                raise ValueError("A delayed maintenance job is already pending")
+            if action not in DISRUPTIVE or not self.ctl.enabled:
+                raise ValueError("Delayed maintenance requires live stop/restart")
+            settings = player_settings(self.ctl.config)
+            seconds = settings["manual_force_delay_seconds"] if seconds is None else seconds
+            if type(seconds) is not int or not 1 <= seconds <= 3600:
+                raise ValueError("Invalid maintenance delay")
+            names = self.ctl.selected(target)
+            if not names or self.ctl.selected(target, include_disabled=True) != names:
+                raise ValueError("Every selected map must be enabled")
+            try:
+                if any(self.ctl.state(n) != "running" for n in names):
+                    raise ValueError("Every selected map must be running")
+            except Exception:
+                raise ValueError("Delayed maintenance requires confirmed running targets") from None
+            # Announce first; give players the full period after the last initial
+            # broadcast. Failed/unknown delivery never starts a power operation.
+            maintenance_id = uuid.uuid4().hex[:12]
+            if not self.ctl.players.warn(names, seconds, require_running=True, action=action, maintenance_id=maintenance_id):
+                self.ctl.emit("maintenance_failed", action=action, maps=names, maintenance_id=maintenance_id, reason="initial broadcast failed")
+                return False
+            self.job = {"action": action, "names": names, "maintenance_id": maintenance_id,
+                        "config": copy.deepcopy(self.ctl.config),
+                        "intents": self.ctl.map_intent_versions(names),
+                        "deadline": self.ctl.clock() + seconds,
+                        "warnings": {n for n in settings["warnings_seconds"] if n < seconds}}
+            self.ctl.manual_maintenance_pending = True
+            self.ctl.emit("maintenance_countdown", action=action, maps=names, maintenance_id=maintenance_id, seconds=seconds, reason="manual forced countdown")
+            return True
+
+    def finish(self, kind, reason):
+        job = self.job
+        self.job = None
+        self.ctl.manual_maintenance_pending = False
+        if job:
+            self.ctl.emit("maintenance_" + kind, action=job["action"], maps=job["names"], maintenance_id=job["maintenance_id"], reason=reason)
+
+    def cancel(self, reason="operator cancelled"):
+        with self.ctl.lock:
+            if not self.job:
+                self.ctl.say("No pending delayed maintenance.")
+                return False
+            self.finish("cancelled", reason)
+            return True
+
+    def show(self):
+        with self.ctl.lock:
+            if not self.job:
+                self.ctl.say("No pending delayed maintenance.")
+                return
+            job = self.job
+            remaining = max(0, math.ceil(job["deadline"] - self.ctl.clock()))
+            self.ctl.say(f"Delayed forced {job['action']} [{', '.join(job['names'])}]: {remaining}s remaining.")
+
+    def advance(self, *, stopping=lambda: False):
+        # Called under the shared operation lock. Never replays after restart.
+        job = self.job
+        if not job:
+            return
+        names = job["names"]
+        try:
+            if (not self.ctl.enabled or self.ctl.config != job["config"]
+                    or self.ctl.map_intent_versions(names) != job["intents"] or stopping()):
+                self.finish("cancelled", "target state or configuration changed")
+                return
+            remaining = job["deadline"] - self.ctl.clock()
+            if remaining > 0:
+                due = {n for n in job["warnings"] if remaining <= n}
+                if due:
+                    announced = max(1, math.ceil(remaining))
+                    if not self.ctl.players.warn(names, announced, require_running=True, action=job["action"], maintenance_id=job["maintenance_id"]):
+                        self.finish("failed", "required broadcast failed")
+                        return
+                    # Do not stop sooner than the advertised remaining period,
+                    # even if RCON delivery itself took several seconds.
+                    job["deadline"] = max(job["deadline"], self.ctl.clock() + announced)
+                    job["warnings"] -= due
+                return
+            if job["warnings"]:
+                self.finish("failed", "countdown warning missed; no power signals sent")
+                return
+            if any(self.ctl.state(n) != "running" for n in names) or stopping():
+                self.finish("cancelled", "target state changed or controller closing")
+                return
+            # Drop the reservation only while holding the operation lock, before
+            # the existing fail-closed save/backup/shutdown implementation.
+            self.ctl.manual_maintenance_pending = False
+            ok = self.ctl.run(job["action"], names, force_players=True)
+            self.finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
+        except Exception:
+            self.finish("failed", "delayed maintenance could not complete")
 
 
 def next_run(item, now):
@@ -168,6 +289,7 @@ class Scheduler:
     def __init__(self, ctl, path, atomic_write, *, wall=time.time):
         self.ctl, self.path, self.atomic_write, self.wall = ctl, pathlib.Path(path), atomic_write, wall
         self.pending = {}
+        self.manual = DelayedMaintenance(ctl)
         self.history = {}
         self.failed = False
         self.stop_event = threading.Event()
@@ -219,6 +341,14 @@ class Scheduler:
         self.stop_event.set()
         if self.thread:
             self.thread.join(timeout=1)
+        if self.manual.job:
+            self.manual.cancel("controller closing")
+
+    def queue_manual(self, action, target, seconds=None):
+        with self.ctl.lock:
+            if self.stop_event.is_set() or self.pending:
+                raise ValueError("Scheduled maintenance is pending; wait or disable the schedule first")
+            return self.manual.queue(action, target, seconds)
 
     def loop(self):
         while not self.stop_event.is_set():
@@ -229,14 +359,18 @@ class Scheduler:
             self.stop_event.wait(1)
 
     def tick(self):
-        if self.failed or self.stop_event.is_set() or not self.ctl.lock.acquire(blocking=False):
+        if self.stop_event.is_set() or not self.ctl.lock.acquire(blocking=False):
             return
         try:
+            if self.failed:
+                self.manual.advance(stopping=self.stop_event.is_set)
+                return
             settings = schedule_settings(self.ctl.config)
             if not settings["enabled"] or not self.ctl.enabled:
                 for key in list(self.pending):
                     self.mark(key, "skipped", "scheduler or live mode disabled")
                     self.pending.pop(key, None)
+                self.manual.advance(stopping=self.stop_event.is_set)
                 return
             # Claim every occurrence due at the same sampled instant before
             # any state probe, warning, or long-running controller operation.
@@ -254,6 +388,15 @@ class Scheduler:
                 if not self.mark(key, "claimed", "schedule due", schedule=item["name"], maps=names):
                     return
                 due.append((key, item, names))
+
+            if self.manual.job:
+                # Claim calendar occurrences but never run them across a manual
+                # countdown, including when the countdown expires in this tick.
+                for key, _, _ in due:
+                    self.mark(key, "skipped", "delayed manual maintenance reserved controller")
+                if not self.stop_event.is_set():
+                    self.manual.advance(stopping=self.stop_event.is_set)
+                return
 
             # Older pending jobs retain precedence; release stale reservations.
             for key, job in list(self.pending.items()):
