@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0-rc.3
+
+- Report a newer controller version in the console, on the dashboard and through Discord. The daily check never installs anything and can be disabled with `update_check`. Add the `update check` command.
+- Show the running version on the dashboard.
+- Add `restart_failed` to the example Discord events.
+
 ## 0.5.0-rc.2
 
 - Send a message to players on running maps with `broadcast all|alias|group MESSAGE` or from the web dashboard.

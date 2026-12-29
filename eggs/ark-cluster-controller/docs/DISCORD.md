@@ -8,7 +8,7 @@ Example `discord` section:
 {
   "enabled": true,
   "destinations": {
-    "ops": ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*", "shutdown_failed"]
+    "ops": ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*", "restart_failed", "shutdown_failed", "update_available"]
   },
   "dedup_seconds": 120,
   "timeout_seconds": 5,

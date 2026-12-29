@@ -91,13 +91,14 @@ The installer additionally installs `ark_save_verification.py`; copy all control
 
 ## Manual upgrade to 0.5.0
 
-Use this only if the node cannot reach GitHub. Copy the files from the release bundle. For a manual upgrade, copy all six modules together while the controller is offline:
+Use this only if the node cannot reach GitHub. Copy the files from the release bundle. For a manual upgrade, copy all seven modules together while the controller is offline:
 
 - `controller.py`
 - `ark_maintenance.py`
 - `ark_integrations.py`
 - `ark_save_verification.py`
+- `ark_updates.py`
 - `ark_web.py`
 - `ark_web_assets.py`
 
-The last two provide the optional [web dashboard](WEB_UI.md). Without them the controller keeps running and reports that the web interface is unavailable. The other four are required.
+The last two provide the optional [web dashboard](WEB_UI.md). Without them the controller keeps running and reports that the web interface is unavailable. The other five are required.

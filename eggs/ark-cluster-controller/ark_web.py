@@ -21,6 +21,7 @@ import threading
 import time
 import urllib.parse
 
+from ark_integrations import CONTROLLER_VERSION
 from ark_maintenance import announcement_text, player_settings
 from ark_web_assets import HTML, CSS, JS
 
@@ -188,6 +189,7 @@ def event_text(payload):
         "maintenance_completed": ("Forced maintenance completed", "success"),
         "announcement_sent": ("Message to players accepted", "success"),
         "announcement_failed": ("Message to players not confirmed", "error"),
+        "update_available": ("A newer controller version is available", "info"),
         "update_prepared": ("Controller update prepared; actions blocked", "warning"),
         "update_cancelled": ("Controller update cancelled", "info"),
         "update_expired": ("Controller update preparation expired", "warning"),
@@ -266,7 +268,8 @@ class WebConsole:
         with self.lock:
             busy = not available or bool(self.job and self.job["state"] == "running")
             return {"maps": list(self.cached_maps), **self.cached_flags, "live": bool(live), "busy": busy or self.closing,
-                    "job": dict(self.job) if self.job else None, "events": list(self.events), "csrf": self.csrf}
+                    "job": dict(self.job) if self.job else None, "events": list(self.events),
+                    "version": "v" + CONTROLLER_VERSION, "update": self.ctl.update_available, "csrf": self.csrf}
 
     def stop_protected(self):
         """Web Stop promises player checks, so it must never run without them."""

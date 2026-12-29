@@ -27,6 +27,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
+from ark_updates import UpdateChecker, update_check_enabled
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
 VERSION = CONTROLLER_VERSION
 UPDATE_WINDOW_SECONDS = 600
@@ -307,6 +308,7 @@ def validate_config(data):
     player_settings(data)
     backup_settings(data)
     discord_settings(data)
+    update_check_enabled(data)
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
         raise ValueError("groups must be an object")
@@ -338,6 +340,7 @@ class Controller:
         self.save_verifier = SaveVerifier(self)
         self.lock = threading.RLock()
         self.manual_maintenance_pending = False
+        self.update_available = None
         self.update_until = None
         self.intent_lock = threading.Lock()
         self.intents = {}
@@ -1237,7 +1240,7 @@ def main():
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
         ctl.say("      broadcast all|alias|group MESSAGE | version")
-        ctl.say("      update prepare | update cancel (stop or reinstall the controller without stopping maps)")
+        ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
     def show_version():
@@ -1255,9 +1258,11 @@ def main():
         elif ctl.selected("all"):
             ctl.run_target("start", "all", source="autostart")
 
+    updates = UpdateChecker(ctl)
     notifier.start()
     monitor.start()
     scheduler.start()
+    updates.start()
     web = optional_web(ctl, monitor, guard)
     for line in sys.stdin:
         try:
@@ -1279,6 +1284,7 @@ def main():
                 help_text()
                 continue
             if parts == ["shutdown"]:
+                updates.close()
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
                     web.close()
@@ -1322,8 +1328,10 @@ def main():
                     ctl.prepare_update(scheduled=lambda: bool(scheduler.pending))
                 elif parts == ["update", "cancel"]:
                     ctl.cancel_update()
+                elif parts == ["update", "check"]:
+                    updates.check(manual=True)
                 else:
-                    raise ValueError("Use update prepare or update cancel")
+                    raise ValueError("Use update check, update prepare or update cancel")
                 continue
             if parts[0] == "maintenance":
                 if parts == ["maintenance", "status"]:
@@ -1368,6 +1376,7 @@ def main():
                 guard.unlink(missing_ok=True)
         except (ValueError, RuntimeError, OSError) as exc:
             ctl.say(f"ERROR: {exc}")
+    updates.close()
     if web:
         web.close()
     scheduler.close()

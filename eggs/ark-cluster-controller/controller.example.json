@@ -70,6 +70,7 @@
     ],
     "max_sample_age_seconds": 15
   },
+  "update_check": true,
   "scheduler": {
     "enabled": false,
     "schedules": [
@@ -103,7 +104,9 @@
         "backup_*",
         "operation_*",
         "maintenance_*",
+        "restart_failed",
         "shutdown_failed",
+        "update_available",
         "save_verified",
         "save_verification_*"
       ]
