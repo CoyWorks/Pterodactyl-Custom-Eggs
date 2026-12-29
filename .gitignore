@@ -13,6 +13,8 @@
 
 **/backup.key
 **/discord.*.key
+**/webui.key
+**/webui.json
 **/panel-read.key
 **/scheduler-state.json
 **/backup/config.json

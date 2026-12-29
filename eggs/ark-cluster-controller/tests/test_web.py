@@ -10,8 +10,10 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from ark_web import WebConsole, event_text, load_settings
+import build_egg
 from build_egg import build, HERE
 
 
@@ -116,6 +118,25 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len(payloads), 6)
         for name, encoded in payloads:
             self.assertEqual(gzip.decompress(base64.b64decode(encoded)), (HERE / name).read_text(encoding="utf-8").encode())
+
+    def test_egg_check_ignores_compression_but_not_content(self):
+        def recompress(script, change=lambda raw: raw):
+            return re.sub(r"(?<=<<'B64'\n)([^\n]+)(?=\nB64)", lambda m: base64.b64encode(
+                gzip.compress(change(gzip.decompress(base64.b64decode(m[1]))), compresslevel=1)).decode(), script)
+        egg = build()
+        dest = pathlib.Path(self.tmp.name) / "egg.json"
+        with patch.object(build_egg, "DEST", dest):
+            self.assertFalse(build_egg.in_sync(egg))
+            other = json.loads(json.dumps(egg))
+            installation = other["scripts"]["installation"]
+            original = installation["script"]
+            installation["script"] = recompress(original)
+            self.assertNotEqual(installation["script"], original)
+            dest.write_text(json.dumps(other))
+            self.assertTrue(build_egg.in_sync(egg))
+            installation["script"] = recompress(original, lambda raw: raw + b"# changed")
+            dest.write_text(json.dumps(other))
+            self.assertFalse(build_egg.in_sync(egg))
 
 
 if __name__ == "__main__":
