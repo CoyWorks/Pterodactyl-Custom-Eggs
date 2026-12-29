@@ -1,12 +1,14 @@
-import gzip
 import base64
 import http.client
 import http.server
 import ipaddress
 import json
+import lzma
 import pathlib
 import re
+import shutil
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -235,15 +237,37 @@ class WebTests(unittest.TestCase):
     def test_egg_payloads(self):
         script = build()["scripts"]["installation"]["script"]
         self.assertLess(len(script.encode()), 65535)
-        payloads = re.findall(r'base64 -d > "\$tmp/([^"/]+)\.gz" <<\'B64\'\n([^\n]+)\nB64', script)
-        self.assertEqual(len(payloads), 6)
-        for name, encoded in payloads:
-            self.assertEqual(gzip.decompress(base64.b64decode(encoded)), (HERE / name).read_text(encoding="utf-8").encode())
+        payloads = build_egg.PAYLOAD.findall(script)
+        self.assertEqual(len(payloads), 1)
+        self.assertEqual(build_egg.unpack(payloads[0]),
+                         {name: (HERE / name).read_text(encoding="utf-8").encode() for name in build_egg.MODULES})
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("sh", "unxz", "tar", "base64", "sha256sum")), "POSIX tools")
+    def test_installer_script_installs_and_preserves(self):
+        script = build()["scripts"]["installation"]["script"].replace("cd /mnt/server\n", "")
+        root = pathlib.Path(self.tmp.name)
+        def install(text):
+            return subprocess.run(["sh"], input=text.encode(), cwd=root, capture_output=True, timeout=30)
+        self.assertEqual(install(script).returncode, 0)
+        for name in build_egg.MODULES:
+            self.assertEqual((root / name).read_bytes(), (HERE / name).read_text(encoding="utf-8").encode())
+        (root / "controller.json").write_text("custom")
+        (root / "controller.py").write_text("old")
+        (root / "webui.key").write_text("key")
+        self.assertEqual(install(script).returncode, 0)
+        self.assertEqual((root / "controller.json").read_text(), "custom")
+        self.assertEqual((root / "webui.key").stat().st_mode & 0o777, 0o600)
+        self.assertIn("old", [path.read_text() for path in root.glob("controller.py.pre-install.*.bak")])
+        # A damaged payload must never replace installed modules.
+        (root / "controller.py").write_text("working")
+        checksum = re.search(r"[0-9a-f]{64}(?=  controller\.py)", script)[0]
+        self.assertNotEqual(install(script.replace(checksum, "0" * 64)).returncode, 0)
+        self.assertEqual((root / "controller.py").read_text(), "working")
 
     def test_egg_check_ignores_compression_but_not_content(self):
         def recompress(script, change=lambda raw: raw):
-            return re.sub(r"(?<=<<'B64'\n)([^\n]+)(?=\nB64)", lambda m: base64.b64encode(
-                gzip.compress(change(gzip.decompress(base64.b64decode(m[1]))), compresslevel=1)).decode(), script)
+            return build_egg.PAYLOAD.sub(lambda m: base64.b64encode(
+                lzma.compress(change(lzma.decompress(base64.b64decode(m[1]))), preset=0)).decode(), script)
         egg = build()
         dest = pathlib.Path(self.tmp.name) / "egg.json"
         with patch.object(build_egg, "DEST", dest):
@@ -255,7 +279,7 @@ class WebTests(unittest.TestCase):
             self.assertNotEqual(installation["script"], original)
             dest.write_text(json.dumps(other))
             self.assertTrue(build_egg.in_sync(egg))
-            installation["script"] = recompress(original, lambda raw: raw + b"# changed")
+            installation["script"] = recompress(original, lambda raw: raw.replace(b"import json", b"import jsox", 1))
             dest.write_text(json.dumps(other))
             self.assertFalse(build_egg.in_sync(egg))
 

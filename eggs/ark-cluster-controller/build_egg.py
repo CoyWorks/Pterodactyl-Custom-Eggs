@@ -2,37 +2,56 @@
 """Build a self-contained PTDL_v2 egg from the adjacent source and example config."""
 import argparse
 import base64
-import gzip
 import hashlib
 import io
 import json
+import lzma
 import re
-import zlib
+import tarfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEST = HERE / "egg-ark-cluster-controller.json"
 
 
+MODULES = ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_web.py", "ark_web_assets.py")
+PAYLOAD = re.compile(r"(?<=<<'B64'\n)([A-Za-z0-9+/=]+)(?=\nB64\n)")
+
+
+def pack(files):
+    """One tar.xz for all modules: shared compression keeps the installer small.
+
+    CRC32 and a 1 MiB dictionary suit the BusyBox unxz in the Alpine installer.
+    """
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, raw in files.items():
+            info = tarfile.TarInfo(name)  # fixed owner, mode and time
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
+    filters = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 1024 * 1024}]
+    return base64.b64encode(lzma.compress(buf.getvalue(), check=lzma.CHECK_CRC32, filters=filters)).decode("ascii")
+
+
+def unpack(encoded):
+    with tarfile.open(fileobj=io.BytesIO(lzma.decompress(base64.b64decode(encoded, validate=True))), mode="r:") as tar:
+        return {member.name: tar.extractfile(member).read() for member in tar}
+
+
 def build():
     config = (HERE / "controller.example.json").read_text(encoding="utf-8")
-    modules = ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_web.py", "ark_web_assets.py")
-    payload = []
-    for name in modules:
-        raw = (HERE / name).read_text(encoding="utf-8").encode("utf-8")
-        buf = io.BytesIO()
-        with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as stream:
-            stream.write(raw)
-        encoded = base64.b64encode(buf.getvalue()).decode("ascii")
-        payload.append(f"base64 -d > \"$tmp/{name}.gz\" <<'B64'\n{encoded}\nB64\n"
-                       f' gzip -dc "$tmp/{name}.gz" > "$tmp/{name}"\n'
-                       f'printf \'%s  %s\\n\' \'{hashlib.sha256(raw).hexdigest()}\' "$tmp/{name}" | sha256sum -c -\n')
+    files = {name: (HERE / name).read_text(encoding="utf-8").encode("utf-8") for name in MODULES}
+    checksums = "".join(f"{hashlib.sha256(raw).hexdigest()}  {name}\n" for name, raw in files.items())
+    payload = (f"base64 -d > \"$tmp/modules.tar.xz\" <<'B64'\n{pack(files)}\nB64\n"
+               'unxz -c "$tmp/modules.tar.xz" > "$tmp/modules.tar"\n'
+               'tar -xf "$tmp/modules.tar" -C "$tmp"\n'
+               f"(cd \"$tmp\" && sha256sum -c -) <<'SHA'\n{checksums}SHA\n")
     script = (
         "#!/bin/ash\nset -eu\ncd /mnt/server\n"
         'tmp=$(mktemp -d)\ntrap \'rm -rf "$tmp"\' EXIT\n'
-        + "".join(payload) +
-        'for file in ' + " ".join(modules) + '; do if [ -f "$file" ]; then cp -p "$file" "$file.pre-install.$(date +%Y%m%d%H%M%S).bak"; fi; done\n'
-        'for file in ' + " ".join(modules) + '; do chmod 644 "$tmp/$file"; mv "$tmp/$file" "$file"; done\n'
+        + payload +
+        'for file in ' + " ".join(MODULES) + '; do if [ -f "$file" ]; then cp -p "$file" "$file.pre-install.$(date +%Y%m%d%H%M%S).bak"; fi; done\n'
+        'for file in ' + " ".join(MODULES) + '; do chmod 644 "$tmp/$file"; mv "$tmp/$file" "$file"; done\n'
         "if [ ! -e controller.json ]; then\n"
         "  cat > controller.json <<'JSON'\n" + config + "JSON\nfi\n"
         "touch .pteroignore\n"
@@ -72,20 +91,20 @@ def build():
 
 
 def normalized(egg):
-    """Decode embedded modules: compressed bytes vary by zlib version, contents must not."""
+    """Decode embedded modules: compressed bytes vary by liblzma version, contents must not."""
     def decode(match):
-        return gzip.decompress(base64.b64decode(match[1], validate=True)).decode("utf-8")
+        return json.dumps({name: raw.decode("utf-8") for name, raw in unpack(match[1]).items()})
 
     result = json.loads(json.dumps(egg))
     installation = result["scripts"]["installation"]
-    installation["script"] = re.sub(r"(?<=<<'B64'\n)([A-Za-z0-9+/=]+)(?=\nB64\n)", decode, installation["script"])
+    installation["script"] = PAYLOAD.sub(decode, installation["script"])
     return result
 
 
 def in_sync(egg):
     try:
         return normalized(json.loads(DEST.read_text(encoding="utf-8"))) == normalized(egg)
-    except (OSError, ValueError, KeyError, TypeError, EOFError, zlib.error):
+    except (OSError, ValueError, KeyError, TypeError, EOFError, lzma.LZMAError, tarfile.TarError):
         return False
 
 
