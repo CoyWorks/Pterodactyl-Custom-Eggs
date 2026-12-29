@@ -2,29 +2,25 @@
 
 A lightweight Pterodactyl server that operates other servers through the **Client API** and private RCON for verified saves. It runs no game server, requires no Docker socket or root privileges and uses only Python's standard library.
 
-**Current release: v0.4.0** — tested on an isolated ASE/Pterodactyl staging cluster. See the [changelog](CHANGELOG.md) for acceptance scope and remaining validation.
+![Dashboard](docs/images/dashboard.png)
+
+**New here? Follow the [quick start](docs/QUICKSTART.md).** The newest version is on the [releases page](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases); see the [changelog](CHANGELOG.md) for what changed.
 
 ## Features
 
-- Optional per-map world-file verification after confirmed SaveWorld, with stable-file checks and fail-closed shutdown gating.
-
-- Opt-in player-aware stop/restart and scheduled operations with a persistent execution journal.
-- Optional authenticated backup bridge with verified restore points and coordinated offline snapshots.
-- Optional outbound Discord notifications for health, maintenance and backup events.
-
-- Optional read-only health monitoring: container resources, ARK query reachability, debounced health events.
-- Add, edit, disable and remove local map entries, and manage named groups from the console.
-- Validate and reload configuration without power operations; keep a previous configuration file.
-- Start and gracefully stop multiple game servers from one console.
-- Restart selected servers as a group, waiting for all selected servers to reach offline before starting them again.
-- Require an explicit World Saved RCON confirmation from every selected running server before issuing any new stop signal.
-- Abort the entire pre-stop phase if any target cannot be saved.
-- Configurable per-server save command, wait time, parallelism and shutdown timeout.
-- Read-only by default; dedicated, least-privilege API account.
-- Detect an incomplete controller shutdown and block automatic startup until reviewed.
+- **Save before stop:** no map is stopped until every selected running map has confirmed its save. Optional [file verification](docs/SAVE_VERIFICATION.md) checks the world file as well.
+- **One console for all maps:** start, stop, restart and save single maps, groups or the whole cluster.
+- **[Dashboard](docs/WEB_UI.md):** Start, Save, Stop and messages to players from your browser. Private and optional.
+- **[Player protection and schedules](docs/MAINTENANCE.md):** wait for players to leave, warn them in the game, and restart at fixed times.
+- **[Health monitoring](docs/HEALTH.md):** notice maps that are down or no longer respond.
+- **[Discord notifications](docs/DISCORD.md)** for health, maintenance, backups and updates.
+- **[Backups](docs/BACKUP.md) (experimental):** verified restore points through a separate service on the node.
+- **Safe to try:** read-only until you activate it, with a limited API account and no root or Docker access.
+- **Easy updates:** reports new versions and updates while the maps keep running.
 
 ## Quick links
 
+- [Quick start](docs/QUICKSTART.md)
 - [Releases with the importable egg](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases)
 - [SaveWorld file verification](docs/SAVE_VERIFICATION.md)
 - [Direct RCON saves and migration](docs/RCON.md)
@@ -37,7 +33,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - [Health monitoring](docs/HEALTH.md)
 - [Configuration and security](docs/CONFIGURATION.md)
 - [Console commands](docs/COMMANDS.md)
-- [Troubleshooting and migration](docs/TROUBLESHOOTING.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md) and [upgrading older versions](docs/UPGRADING.md)
 - [ARK CrossARK considerations](docs/CROSSARK.md)
 
 ## Development
@@ -59,7 +55,3 @@ To publish a release:
 Versions with a hyphen, such as `v0.5.0-rc.1`, become pre-releases and are never installed by `latest`. The installer looks only at releases of this egg, so other eggs in this repository can have their own versions. The egg in the repository installs the version it was built for, so it works only after that release is published.
 
 **Important:** A confirmed World Saved RCON response is not proof of durable disk storage. The delay is a best-effort settling period; the target server's normal shutdown must also perform its own save. No console fallback is used. This controller never issues a kill signal to a managed server.
-
-## Optional private web dashboard
-
-An experimental, opt-in browser interface for Start, Save and Stop is described in [Private web dashboard](docs/WEB_UI.md). Advanced operations remain in the controller console.

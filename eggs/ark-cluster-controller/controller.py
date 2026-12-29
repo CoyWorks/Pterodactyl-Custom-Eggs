@@ -27,6 +27,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
+from ark_setup import QUICKSTART, ensure_web_key, is_example, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
 VERSION = CONTROLLER_VERSION
@@ -55,11 +56,17 @@ class ApiClient:
         self.opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, server_id, endpoint, payload=None, *, timeout=15, max_bytes=None):
-        token = self.key_path.read_text(encoding="utf-8").strip()
+        return self.call(f"/servers/{server_id}/{endpoint}", endpoint, payload, timeout=timeout, max_bytes=max_bytes)
+
+    def call(self, path, endpoint, payload=None, *, timeout=15, max_bytes=None):
+        try:
+            token = self.key_path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            token = ""
         if not token:
-            raise RuntimeError("api.key is empty")
+            raise RuntimeError("api.key is missing or empty; run setup")
         req = urllib.request.Request(
-            f"{self.base}/api/client/servers/{server_id}/{endpoint}",
+            f"{self.base}/api/client{path}",
             data=None if payload is None else json.dumps(payload).encode(),
             headers={"Authorization": "Bearer " + token, "Accept": "application/json",
                      "Content-Type": "application/json", "User-Agent": USER_AGENT},
@@ -77,6 +84,27 @@ class ApiClient:
         except (urllib.error.URLError, TimeoutError) as exc:
             error = TransientMetadataError if payload is None else RuntimeError
             raise error(f"API connection failed: {type(exc).__name__}") from None
+
+    def permissions(self, server_id):
+        """Subuser permissions of this key's account; ["*"] for an owner or administrator."""
+        found = self.call(f"/servers/{server_id}", "server", max_bytes=1024 * 1024)["meta"]["user_permissions"]
+        if not isinstance(found, list) or any(not isinstance(item, str) for item in found):
+            raise ValueError("Unexpected permission data")
+        return found
+
+    def servers(self):
+        """Servers visible to this account, for the guided setup."""
+        result = []
+        for page in range(1, 21):
+            data = self.call(f"?page={page}", "server list", max_bytes=8 * 1024 * 1024)
+            for item in data["data"]:
+                item = item["attributes"]
+                allocations = item.get("relationships", {}).get("allocations", {}).get("data", [])
+                result.append({"identifier": item["identifier"], "uuid": item.get("uuid"), "name": str(item["name"]),
+                               "addresses": [x["attributes"]["ip"] for x in allocations if x["attributes"].get("ip")]})
+            if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
+                break
+        return result
 
     def list_files(self, server_id, directory, *, timeout=15):
         query = urllib.parse.urlencode({"directory": "/" + directory.lstrip("/")})
@@ -169,7 +197,9 @@ class RconClient:
         try:
             password = (self.root / f"rcon.{name}.key").read_bytes().rstrip(b"\r\n")
         except OSError:
-            raise RuntimeError("RCON key file missing or unreadable") from None
+            raise RuntimeError(f"rcon.{name}.key is missing or unreadable; run setup") from None
+        if not password.strip():
+            raise RuntimeError(f"rcon.{name}.key is empty; run setup")
         if not password or b"\x00" in password or b"\r" in password or b"\n" in password or len(password) > 4096:
             raise ValueError("Invalid RCON key file")
         deadline = self.clock() + timeout
@@ -1003,7 +1033,13 @@ class ConfigStore:
 
     @staticmethod
     def decode(raw):
-        return validate_config(json.loads(raw))
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"controller.json is not valid JSON near line {exc.lineno}, column {exc.colno}: {exc.msg}") from None
+        except UnicodeDecodeError:
+            raise ValueError("controller.json must be a UTF-8 text file") from None
+        return validate_config(data)
 
     def verify_changes(self, candidate):
         old = self.ctl.config
@@ -1213,14 +1249,34 @@ def optional_web(ctl, monitor, guard):
     except (ImportError, SyntaxError):
         ctl.say("Web interface unavailable: ark_web.py or ark_web_assets.py is missing or damaged. Controller continues.")
         return None
+    try:
+        if ensure_web_key(ROOT):
+            ctl.say("Created webui.key with a random dashboard password. Read it under Files; the username is admin.")
+    except OSError:
+        pass  # start_web reports the unusable key
     return start_web(ctl, monitor, guard, ROOT)
+
+
+def check_setup(ctl):
+    try:
+        from ark_web import load_settings
+    except (ImportError, SyntaxError):
+        load_settings = None
+    protect_keys(ROOT)  # files just made in the panel are world-readable
+    return run_check(ctl, ROOT, ctl.say, probe=a2s_probe, load_web=load_settings)
 
 
 def main():
     path = ROOT / "controller.json"
-    raw = path.read_bytes()
-    config = ConfigStore.decode(raw)
-    api = ApiClient(config["panel_url"], ROOT / "api.key")
+    try:
+        raw = path.read_bytes()
+        config = ConfigStore.decode(raw)
+        api = ApiClient(config["panel_url"], ROOT / "api.key")
+    except (OSError, ValueError) as exc:
+        detail = "controller.json is missing or unreadable" if isinstance(exc, OSError) else exc
+        # A readable reason instead of a traceback; no map has been touched.
+        raise SystemExit(f"CONFIGURATION ERROR: {detail}. Correct the file under Files and start the controller again.") from None
+    protect_keys(ROOT)
     ctl = Controller(config, api, log=lambda message: print(message, flush=True))
     store = ConfigStore(path, ctl, raw)
     notifier = DiscordNotifier(ctl, ROOT)
@@ -1232,6 +1288,7 @@ def main():
 
     def help_text():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
+        ctl.say("Setup: setup (create key files) | check (test the configuration; changes nothing)")
         ctl.say("Maps: map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
         ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
@@ -1249,7 +1306,10 @@ def main():
     show_version()
     ctl.say("ARK Cluster Controller ready")
     help_text()
-    ctl.run_target("status", "all")
+    if is_example(config):
+        ctl.say(f"SETUP NEEDED: this is the example configuration. Follow {QUICKSTART} or run setup for the next step.")
+    else:
+        ctl.run_target("status", "all")
     # Adopt running maps after an update even with autostart off, so health monitors them.
     resumed = ctl.enabled and resume_after_update(ctl, update_marker)
     if ctl.enabled and not resumed and config.get("autostart", True):
@@ -1279,6 +1339,12 @@ def main():
             parts[0] = parts[0].lower()
             if parts == ["version"]:
                 show_version()
+                continue
+            if parts == ["setup"]:
+                prepare_files(ctl.config, ROOT, ctl.say)
+                continue
+            if parts == ["check"]:
+                check_setup(ctl)
                 continue
             if parts == ["help"]:
                 help_text()

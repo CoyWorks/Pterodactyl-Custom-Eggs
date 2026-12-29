@@ -6,7 +6,7 @@ A collection of custom Pterodactyl eggs, controllers, installation tools and pra
 
 | Egg | Purpose | Status |
 | --- | --- | --- |
-| [ARK Cluster Controller](eggs/ark-cluster-controller/README.md) | Manage multiple ARK: Survival Evolved map servers from a single console; save before stop/restart. | v0.4.0 |
+| [ARK Cluster Controller](eggs/ark-cluster-controller/README.md) | Manage multiple ARK: Survival Evolved map servers from one console or a private dashboard; save before stop/restart. [Quick start](eggs/ark-cluster-controller/docs/QUICKSTART.md). | [Releases](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases) |
 
 ## Getting started
 
@@ -21,6 +21,10 @@ Download the egg JSON from the [releases page](https://github.com/CoyWorks/Ptero
 - Test against a non-production environment before deploying to game servers.
 
 This is an independently maintained collection; it is not affiliated with Pterodactyl or Studio Wildcard. The initial egg was derived from a working ARK controller; the generalized version has been tested on an isolated ASE/Pterodactyl staging cluster; see the controller changelog and staging acceptance guide for remaining validation.
+
+## Security
+
+Report vulnerabilities privately; see the [security policy](SECURITY.md).
 
 ## License
 

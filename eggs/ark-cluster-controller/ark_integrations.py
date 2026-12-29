@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-CONTROLLER_VERSION = "0.5.0-rc.3"
+CONTROLLER_VERSION = "0.5.0-rc.4"
 USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
 DISCORD_DRAIN_SECONDS = 5
 
@@ -221,6 +221,16 @@ def event_severity(kind):
     return "info"
 
 
+def webhook_url(root, name, *, text=None):
+    """Return a validated webhook address. Errors never contain the address."""
+    url = text if text is not None else local_secret(pathlib.Path(root) / f"discord.{name}.key").decode("utf-8")
+    parsed = urllib.parse.urlsplit(url)
+    if (parsed.scheme != "https" or parsed.netloc != "discord.com" or parsed.query or parsed.fragment
+            or not re.fullmatch(r"/api(?:/v\d+)?/webhooks/\d+/[A-Za-z0-9_-]+", parsed.path)):
+        raise ValueError("Invalid Discord webhook destination")
+    return url
+
+
 class DiscordNotifier:
     def __init__(self, ctl, root, *, clock=time.monotonic, opener=None):
         self.ctl, self.root, self.clock = ctl, pathlib.Path(root), clock
@@ -318,11 +328,7 @@ class DiscordNotifier:
                 self.queue.task_done()
 
     def deliver(self, name, content, settings):
-        url = local_secret(self.root / f"discord.{name}.key").decode("utf-8")
-        parsed = urllib.parse.urlsplit(url)
-        if (parsed.scheme != "https" or parsed.netloc != "discord.com" or parsed.query or parsed.fragment
-                or not re.fullmatch(r"/api(?:/v\d+)?/webhooks/\d+/[A-Za-z0-9_-]+", parsed.path)):
-            raise ValueError("Invalid Discord webhook destination")
+        url = webhook_url(self.root, name)
         body = json.dumps({"content": content, "allowed_mentions": {"parse": []}}).encode()
         req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
         for attempt in range(settings["max_retries"] + 1):

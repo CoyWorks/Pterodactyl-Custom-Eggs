@@ -14,7 +14,7 @@ from ark_updates import BUNDLE, TAG_PREFIX
 
 HERE = Path(__file__).resolve().parent
 DEST = HERE / "egg-ark-cluster-controller.json"
-MODULES = ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_updates.py", "ark_web.py", "ark_web_assets.py")
+MODULES = ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_setup.py", "ark_updates.py", "ark_web.py", "ark_web_assets.py")
 
 # Only locates, verifies and unpacks a release. Installation logic lives in the
 # bundle, so later releases can change it without importing a new egg.

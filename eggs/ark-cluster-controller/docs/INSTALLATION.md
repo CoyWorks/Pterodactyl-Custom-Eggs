@@ -1,9 +1,11 @@
 # Installation
 
+New here? Follow the one-page [quick start](QUICKSTART.md). This page explains the same steps in more detail.
+
 ## Prerequisites
 
 - Pterodactyl Panel and Wings 1.x with working Client API and Docker.
-- At least one configured game server with an appropriate graceful stop command. For ARK, the console should accept `saveworld`.
+- At least one configured game server with an appropriate graceful stop command. For ARK, RCON must be enabled.
 - HTTPS access from the controller container to your own panel (including valid TLS, DNS and any LAN hairpin routing needed).
 
 ## Install the Egg
@@ -17,28 +19,19 @@
 ## Dedicated Client API account
 
 1. Create a **non-admin** panel account. Use a valid email address you control, or a deliberately non-deliverable placeholder only when supported and you can manage the password securely.
-2. For every managed server, invite that account as a subuser with exactly Control → Console, Start and Stop. Restart is implemented by stop then start; the separate restart permission is not needed. Some panel versions implicitly grant websocket connection for subusers.
+2. For every managed server, invite that account as a subuser with exactly Control → Start and Stop. Add File → Read only for [save verification](SAVE_VERIFICATION.md) through the panel. Console permission is not needed. Restart is implemented by stop then start; the separate restart permission is not needed. Some panel versions implicitly grant websocket connection for subusers.
 3. Sign in as the service account and create a Client API key via Account → API Credentials. Do not use an administrative Application API key.
 4. Store the key as the only line of `api.key` in the controller server directory. Do not paste it into logs, issues, startup strings or GitHub.
 
-On the Wings host, as an authorized administrator, after substituting your **controller** server's full UUID:
+The guided setup stores this key and the RCON passwords for you. Run it on the node while the controller is running:
 
-```bash
-(
-  set -e
-  umask 077
-  DIR="/var/lib/pterodactyl/volumes/CONTROLLER_UUID"
-  test -f "$DIR/controller.py"
-  read -rsp "Client API key: " API_KEY
-  echo
-  test -n "$API_KEY"
-  printf '%s\n' "$API_KEY" > "$DIR/api.key"
-  chown --reference="$DIR/controller.py" "$DIR/api.key"
-  chmod 600 "$DIR/api.key"
-)
+```sh
+docker exec -it CONTROLLER_UUID python3 ark_setup.py
 ```
 
-Use the actual Wings data directory if customized. Do not grant the service account file access to other servers. Restrict access to the controller console and files to trusted administrators.
+Without SSH, type `setup` in the controller console and fill in the empty files it creates under **Files**. The controller makes key files private at every start.
+
+Do not grant the service account file access to other servers. Restrict access to the controller console and files to trusted administrators.
 
 ## Provision direct RCON
 
@@ -46,7 +39,7 @@ Before enabling live control, follow [Direct RCON saves](RCON.md) to configure m
 
 ## Verify and activate
 
-1. Start the controller in read-only mode. Verify the console says READ-ONLY TEST and use `status all`. Both running and offline states are valid; HTTP errors are not.
+1. Start the controller in read-only mode. Verify the console says READ-ONLY TEST and run `check`. Fix every `FAIL` line.
 2. Verify the target server's console save and graceful shutdown independently during a maintenance window. Check that the actual world save files are updated.
 3. Stop the controller while it is still in read-only mode. Edit `controller.json` and set `enabled: true`. If you want manual control only, set `autostart: false`.
 4. Start the controller. With autostart enabled it starts configured offline game servers; already running or starting servers are skipped. Use `status all` for current state.
@@ -77,28 +70,4 @@ Set `enabled: false` in `controller.json` and run `config reload`. After it repo
 
 An egg from before 0.5.0 contains its own source and has no version setting. Import the new egg into the existing one once (Admin → Nests → the egg → Import), then follow the steps above.
 
-## Upgrade from 0.1.0
-
-Back up the controller's existing source, configuration and key securely before upgrading. Keep `controller.json` and `api.key` on the existing instance; the old map entries are enabled by default. Import the updated Egg and follow your panel's supported reinstall/update procedure only during a maintenance window: stopping a live controller can stop managed maps. Alternatively a trusted administrator can replace `controller.py` while the controller is offline. Verify the roster with `map list` and `group list` in read-only mode first. No runtime roster edit requires reimporting the Egg.
-
-## Upgrade to 0.3.0-dev
-
-The updated installer preserves the current configuration and key files and installs all controller modules. When updating manually, copy the complete set listed under [Manual upgrade to 0.5.0](#manual-upgrade-to-050) together while the controller is offline. Back up these files and `scheduler-state.json` before upgrading. Existing configuration continues to work; new sections default off. Review [maintenance](MAINTENANCE.md), [backup](BACKUP.md) and [Discord](DISCORD.md) separately, then enable only tested features. Do not reinstall or stop an active live controller without checking the game shutdown behavior.
-
-## Upgrade to 0.3.2-dev
-
-The installer additionally installs `ark_save_verification.py`; copy all controller modules together for manual upgrades. Preserve the existing configuration and protected keys. Enable [SaveWorld verification](SAVE_VERIFICATION.md) individually after testing the chosen backend. If using the bridge, upgrade its script and adjacent integration module together before enabling the new metadata operation.
-
-## Manual upgrade to 0.5.0
-
-Use this only if the node cannot reach GitHub. Copy the files from the release bundle. For a manual upgrade, copy all seven modules together while the controller is offline:
-
-- `controller.py`
-- `ark_maintenance.py`
-- `ark_integrations.py`
-- `ark_save_verification.py`
-- `ark_updates.py`
-- `ark_web.py`
-- `ark_web_assets.py`
-
-The last two provide the optional [web dashboard](WEB_UI.md). Without them the controller keeps running and reports that the web interface is unavailable. The other five are required.
+For versions before 0.5.0 and for nodes without access to GitHub, see [Upgrading older versions](UPGRADING.md).
