@@ -107,6 +107,24 @@ class WebTests(unittest.TestCase):
         self.assertNotIn("SECRET", str(self.web.snapshot()))
         self.assertIsNone(event_text({"kind": "arbitrary", "message": "SECRET"}))
 
+    def test_every_controller_event_is_translated(self):
+        # Scan the source, so a new event cannot silently miss the dashboard.
+        prefixes = {"schedule_": ("claimed", "deferred", "countdown", "completed", "failed", "skipped"),
+                    "maintenance_": ("cancelled", "failed", "completed"),
+                    "save_verification_": ("failed", "timeout")}
+        ignored = {"health_state_changed", "health_alert_suppressed"}  # visible in map status
+        kinds = {"operation_failed", "operation_completed"}
+        for name in ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py"):
+            source = (HERE / name).read_text(encoding="utf-8")
+            for kind, dynamic in re.findall(r'\bemit\(\s*"([a-z_]+)"(\s*\+)?', source):
+                kinds |= {kind + suffix for suffix in prefixes[kind]} if dynamic else {kind}
+        self.assertGreater(len(kinds), 20)
+        for kind in sorted(kinds - ignored):
+            rendered = event_text({"kind": kind, "action": "stop", "reason": "SECRET"})
+            self.assertIsNotNone(rendered, f"{kind} has no dashboard message")
+            if kind.endswith(("_failed", "_timeout")):
+                self.assertEqual(rendered[1], "error", kind)
+
     def test_default_disabled(self):
         self.assertIsNone(load_settings(self.tmp.name))
 

@@ -180,6 +180,17 @@ def event_text(payload):
         "health_alert": ("Health alert", "warning"),
         "health_recovered": ("Health recovered", "success"),
         "shutdown_failed": ("Shutdown incomplete", "error"),
+        "restart_failed": ("Restart unfinished; maps may still be offline", "error"),
+        "maintenance_countdown": ("Forced maintenance countdown started", "warning"),
+        "maintenance_cancelled": ("Forced maintenance cancelled", "warning"),
+        "maintenance_failed": ("Forced maintenance failed or refused", "error"),
+        "maintenance_completed": ("Forced maintenance completed", "success"),
+        "schedule_claimed": ("Scheduled action due", "info"),
+        "schedule_deferred": ("Scheduled action waiting: players present or unknown", "warning"),
+        "schedule_countdown": ("Scheduled maintenance countdown started", "warning"),
+        "schedule_skipped": ("Scheduled action skipped", "warning"),
+        "schedule_failed": ("Scheduled action failed or refused", "error"),
+        "schedule_completed": ("Scheduled action completed", "success"),
     }
     return messages.get(kind)
 
