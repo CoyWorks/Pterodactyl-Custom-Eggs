@@ -1097,6 +1097,16 @@ def shutdown_maps(ctl, guard):
             ctl.emit("shutdown_failed", maps=names, reason="shutdown incomplete; autostart blocked")
 
 
+def optional_web(ctl, monitor, guard):
+    """A missing or damaged optional interface must never take the controller down."""
+    try:
+        from ark_web import start_web
+    except (ImportError, SyntaxError):
+        ctl.say("Web interface unavailable: ark_web.py or ark_web_assets.py is missing or damaged. Controller continues.")
+        return None
+    return start_web(ctl, monitor, guard, ROOT)
+
+
 def main():
     path = ROOT / "controller.json"
     raw = path.read_bytes()
@@ -1134,8 +1144,7 @@ def main():
     notifier.start()
     monitor.start()
     scheduler.start()
-    from ark_web import start_web
-    web = start_web(ctl, monitor, guard, ROOT)
+    web = optional_web(ctl, monitor, guard)
     for line in sys.stdin:
         try:
             parts = shlex.split(line)

@@ -61,6 +61,11 @@ class ControllerTests(unittest.TestCase):
         )
         self.names = list(self.config["servers"])
 
+    def test_controller_survives_missing_web_modules(self):
+        with patch.dict("sys.modules", {"ark_web": None}):
+            self.assertIsNone(module.optional_web(self.controller, None, None))
+        self.assertTrue(any("Web interface unavailable" in line for line in self.logs))
+
     def flaky_start(self, failures, *, accept=False):
         """Fail the first N start requests, optionally after the panel applied them."""
         power, left = self.api.power, [failures]
