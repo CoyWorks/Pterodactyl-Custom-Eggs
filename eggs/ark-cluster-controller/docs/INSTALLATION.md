@@ -8,10 +8,10 @@
 
 ## Install the Egg
 
-1. Download `egg-ark-cluster-controller.json` from the parent directory.
+1. Download `egg-ark-cluster-controller.json` from the [releases page](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases). The egg downloads the matching release bundle from GitHub during installation and verifies its SHA-256 checksum, so the node needs outgoing HTTPS access to GitHub.
 2. In Admin → Nests, create or select a suitable service nest, then Import Egg.
 3. Create a server using **ARK Cluster Controller**. Suggested starting resources: 128 MiB memory, 10–25% CPU, 256 MiB disk, no databases or additional allocations. Pterodactyl requires a primary allocation; use an unused internal dummy port. No public game port or firewall forwarding is necessary.
-4. Keep Start Server when Installed off until you configure it. The installer writes `controller.py`, creates a disabled `controller.json` example if absent, and excludes `api.key` from ordinary Pterodactyl backups via `.pteroignore`.
+4. Keep Start Server when Installed off until you configure it. The installer writes the controller modules, creates a disabled `controller.json` example if absent, and excludes `api.key` from ordinary Pterodactyl backups via `.pteroignore`.
 5. Edit `controller.json` with your own panel HTTPS origin, aliases and eight-character server identifiers. Leave `enabled: false`.
 
 ## Dedicated Client API account
@@ -54,21 +54,38 @@ Before enabling live control, follow [Direct RCON saves](RCON.md) to configure m
 
 Do not enable on an active production cluster until these behaviors have been verified.
 
+## Updating
+
+**Do not click Reinstall while the controller is live.** Pterodactyl gives a running server 10 seconds to stop before it kills the process. That is too short to save and stop the maps, so the shutdown would be cut off halfway.
+
+This procedure keeps the game maps running:
+
+1. Set `enabled: false` in `controller.json` and run `config reload` in the controller console. It must report `READ-ONLY TEST`.
+2. Stop the controller in the panel. In read-only mode this does not stop any map. Wait until it is offline.
+3. Under **Startup**, set **Controller version** to the release you want, for example `v0.5.0`. To roll back, choose an older release that has downloadable bundles (v0.5.0-rc.1 or later).
+4. Under **Settings**, click **Reinstall Server**. Configuration, keys and scheduler state are kept. Changed modules are saved as `*.pre-install.*.bak`.
+5. Start the controller and check `Controller version` in the first console line. If it still shows the old version, open the installation log: a failed download or checksum leaves the installed files unchanged.
+6. Run `status all`. Then set `enabled: true` and run `config reload`.
+
+During this procedure there are no scheduled actions, health alerts for expected states or web controls. `latest` installs the newest stable release at the moment of the reinstall; it never updates by itself.
+
+An egg from before 0.5.0 contains its own source and has no version setting. Import the new egg into the existing one once (Admin → Nests → the egg → Import), then follow the steps above.
+
 ## Upgrade from 0.1.0
 
 Back up the controller's existing source, configuration and key securely before upgrading. Keep `controller.json` and `api.key` on the existing instance; the old map entries are enabled by default. Import the updated Egg and follow your panel's supported reinstall/update procedure only during a maintenance window: stopping a live controller can stop managed maps. Alternatively a trusted administrator can replace `controller.py` while the controller is offline. Verify the roster with `map list` and `group list` in read-only mode first. No runtime roster edit requires reimporting the Egg.
 
 ## Upgrade to 0.3.0-dev
 
-The updated installer preserves the current configuration and key files and installs all controller modules. When updating manually, copy the complete set listed under [Upgrade to 0.5.0-dev](#upgrade-to-050-dev) together while the controller is offline. Back up these files and `scheduler-state.json` before upgrading. Existing configuration continues to work; new sections default off. Review [maintenance](MAINTENANCE.md), [backup](BACKUP.md) and [Discord](DISCORD.md) separately, then enable only tested features. Do not reinstall or stop an active live controller without checking the game shutdown behavior.
+The updated installer preserves the current configuration and key files and installs all controller modules. When updating manually, copy the complete set listed under [Manual upgrade to 0.5.0](#manual-upgrade-to-050) together while the controller is offline. Back up these files and `scheduler-state.json` before upgrading. Existing configuration continues to work; new sections default off. Review [maintenance](MAINTENANCE.md), [backup](BACKUP.md) and [Discord](DISCORD.md) separately, then enable only tested features. Do not reinstall or stop an active live controller without checking the game shutdown behavior.
 
 ## Upgrade to 0.3.2-dev
 
 The installer additionally installs `ark_save_verification.py`; copy all controller modules together for manual upgrades. Preserve the existing configuration and protected keys. Enable [SaveWorld verification](SAVE_VERIFICATION.md) individually after testing the chosen backend. If using the bridge, upgrade its script and adjacent integration module together before enabling the new metadata operation.
 
-## Upgrade to 0.5.0-dev
+## Manual upgrade to 0.5.0
 
-For a manual upgrade, copy all six modules together while the controller is offline:
+Use this only if the node cannot reach GitHub. Copy the files from the release bundle. For a manual upgrade, copy all six modules together while the controller is offline:
 
 - `controller.py`
 - `ark_maintenance.py`

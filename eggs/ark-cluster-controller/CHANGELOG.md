@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.5.0-dev
+## 0.5.0-rc.1
 
+- Install and update from GitHub Releases. The egg downloads a versioned, checksum-verified bundle, selected with the new `VERSION` variable. Document an update procedure that keeps the maps running.
 - Add an optional, private [web dashboard](docs/WEB_UI.md) for Start, Save and Stop (#33). It is disabled by default.
 - Refuse Stop from the dashboard while player awareness is disabled, and explain unavailable controls (#35).
 - Retry failed start requests. Report every unfinished restart as `restart_failed` and keep health alerts active for its maps (#36).
@@ -11,8 +12,6 @@
 - Show restart, maintenance and schedule failures on the dashboard (#41).
 - Exclude `webui.key` and `webui.json` from Git (#37).
 - Write restored worlds through one file descriptor, so a swapped file name cannot redirect a privileged write (#42).
-- Pack the installer modules into one checksum-verified archive, which leaves more room below the Pterodactyl import limit (#42).
-- Compare embedded egg sources by content, independent of the local compression library (#42).
 
 ## 0.4.0 — First production-targeted release
 

@@ -21,4 +21,5 @@
 **/.message-*
 
 **/host_tools/host.json
+/dist/
 **/panel-read.key

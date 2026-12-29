@@ -14,7 +14,7 @@
 
 ## Updating an existing controller
 
-Back up `controller.py` and `controller.json` first, without copying the API key into an unprotected archive. New Egg installation scripts preserve an existing config and key and back up the Python source before replacing it.
+Follow [Updating](INSTALLATION.md#updating). Back up `controller.py` and `controller.json` first, without copying the API key into an unprotected archive. New Egg installation scripts preserve an existing config and key and back up the Python source before replacing it.
 
 The original deployment used hard-coded panel URL and simple string aliases. The generalized config requires panel_url and a server object for each alias with id/save_command. Migrate manually using controller.example.json; do not copy the example IDs into production. Run `python3 -m py_compile controller.py` before loading. Do not click Restart on an already-live controller just to reload code unless you intend to stop the maps. Schedule a maintenance window, or arrange a controller-only process restart with an authorized host administrator after verifying state. With autostart enabled, a controller-only restart may start offline maps.
 

@@ -1,75 +1,78 @@
 #!/usr/bin/env python3
-"""Build a self-contained PTDL_v2 egg from the adjacent source and example config."""
+"""Build the PTDL_v2 egg and the release bundle that it downloads."""
 import argparse
-import base64
+import gzip
 import hashlib
 import io
 import json
-import lzma
 import re
 import tarfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEST = HERE / "egg-ark-cluster-controller.json"
-
-
 MODULES = ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_web.py", "ark_web_assets.py")
-PAYLOAD = re.compile(r"(?<=<<'B64'\n)([A-Za-z0-9+/=]+)(?=\nB64\n)")
+BUNDLE = "ark-cluster-controller.tar.gz"
+
+# Only locates, verifies and unpacks a release. Installation logic lives in the
+# bundle, so later releases can change it without importing a new egg.
+INSTALLER = """#!/bin/ash
+set -eu
+VERSION="${VERSION:-@VERSION@}"
+RELEASES="https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases"
+BUNDLE="@BUNDLE@"
+
+case "$VERSION" in
+    latest) url="$RELEASES/latest/download" ;;
+    *[!A-Za-z0-9.-]*) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
+    v[0-9]*) url="$RELEASES/download/$VERSION" ;;
+    *) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
+esac
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+for file in "$BUNDLE" "$BUNDLE.sha256"; do
+    echo "Downloading $url/$file"
+    if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 -o "$file" "$url/$file"; then
+        echo "ERROR: download failed. Check VERSION and the connection to GitHub. Installed files were not changed."
+        exit 1
+    fi
+done
+if ! sha256sum -c "$BUNDLE.sha256"; then
+    echo "ERROR: checksum mismatch. Installed files were not changed."
+    exit 1
+fi
+mkdir bundle
+tar -xzf "$BUNDLE" -C bundle
+sh bundle/install.sh /mnt/server
+"""
 
 
-def pack(files):
-    """One tar.xz for all modules: shared compression keeps the installer small.
+def version():
+    source = (HERE / "ark_integrations.py").read_text(encoding="utf-8")
+    return "v" + re.search(r'^CONTROLLER_VERSION = "([0-9A-Za-z.-]+)"$', source, re.MULTILINE)[1]
 
-    CRC32 and a 1 MiB dictionary suit the BusyBox unxz in the Alpine installer.
-    """
+
+def bundle():
+    """Return a reproducible tar.gz: fixed order, owner, mode and time."""
+    names = (*MODULES, "controller.example.json", "install.sh")
+    files = {name: (HERE / name).read_text(encoding="utf-8").encode("utf-8") for name in names}
+    files["MODULES"] = ("\n".join(MODULES) + "\n").encode()
+    files["VERSION"] = (version() + "\n").encode()
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-        for name, raw in files.items():
-            info = tarfile.TarInfo(name)  # fixed owner, mode and time
-            info.size = len(raw)
-            tar.addfile(info, io.BytesIO(raw))
-    filters = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 1024 * 1024}]
-    return base64.b64encode(lzma.compress(buf.getvalue(), check=lzma.CHECK_CRC32, filters=filters)).decode("ascii")
-
-
-def unpack(encoded):
-    with tarfile.open(fileobj=io.BytesIO(lzma.decompress(base64.b64decode(encoded, validate=True))), mode="r:") as tar:
-        return {member.name: tar.extractfile(member).read() for member in tar}
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as stream:
+        with tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for name, raw in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(raw)
+                tar.addfile(info, io.BytesIO(raw))
+    return buf.getvalue()
 
 
 def build():
-    config = (HERE / "controller.example.json").read_text(encoding="utf-8")
-    files = {name: (HERE / name).read_text(encoding="utf-8").encode("utf-8") for name in MODULES}
-    checksums = "".join(f"{hashlib.sha256(raw).hexdigest()}  {name}\n" for name, raw in files.items())
-    payload = (f"base64 -d > \"$tmp/modules.tar.xz\" <<'B64'\n{pack(files)}\nB64\n"
-               'unxz -c "$tmp/modules.tar.xz" > "$tmp/modules.tar"\n'
-               'tar -xf "$tmp/modules.tar" -C "$tmp"\n'
-               f"(cd \"$tmp\" && sha256sum -c -) <<'SHA'\n{checksums}SHA\n")
-    script = (
-        "#!/bin/ash\nset -eu\ncd /mnt/server\n"
-        'tmp=$(mktemp -d)\ntrap \'rm -rf "$tmp"\' EXIT\n'
-        + payload +
-        'for file in ' + " ".join(MODULES) + '; do if [ -f "$file" ]; then cp -p "$file" "$file.pre-install.$(date +%Y%m%d%H%M%S).bak"; fi; done\n'
-        'for file in ' + " ".join(MODULES) + '; do chmod 644 "$tmp/$file"; mv "$tmp/$file" "$file"; done\n'
-        "if [ ! -e controller.json ]; then\n"
-        "  cat > controller.json <<'JSON'\n" + config + "JSON\nfi\n"
-        "touch .pteroignore\n"
-        "grep -Fxq 'api.key' .pteroignore || printf 'api.key\\n' >> .pteroignore\n"
-        "grep -Fxq 'rcon.*.key' .pteroignore || printf 'rcon.*.key\\n' >> .pteroignore\n"
-        "grep -Fxq 'backup.key' .pteroignore || printf 'backup.key\\n' >> .pteroignore\n"
-        "grep -Fxq 'discord.*.key' .pteroignore || printf 'discord.*.key\\n' >> .pteroignore\n"
-        "grep -Fxq 'webui.key' .pteroignore || printf 'webui.key\\n' >> .pteroignore\n"
-        "chmod 644 controller.py controller.json ark_maintenance.py ark_integrations.py ark_save_verification.py\n"
-        "for key in backup.key discord.*.key webui.key; do if [ -f \"$key\" ]; then chmod 600 \"$key\"; fi; done\n"
-        "if [ -e api.key ]; then chmod 600 api.key; fi\n"
-        "for key in rcon.*.key; do if [ -f \"$key\" ]; then chmod 600 \"$key\"; fi; done\n"
-        "printf 'Controller installed; edit controller.json and provision api.key separately.\\n'\n"
-    )
-    if len(script.encode("utf-8")) >= 65535:
-        raise ValueError("Installation script exceeds the Pterodactyl import size limit")
     return {
-        "_comment": "Generated by build_egg.py. Do not edit the embedded source manually.",
+        "_comment": "Generated by build_egg.py. Do not edit manually.",
         "meta": {"version": "PTDL_v2", "update_url": None},
         "exported_at": "2026-12-26T00:00:00+00:00",
         "name": "ARK Cluster Controller",
@@ -85,42 +88,45 @@ def build():
             "logs": "{}",
             "stop": "shutdown",
         },
-        "scripts": {"installation": {"script": script, "container": "alpine:3.22", "entrypoint": "ash"}},
-        "variables": [],
+        "scripts": {"installation": {
+            "script": INSTALLER.replace("@VERSION@", version()).replace("@BUNDLE@", BUNDLE),
+            "container": "ghcr.io/pterodactyl/installers:alpine", "entrypoint": "ash"}},
+        "variables": [{
+            "name": "Controller version",
+            "description": "Release to install, such as v0.5.0, or latest for the newest stable release. Takes effect on Reinstall. Stop the controller first; see the installation guide.",
+            "env_variable": "VERSION",
+            "default_value": version(),
+            "user_viewable": True,
+            "user_editable": True,
+            "rules": "required|string|max:32|regex:/^[A-Za-z0-9.-]+$/",
+            "field_type": "text",
+        }],
     }
 
 
-def normalized(egg):
-    """Decode embedded modules: compressed bytes vary by liblzma version, contents must not."""
-    def decode(match):
-        return json.dumps({name: raw.decode("utf-8") for name, raw in unpack(match[1]).items()})
-
-    result = json.loads(json.dumps(egg))
-    installation = result["scripts"]["installation"]
-    installation["script"] = PAYLOAD.sub(decode, installation["script"])
-    return result
-
-
-def in_sync(egg):
-    try:
-        return normalized(json.loads(DEST.read_text(encoding="utf-8"))) == normalized(egg)
-    except (OSError, ValueError, KeyError, TypeError, EOFError, lzma.LZMAError, tarfile.TarError):
-        return False
-
-
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="fail if the committed egg is out of date")
+    group.add_argument("--release", metavar="DIR", type=Path, help="write the egg, bundle and checksum to DIR")
+    group.add_argument("--version", action="store_true", help="print the release tag for this source")
     args = parser.parse_args()
-    egg = build()
-    if args.check:
-        if not in_sync(egg):
+    egg = json.dumps(build(), indent=4) + "\n"
+    if args.version:
+        print(version())
+    elif args.release:
+        args.release.mkdir(parents=True, exist_ok=True)
+        raw = bundle()
+        (args.release / BUNDLE).write_bytes(raw)
+        (args.release / (BUNDLE + ".sha256")).write_text(f"{hashlib.sha256(raw).hexdigest()}  {BUNDLE}\n", newline="\n")
+        (args.release / DEST.name).write_text(egg, encoding="utf-8", newline="\n")
+        print(f"Release files for {version()} written to {args.release}")
+    elif args.check:
+        if json.loads(DEST.read_text(encoding="utf-8")) != json.loads(egg):
             raise SystemExit("Generated egg is out of sync. Run build_egg.py.")
-        print("Egg matches source and example config.")
-    elif in_sync(egg):
-        print("Egg already matches source; not rewritten.")
+        print("Egg matches source.")
     else:
-        DEST.write_text(json.dumps(egg, indent=4) + "\n", encoding="utf-8")
+        DEST.write_text(egg, encoding="utf-8", newline="\n")
         print(DEST)
 
 

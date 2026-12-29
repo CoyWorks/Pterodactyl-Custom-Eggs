@@ -25,10 +25,10 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 
 ## Quick links
 
-- [Importable Egg JSON](egg-ark-cluster-controller.json)
+- [Releases with the importable egg](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases)
 - [SaveWorld file verification](docs/SAVE_VERIFICATION.md)
 - [Direct RCON saves and migration](docs/RCON.md)
-- [Installation](docs/INSTALLATION.md)
+- [Installation and updating](docs/INSTALLATION.md)
 - [Staging acceptance and release gates](docs/STAGING_ACCEPTANCE.md)
 - [Player awareness and scheduled maintenance](docs/MAINTENANCE.md)
 - [Backup bridge and restore points](docs/BACKUP.md)
@@ -49,7 +49,14 @@ python3 -m unittest discover -s tests -v
 python3 build_egg.py --check
 ```
 
-Use `python3 build_egg.py` after source or example config changes. The JSON is self-contained and does not download the source from GitHub during installation.
+Run `python3 build_egg.py` after changing the version or the egg itself. The egg downloads a versioned, checksum-verified bundle from GitHub Releases during installation; it needs no connection to GitHub while running.
+
+To publish a release:
+
+1. Set `CONTROLLER_VERSION` in `ark_integrations.py`, run `build_egg.py`, and update the changelog.
+2. Merge, then push a matching tag such as `v0.5.0`. The release workflow tests the source, builds the files and publishes them.
+
+Versions with a hyphen, such as `v0.5.0-rc.1`, become pre-releases and are never installed by `latest`. The egg in the repository installs the version it was built for, so it works only after that release is published.
 
 **Important:** A confirmed World Saved RCON response is not proof of durable disk storage. The delay is a best-effort settling period; the target server's normal shutdown must also perform its own save. No console fallback is used. This controller never issues a kill signal to a managed server.
 
