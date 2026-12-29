@@ -31,4 +31,11 @@ jobs:
         run: |
           # A version with a hyphen, such as v0.5.0-rc.1, is never served as "latest".
           case "$TAG" in *-*) set -- --prerelease ;; *) set -- ;; esac
-          gh release create "$TAG" dist/* --verify-tag --title "ARK Cluster Controller $TAG" --generate-notes "$@"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Created on the GitHub website: add the files, keep its title and notes.
+            # Existing files are never overwritten; a duplicate name fails the job.
+            gh release upload "$TAG" dist/*
+            if [ $# -gt 0 ]; then gh release edit "$TAG" "$@"; fi
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "ARK Cluster Controller $TAG" --generate-notes "$@"
+          fi

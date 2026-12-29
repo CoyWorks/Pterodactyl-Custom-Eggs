@@ -54,7 +54,7 @@ Run `python3 build_egg.py` after changing the version or the egg itself. The egg
 To publish a release:
 
 1. Set `CONTROLLER_VERSION` in `ark_integrations.py`, run `build_egg.py`, and update the changelog.
-2. Merge, then push a matching tag such as `v0.5.0`. The release workflow tests the source, builds the files and publishes them.
+2. Merge, then push a matching tag such as `v0.5.0`, or create the release with that new tag on the GitHub website. The release workflow tests the source, builds the files and publishes them.
 
 Versions with a hyphen, such as `v0.5.0-rc.1`, become pre-releases and are never installed by `latest`. The egg in the repository installs the version it was built for, so it works only after that release is published.
 
