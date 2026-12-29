@@ -14,32 +14,53 @@ HERE = Path(__file__).resolve().parent
 DEST = HERE / "egg-ark-cluster-controller.json"
 MODULES = ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_web.py", "ark_web_assets.py")
 BUNDLE = "ark-cluster-controller.tar.gz"
+# Release tags name the egg, because this repository can host several eggs.
+TAG_PREFIX = "ark-cluster-controller-"
 
 # Only locates, verifies and unpacks a release. Installation logic lives in the
 # bundle, so later releases can change it without importing a new egg.
 INSTALLER = """#!/bin/ash
 set -eu
 VERSION="${VERSION:-@VERSION@}"
-RELEASES="https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases"
+REPO="CoyWorks/Pterodactyl-Custom-Eggs"
+PREFIX="@PREFIX@"
 BUNDLE="@BUNDLE@"
 
-case "$VERSION" in
-    latest) url="$RELEASES/latest/download" ;;
-    *[!A-Za-z0-9.-]*) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
-    v[0-9]*) url="$RELEASES/download/$VERSION" ;;
-    *) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
-esac
+download() {
+    echo "Downloading $2"
+    if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 -o "$1" "$2"; then
+        echo "ERROR: download failed. Check VERSION and the connection to GitHub. Installed files were not changed."
+        exit 1
+    fi
+}
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-for file in "$BUNDLE" "$BUNDLE.sha256"; do
-    echo "Downloading $url/$file"
-    if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 -o "$file" "$url/$file"; then
-        echo "ERROR: download failed. Check VERSION and the connection to GitHub. Installed files were not changed."
+
+if [ "$VERSION" = latest ]; then
+    # The repository also hosts other eggs, so GitHub's own "latest" is not usable.
+    download releases.json "https://api.github.com/repos/$REPO/releases?per_page=100"
+    VERSION=$(jq -r --arg prefix "$PREFIX" --arg bundle "$BUNDLE" '
+        [.[] | select((.draft or .prerelease) | not)
+             | select(any(.assets[]; .name == $bundle))
+             | .tag_name | select(startswith($prefix)) | ltrimstr($prefix)
+             | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))]
+        | max_by(ltrimstr("v") | split(".") | map(tonumber)) // empty' releases.json)
+    if [ -z "$VERSION" ]; then
+        echo "ERROR: no stable release found. Set VERSION to a specific release. Installed files were not changed."
         exit 1
     fi
-done
+fi
+case "$VERSION" in
+    *[!A-Za-z0-9.-]*) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
+    v[0-9]*) ;;
+    *) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
+esac
+
+url="https://github.com/$REPO/releases/download/$PREFIX$VERSION"
+download "$BUNDLE" "$url/$BUNDLE"
+download "$BUNDLE.sha256" "$url/$BUNDLE.sha256"
 if ! sha256sum -c "$BUNDLE.sha256"; then
     echo "ERROR: checksum mismatch. Installed files were not changed."
     exit 1
@@ -53,6 +74,16 @@ sh bundle/install.sh /mnt/server
 def version():
     source = (HERE / "ark_integrations.py").read_text(encoding="utf-8")
     return "v" + re.search(r'^CONTROLLER_VERSION = "([0-9A-Za-z.-]+)"$', source, re.MULTILINE)[1]
+
+
+def notes():
+    text = (HERE / "CHANGELOG.md").read_text(encoding="utf-8")
+    section = re.search(rf"^## {re.escape(version()[1:])}(?: .*)?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if not section or not section[1].strip():
+        raise SystemExit(f"CHANGELOG.md has no section for {version()[1:]}")
+    # Relative links do not work on a release page.
+    base = f"https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/{TAG_PREFIX}{version()}/eggs/{HERE.name}/"
+    return re.sub(r"\]\((?!https?:|#)", "](" + base, section[1].strip())
 
 
 def bundle():
@@ -91,7 +122,7 @@ def build():
             "stop": "shutdown",
         },
         "scripts": {"installation": {
-            "script": INSTALLER.replace("@VERSION@", version()).replace("@BUNDLE@", BUNDLE),
+            "script": INSTALLER.replace("@VERSION@", version()).replace("@BUNDLE@", BUNDLE).replace("@PREFIX@", TAG_PREFIX),
             "container": "ghcr.io/pterodactyl/installers:alpine", "entrypoint": "ash"}},
         "variables": [{
             "name": "Controller version",
@@ -111,11 +142,17 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--check", action="store_true", help="fail if the committed egg is out of date")
     group.add_argument("--release", metavar="DIR", type=Path, help="write the egg, bundle and checksum to DIR")
-    group.add_argument("--version", action="store_true", help="print the release tag for this source")
+    group.add_argument("--version", action="store_true", help="print the version of this source")
+    group.add_argument("--tag", action="store_true", help="print the release tag for this source")
+    group.add_argument("--notes", action="store_true", help="print the changelog section for this version")
     args = parser.parse_args()
     egg = json.dumps(build(), indent=4) + "\n"
     if args.version:
         print(version())
+    elif args.tag:
+        print(TAG_PREFIX + version())
+    elif args.notes:
+        print(notes())
     elif args.release:
         args.release.mkdir(parents=True, exist_ok=True)
         raw = bundle()

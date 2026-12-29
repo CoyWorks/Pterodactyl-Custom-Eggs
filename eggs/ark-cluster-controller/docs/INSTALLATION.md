@@ -8,7 +8,7 @@
 
 ## Install the Egg
 
-1. Download `egg-ark-cluster-controller.json` from the [releases page](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases). The egg downloads the matching release bundle from GitHub during installation and verifies its SHA-256 checksum, so the node needs outgoing HTTPS access to GitHub.
+1. Download `egg-ark-cluster-controller.json` from the [releases page](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases); choose a release named **ARK Cluster Controller**. The egg downloads the matching release bundle from GitHub during installation and verifies its SHA-256 checksum, so the node needs outgoing HTTPS access to GitHub.
 2. In Admin → Nests, create or select a suitable service nest, then Import Egg.
 3. Create a server using **ARK Cluster Controller**. Suggested starting resources: 128 MiB memory, 10–25% CPU, 256 MiB disk, no databases or additional allocations. Pterodactyl requires a primary allocation; use an unused internal dummy port. No public game port or firewall forwarding is necessary.
 4. Keep Start Server when Installed off until you configure it. The installer writes the controller modules, creates a disabled `controller.json` example if absent, and excludes `api.key` from ordinary Pterodactyl backups via `.pteroignore`.
@@ -69,7 +69,7 @@ While an update is prepared, all other actions are blocked, including schedules,
 
 After the update, autostart is skipped once, so a map that was offline stays offline. Running maps are monitored as before. If the controller is not started within an hour, normal autostart applies. The same command also allows a controller-only Stop or Restart.
 
-`latest` installs the newest stable release at the moment of the reinstall; it never updates by itself.
+`latest` installs the newest stable release of this egg at the moment of the reinstall; it never updates by itself.
 
 ### From a version without `update prepare`
 

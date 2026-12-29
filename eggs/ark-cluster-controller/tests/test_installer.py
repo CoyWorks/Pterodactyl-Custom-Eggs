@@ -35,6 +35,12 @@ class BundleTests(unittest.TestCase):
         for name in (*build_egg.MODULES, "controller.example.json", "install.sh"):
             self.assertEqual(files[name], (build_egg.HERE / name).read_text(encoding="utf-8").encode())
 
+    def test_release_notes_have_absolute_links(self):
+        notes = build_egg.notes()
+        self.assertIn("update prepare", notes)
+        self.assertNotIn("\n## ", notes)
+        self.assertNotIn("](docs/", notes)
+
     def test_every_local_import_is_bundled(self):
         local = {path.stem for path in build_egg.HERE.glob("*.py")}
         for name in build_egg.MODULES:
@@ -52,7 +58,7 @@ class BundleTests(unittest.TestCase):
         self.assertNotIn("@", script)
 
 
-@unittest.skipUnless(os.name == "posix" and all(shutil.which(x) for x in ("sh", "tar", "sha256sum", "cmp")), "POSIX tools")
+@unittest.skipUnless(os.name == "posix" and all(shutil.which(x) for x in ("sh", "tar", "sha256sum", "cmp", "jq")), "POSIX tools")
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -78,6 +84,26 @@ class InstallerTests(unittest.TestCase):
         env = {**self.env, **({"VERSION": version} if version is not None else {})}
         return subprocess.run(["sh"], input=self.script.encode(), env=env, cwd=self.root, capture_output=True, timeout=30)
 
+    def releases(self, *items):
+        data = [{"tag_name": tag, "draft": False, "prerelease": pre, "assets": [{"name": name} for name in assets]}
+                for tag, pre, assets in items]
+        (self.release / "releases?per_page=100").write_text(json.dumps(data))
+
+    def test_latest_selects_newest_stable_release_of_this_egg(self):
+        files, mine = [build_egg.BUNDLE], build_egg.TAG_PREFIX
+        self.releases(("other-egg-v9.0.0", False, files), (mine + "v0.11.0-rc.1", True, files),
+                      (mine + "v0.12.0", False, []),  # files not published yet
+                      (mine + "v0.9.0", False, files), (mine + "v0.10.0", False, files), ("v0.4.0", False, files))
+        self.assertEqual(self.install("latest").returncode, 0)
+        self.assertIn(f"/releases/download/{mine}v0.10.0/", self.log.read_text().splitlines()[-1])
+
+    def test_latest_without_stable_release_changes_nothing(self):
+        self.releases(("other-egg-v9.0.0", False, [build_egg.BUNDLE]))
+        result = self.install("latest")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"no stable release found", result.stdout)
+        self.assertEqual(self.names(), set())
+
     def names(self):
         return {path.name for path in self.server.iterdir()}
 
@@ -88,15 +114,14 @@ class InstallerTests(unittest.TestCase):
         for name in build_egg.MODULES:
             self.assertEqual((self.server / name).read_bytes(), (build_egg.HERE / name).read_text(encoding="utf-8").encode())
         self.assertFalse(json.loads((self.server / "controller.json").read_text())["enabled"])
-        self.assertIn(f"/releases/download/{build_egg.version()}/", self.log.read_text())
+        self.assertIn(f"/releases/download/ark-cluster-controller-{build_egg.version()}/", self.log.read_text())
 
     def test_update_preserves_state_and_backs_up_changes(self):
         self.install()
         for name, text in (("controller.json", "custom"), ("scheduler-state.json", "journal"), ("webui.json", "web"),
                            ("webui.key", "k"), ("api.key", "k"), ("rcon.island.key", "k"), ("controller.py", "old")):
             (self.server / name).write_text(text)
-        self.assertEqual(self.install("latest").returncode, 0)
-        self.assertIn("/releases/latest/download/", self.log.read_text().splitlines()[-1])
+        self.assertEqual(self.install().returncode, 0)
         for name, text in (("controller.json", "custom"), ("scheduler-state.json", "journal"), ("webui.json", "web")):
             self.assertEqual((self.server / name).read_text(), text)
         for name in ("webui.key", "api.key", "rcon.island.key"):
