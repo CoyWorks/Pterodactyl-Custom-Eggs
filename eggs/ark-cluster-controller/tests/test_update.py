@@ -119,6 +119,16 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.api.states, before)
         self.assertFalse(self.marker.exists())
 
+    def test_console_broadcast_and_version(self):
+        sent = []
+        self.api.announce = lambda name, spec, message, *, timeout: sent.append((name, message))
+        output = self.run_main("version", "broadcast island Let's meet at \"base\" & co", "broadcast all", "BROADCAST nowhere hi")
+        self.assertEqual(sent, [("island", "Let's meet at \"base\" & co")])
+        self.assertEqual(output.count(f"Controller version {module.VERSION}; mode: LIVE"), 2)
+        self.assertIn("ERROR: Use broadcast", output)
+        self.assertIn("ERROR: Unknown map or group", output)
+        self.assertEqual(self.api.events, [])
+
     def test_cancelled_update_restores_normal_shutdown(self):
         self.run_main("update prepare", "update cancel", "shutdown")
         self.assertEqual([event[0] for event in self.api.events], ["save", "save", "stop", "stop"])

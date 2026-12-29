@@ -7,7 +7,7 @@ import threading
 import unittest
 
 from test_controller import CONFIG, FakeApi, module
-from ark_maintenance import Scheduler, count_players, next_run, parse_delay
+from ark_maintenance import Scheduler, announcement_text, count_players, next_run, parse_delay
 
 
 class FakeRcon(FakeApi):
@@ -18,6 +18,10 @@ class FakeRcon(FakeApi):
         self.fail_warning = None
     def list_players(self, name, spec, *, timeout):
         return self.players.get(name, b"No Players Connected")
+    def announce(self, name, spec, message, *, timeout):
+        if self.fail_warning == name:
+            raise RuntimeError("Simulated broadcast failure")
+        self.warnings.append((name, message))
     def broadcast(self, name, spec, seconds, *, timeout):
         if self.fail_warning == name:
             raise RuntimeError("Simulated broadcast failure")
@@ -42,6 +46,36 @@ class DelayedForceTests(unittest.TestCase):
     def advance(self, seconds):
         self.now += seconds
         self.scheduler.tick()
+
+    def test_announcement_reaches_only_running_maps(self):
+        events = []
+        self.ctl.event_sink = events.append
+        self.api.states["89abcdef"] = "offline"
+        self.assertTrue(self.ctl.announce(["island", "ragnarok"], "Hi", source="web"))
+        self.assertEqual(self.api.warnings, [("island", "Hi")])
+        self.assertEqual([(e["kind"], e["maps"], e["source"]) for e in events], [("announcement_sent", ["island"], "web")])
+        self.assertEqual(self.api.events, [])  # no saves or power signals
+
+    def test_announcement_failures_are_reported(self):
+        events = []
+        self.ctl.event_sink = events.append
+        self.api.fail_warning = "island"
+        self.assertFalse(self.ctl.announce(["island", "ragnarok"], "Hi"))
+        self.assertEqual([(e["kind"], e["maps"]) for e in events],
+                         [("announcement_sent", ["ragnarok"]), ("announcement_failed", ["island"])])
+        self.api.states = dict.fromkeys(self.api.states, "offline")
+        self.assertFalse(self.ctl.announce(["island"], "Hi"))
+        self.ctl.enabled = False
+        self.assertFalse(self.ctl.announce(["ragnarok"], "Hi"))
+        self.assertEqual(self.api.warnings, [("ragnarok", "Hi")])
+
+    def test_announcement_text_rejects_unsafe_input(self):
+        self.assertEqual(announcement_text(" Onderhoud  om 20:00, \u00e9\u00e9n uur\n"), "Onderhoud om 20:00, een uur")
+        self.assertEqual(announcement_text("x" * 200), "x" * 200)
+        for bad in (None, 5, "", "   ", "x" * 201, "a\nDoExit", "a\rDoExit", "a\x00b", "a\u2028b", "a\u202eb",
+                    "a | DoExit", "a \uff5c DoExit", "hi \U0001f996"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                announcement_text(bad)
 
     def test_force_countdown_remains_pending_when_occupied_then_restarts(self):
         self.api.players = {"island": b"0. Player, 123", "ragnarok": b"unknown"}

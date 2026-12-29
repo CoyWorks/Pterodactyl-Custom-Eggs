@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0-rc.2
+
+- Send a message to players on running maps with `broadcast all|alias|group MESSAGE` or from the web dashboard.
+- Add the `version` command.
+- Name the exact reason when the web dashboard cannot start, for example an invalid `webui.key`.
+
 ## 0.5.0-rc.1
 
 - Install and update from GitHub Releases. The egg downloads a versioned, checksum-verified bundle, selected with the new `VERSION` variable. The bundle holds the installation logic, so later releases do not need a new egg.

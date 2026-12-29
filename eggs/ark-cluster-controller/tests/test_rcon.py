@@ -23,7 +23,8 @@ class RconTests(unittest.TestCase):
         (self.root / "rcon.island.key").write_bytes(b"test-password\n")
         self.rcon = module.RconClient(self.root)
 
-    def serve(self, behavior, expected_error=None):
+    def serve(self, behavior, expected_error=None, call=None):
+        call = call or (lambda spec: self.rcon.save_world("island", spec, timeout=2))
         errors = []
         sent = []
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -47,9 +48,9 @@ class RconTests(unittest.TestCase):
                 spec = {"rcon_host": "127.0.0.1", "rcon_port": port}
                 if expected_error:
                     with self.assertRaises(expected_error):
-                        self.rcon.save_world("island", spec, timeout=2)
+                        call(spec)
                 else:
-                    self.rcon.save_world("island", spec, timeout=2)
+                    call(spec)
             finally:
                 worker.join(5)
             self.assertFalse(worker.is_alive())
@@ -68,6 +69,14 @@ class RconTests(unittest.TestCase):
         for _ in range(2):
             sent = self.serve(respond)
             self.assertEqual(sent[1], (2, 2, b"SaveWorld"))
+
+    def test_announcement_is_one_safe_command(self):
+        def respond(sock, deadline, sent):
+            sock.sendall(packet(1, 2))
+            sent.append(self.rcon.read_packet(sock, deadline))
+            sock.sendall(packet(2, 0, b"Server received, But no response!!"))
+        sent = self.serve(respond, call=lambda spec: self.rcon.announce("island", spec, " Caf\u00e9 \u2019s avonds  open "))
+        self.assertEqual(sent[1], (2, 2, b"Broadcast Cafe 's avonds open"))
 
     def test_rejected_auth_does_not_send_save(self):
         def respond(sock, deadline, sent):

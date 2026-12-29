@@ -8,6 +8,7 @@ import pathlib
 import re
 import threading
 import time
+import unicodedata
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -149,6 +150,28 @@ class PlayerAwareness:
         details = {"action": action, "maintenance_id": maintenance_id} if maintenance_id else {}
         self.ctl.emit("maintenance_warning", maps=list(names), seconds=seconds, broadcast_ok=ok, **details)
         return ok
+
+
+ANNOUNCEMENT_LENGTH = 200
+
+
+def announcement_text(message):
+    """Return one safe line for ARK's Broadcast command, or raise ValueError."""
+    if not isinstance(message, str) or len(message) > 1000:
+        raise ValueError(f"Message must be text of 1-{ANNOUNCEMENT_LENGTH} characters")
+    if any(unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") for char in message.strip()):
+        raise ValueError("Message must be a single line without control characters")
+    message = message.translate(str.maketrans("\u2018\u2019\u201c\u201d\u2013\u2014", "''\"\"--"))
+    # Reduce accents to plain letters; the game's RCON text encoding is not reliable.
+    text = "".join(char for char in unicodedata.normalize("NFKD", message) if not unicodedata.combining(char))
+    text = " ".join(text.split())
+    if not text or len(text) > ANNOUNCEMENT_LENGTH:
+        raise ValueError(f"Message must be text of 1-{ANNOUNCEMENT_LENGTH} characters")
+    if not text.isascii():
+        raise ValueError("Message contains unsupported characters, such as emoji")
+    if "|" in text:
+        raise ValueError("Message must not contain |, which can separate game commands")
+    return text
 
 
 def parse_delay(value):

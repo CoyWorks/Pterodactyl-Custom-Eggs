@@ -25,7 +25,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 # Tests import this entrypoint via importlib from another directory.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedule_settings, parse_delay
+from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
 VERSION = CONTROLLER_VERSION
@@ -156,8 +156,13 @@ class RconClient:
         command = f"Broadcast Server maintenance in {seconds} seconds.".encode("ascii")
         self._request(name, spec, command, timeout=timeout, allow_empty=True)
 
+    def announce(self, name, spec, message, *, timeout=5):
+        # Validated again here: this is the only caller-supplied text sent over RCON.
+        command = b"Broadcast " + announcement_text(message).encode("ascii")
+        self._request(name, spec, command, timeout=timeout, allow_empty=True)
+
     def _request(self, name, spec, command, *, timeout, allow_empty=False):
-        # Only callers above may send fixed, known ARK commands. Fresh auth per request.
+        # Only callers above may send known ARK commands. Fresh auth per request.
         if not valid_name(name) or not spec.get("rcon_host") or not spec.get("rcon_port"):
             raise ValueError("RCON endpoint missing; configure rcon_host and rcon_port")
         try:
@@ -589,6 +594,31 @@ class Controller:
         for name in names:
             self.record_intent(name, "online")
         self.emit("restart_failed", maps=names, reason=reason, source=source)
+
+    def announce(self, names, message, *, source="console"):
+        """Show a message to players on running maps. Never changes game or power state."""
+        text = announcement_text(message)
+        with self.lock:
+            if not self.enabled:
+                self.say("TEST MODE: message not sent. Configure enabled=true and reload to activate.")
+                return False
+            names = [name for name in names if self.servers[name].get("enabled", True)]
+            ok, states = self.parallel(self.state, names)
+            running = [name for name in names if states.get(name) == "running"]
+            if not running:
+                self.say("Message not sent: no selected map is confirmed running.")
+                self.emit("announcement_failed", maps=names, source=source, reason="no map confirmed running")
+                return False
+            timeout = player_settings(self.config)["timeout_seconds"]
+            _, sent = self.parallel(lambda name: self.rcon.announce(name, self.servers[name], text, timeout=timeout), running)
+            delivered = [name for name in running if name in sent]
+            failed = [name for name in names if name not in sent and states.get(name) != "offline"]
+            if delivered:
+                self.say(f"Message accepted by {', '.join(delivered)}: {text}")
+                self.emit("announcement_sent", maps=delivered, source=source)
+            if failed:
+                self.emit("announcement_failed", maps=failed, source=source, reason="message not confirmed")
+            return ok and not failed
 
     def _run(self, cmd, names, *, force_players=False, source="console"):
         if not names or any(name not in self.servers for name in names):
@@ -1206,10 +1236,14 @@ def main():
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
+        ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
-    ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
+    def show_version():
+        ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
+
+    show_version()
     ctl.say("ARK Cluster Controller ready")
     help_text()
     ctl.run_target("status", "all")
@@ -1227,10 +1261,20 @@ def main():
     web = optional_web(ctl, monitor, guard)
     for line in sys.stdin:
         try:
+            # Free text: parse before shell-style quoting, so apostrophes work.
+            words = line.split(None, 2)
+            if words and words[0].lower() == "broadcast":
+                if len(words) != 3:
+                    raise ValueError("Use broadcast all|alias|group MESSAGE")
+                ctl.announce(ctl.selected(words[1]), words[2])
+                continue
             parts = shlex.split(line)
             if not parts:
                 continue
             parts[0] = parts[0].lower()
+            if parts == ["version"]:
+                show_version()
+                continue
             if parts == ["help"]:
                 help_text()
                 continue

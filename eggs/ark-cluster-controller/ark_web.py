@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.parse
 
-from ark_maintenance import player_settings
+from ark_maintenance import announcement_text, player_settings
 from ark_web_assets import HTML, CSS, JS
 
 STOP_UNPROTECTED = "Stop unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
@@ -66,7 +66,7 @@ def load_settings(root):
         raise ValueError("webui.key must have mode 600 or 400")
     password = key.read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", password):
-        raise ValueError("webui.key must contain 64 lowercase random hex characters")
+        raise ValueError("webui.key must contain exactly 64 characters 0-9 and a-f; create it with: openssl rand -hex 32")
     return {"bind": str(bind), "port": port, "origin": origin, "host": url.netloc,
             "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
 
@@ -186,6 +186,8 @@ def event_text(payload):
         "maintenance_cancelled": ("Forced maintenance cancelled", "warning"),
         "maintenance_failed": ("Forced maintenance failed or refused", "error"),
         "maintenance_completed": ("Forced maintenance completed", "success"),
+        "announcement_sent": ("Message to players accepted", "success"),
+        "announcement_failed": ("Message to players not confirmed", "error"),
         "update_prepared": ("Controller update prepared; actions blocked", "warning"),
         "update_cancelled": ("Controller update cancelled", "info"),
         "update_expired": ("Controller update preparation expired", "warning"),
@@ -297,8 +299,8 @@ class WebConsole:
         finally:
             self.ctl.lock.release()
 
-    def submit(self, action, target, token=None, confirmation=None):
-        if action not in ("start", "stop", "save"):
+    def submit(self, action, target, token=None, confirmation=None, *, message=None):
+        if action not in ("start", "stop", "save") and not (action == "broadcast" and message is not None):
             raise ValueError("Unsupported action")
         if not self.ctl.lock.acquire(blocking=False):
             raise ValueError("Controller busy; try again")
@@ -321,10 +323,10 @@ class WebConsole:
             ident = self.job["id"]
         finally:
             self.ctl.lock.release()
-        threading.Thread(target=self.execute, args=(ident, action, target, roster), daemon=True).start()
+        threading.Thread(target=self.execute, args=(ident, action, target, roster, message), daemon=True).start()
         return {"accepted": True, "id": ident}
 
-    def execute(self, ident, action, target, roster):
+    def execute(self, ident, action, target, roster, message=None):
         ok = False
         acquired = self.ctl.lock.acquire(blocking=False)
         try:
@@ -341,6 +343,9 @@ class WebConsole:
             names = [name for name, _ in roster]
             self.note(f"{action.capitalize()} requested", targets=names)
             self.ctl.say(f"Web console: {action} requested for {', '.join(names)}")
+            if action == "broadcast":
+                ok = self.ctl.announce(names, message, source="web")
+                return
             if action == "save" and target == "all":
                 # Offline worlds are already stopped; do not make a cluster save
                 # fail solely because a map is intentionally offline.
@@ -441,6 +446,8 @@ class WebConsole:
                         self.send(200, console.prepare_stop(data["target"]))
                     elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation"} and {"action", "target"} <= set(data):
                         self.send(202, console.submit(**data))
+                    elif self.path == "/api/broadcast" and set(data) == {"target", "message"}:
+                        self.send(202, console.submit("broadcast", data["target"], message=announcement_text(data["message"])))
                     else:
                         self.send(404, {"error": "Unknown request"})
                 except (ValueError, TypeError, UnicodeError) as exc:
@@ -478,6 +485,18 @@ def start_web(ctl, monitor, guard, root):
         ctl.event_sink = dispatch
         ctl.say("Private web console enabled.")
         return web
+    except (ValueError, OSError) as exc:
+        # Never show decoding errors: they can contain bytes of the password.
+        if isinstance(exc, UnicodeError):
+            detail = "webui.json or webui.key contains unreadable characters"
+        elif isinstance(exc, json.JSONDecodeError):
+            detail = f"webui.json is not valid JSON (line {exc.lineno})"
+        elif isinstance(exc, OSError):
+            detail = f"{exc.strerror or type(exc).__name__}; check the files and whether the port is free"
+        else:
+            detail = str(exc)
+        ctl.say(f"Web console not started: {detail}")
+        return None
     except Exception:
         ctl.say("Web console not started: check webui.json, webui.key and listener configuration.")
         return None

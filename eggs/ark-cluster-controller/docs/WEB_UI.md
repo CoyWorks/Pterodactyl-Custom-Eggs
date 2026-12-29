@@ -1,6 +1,6 @@
 # Private web dashboard (experimental)
 
-The optional dashboard runs inside the existing controller process. It exposes Start, Save and Stop for enabled maps and the cluster. It shares the same controller locks, player gates and verified pre-stop saves. No arbitrary console or RCON commands, force controls, or configuration editing are exposed. Activity is a bounded in-memory feed of translated controller events, not a raw console log or persistent audit trail.
+The optional dashboard runs inside the existing controller process. It exposes Start, Save and Stop for enabled maps and the cluster, and can show a message to players on running maps. It shares the same controller locks, player gates and verified pre-stop saves. A message is limited to one validated line for the game's `Broadcast` command. No other console or RCON commands, force controls, or configuration editing are exposed. Activity is a bounded in-memory feed of translated controller events, not a raw console log or persistent audit trail.
 
 ## Local test
 
