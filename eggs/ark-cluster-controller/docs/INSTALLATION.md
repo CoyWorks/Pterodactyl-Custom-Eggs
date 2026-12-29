@@ -56,18 +56,24 @@ Do not enable on an active production cluster until these behaviors have been ve
 
 ## Updating
 
-**Do not click Reinstall while the controller is live.** Pterodactyl gives a running server 10 seconds to stop before it kills the process. That is too short to save and stop the maps, so the shutdown would be cut off halfway.
+**Always run `update prepare` before Reinstall.** Pterodactyl gives a running server 10 seconds to stop before it kills the process. That is too short to save and stop the maps, so an unprepared shutdown would be cut off halfway.
 
 This procedure keeps the game maps running:
 
-1. Set `enabled: false` in `controller.json` and run `config reload` in the controller console. It must report `READ-ONLY TEST`.
-2. Stop the controller in the panel. In read-only mode this does not stop any map. Wait until it is offline.
-3. Under **Startup**, set **Controller version** to the release you want, for example `v0.5.0`. To roll back, choose an older release that has downloadable bundles (v0.5.0-rc.1 or later).
-4. Under **Settings**, click **Reinstall Server**. Configuration, keys and scheduler state are kept. Changed modules are saved as `*.pre-install.*.bak`.
-5. Start the controller and check `Controller version` in the first console line. If it still shows the old version, open the installation log: a failed download or checksum leaves the installed files unchanged.
-6. Run `status all`. Then set `enabled: true` and run `config reload`.
+1. Under **Startup**, set **Controller version** to the release you want, for example `v0.5.0`. To roll back, choose an older release that has downloadable bundles (v0.5.0-rc.1 or later).
+2. Run `update prepare` in the controller console and wait for `UPDATE PREPARED`.
+3. Within 10 minutes, click **Settings → Reinstall Server**. Configuration, keys and scheduler state are kept. Changed modules are saved as `*.pre-install.*.bak`.
+4. Start the controller and check `Controller version` in the first console line. If it still shows the old version, open the installation log: a failed download or checksum leaves the installed files unchanged.
 
-During this procedure there are no scheduled actions, health alerts for expected states or web controls. `latest` installs the newest stable release at the moment of the reinstall; it never updates by itself.
+While an update is prepared, all other actions are blocked, including schedules, delayed maintenance and the web dashboard. Schedules that become due are skipped, not repeated. The preparation ends after 10 minutes or with `update cancel`; stopping the controller then stops the maps again as usual.
+
+After the update, autostart is skipped once, so a map that was offline stays offline. Running maps are monitored as before. If the controller is not started within an hour, normal autostart applies. The same command also allows a controller-only Stop or Restart.
+
+`latest` installs the newest stable release at the moment of the reinstall; it never updates by itself.
+
+### From a version without `update prepare`
+
+Set `enabled: false` in `controller.json` and run `config reload`. After it reports `READ-ONLY TEST`, stop the controller; this does not stop any map. Update, start the controller, set `enabled: true` and run `config reload` again.
 
 An egg from before 0.5.0 contains its own source and has no version setting. Import the new egg into the existing one once (Admin → Nests → the egg → Import), then follow the steps above.
 

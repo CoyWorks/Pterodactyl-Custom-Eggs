@@ -19,4 +19,8 @@ Download the egg JSON from the [releases page](https://github.com/CoyWorks/Ptero
 - Instance-specific configuration and API keys must never be committed.
 - Test against a non-production environment before deploying to game servers.
 
-This is an independently maintained collection; it is not affiliated with Pterodactyl or Studio Wildcard. The initial egg was derived from a working ARK controller; the generalized version has been tested on an isolated ASE/Pterodactyl staging cluster; see the controller changelog and staging acceptance guide for remaining validation. A distribution license has not yet been selected.
+This is an independently maintained collection; it is not affiliated with Pterodactyl or Studio Wildcard. The initial egg was derived from a working ARK controller; the generalized version has been tested on an isolated ASE/Pterodactyl staging cluster; see the controller changelog and staging acceptance guide for remaining validation.
+
+## License
+
+Copyright (C) 2026 CoyWorks. Licensed under the [GNU General Public License v3.0](LICENSE). You may use, change and share this software; if you distribute a modified version, you must share its source under the same license.

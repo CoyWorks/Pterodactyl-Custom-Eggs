@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Pterodactyl cluster controller. Python 3.12+, standard library only."""
 import concurrent.futures
 import datetime
@@ -28,6 +29,8 @@ from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedul
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
 VERSION = CONTROLLER_VERSION
+UPDATE_WINDOW_SECONDS = 600
+UPDATE_MARKER_SECONDS = 3600
 START_ATTEMPTS = 4
 START_RETRY_SECONDS = 5
 STATES = ("offline", "starting", "running", "stopping")
@@ -330,6 +333,7 @@ class Controller:
         self.save_verifier = SaveVerifier(self)
         self.lock = threading.RLock()
         self.manual_maintenance_pending = False
+        self.update_until = None
         self.intent_lock = threading.Lock()
         self.intents = {}
         self.intent_version = 0
@@ -350,6 +354,46 @@ class Controller:
     def map_intent_versions(self, names):
         with self.intent_lock:
             return {self.sid(name): self.intent_revisions.get(self.sid(name), 0) for name in names}
+
+    def update_pending(self):
+        return self.update_until is not None and self.clock() < self.update_until
+
+    def reserved(self):
+        """True while no new operation may start: a countdown or a prepared update."""
+        return self.manual_maintenance_pending or self.update_pending()
+
+    def prepare_update(self, *, scheduled=lambda: False):
+        """Let the next controller shutdown leave every map running."""
+        with self.lock:
+            if not self.enabled:
+                self.say("Read-only mode: stopping the controller never stops maps. No preparation needed.")
+                return False
+            if self.manual_maintenance_pending or scheduled():
+                raise ValueError("Maintenance is pending; wait, cancel it or disable the schedule first")
+            self.update_until = self.clock() + UPDATE_WINDOW_SECONDS
+            self.say(f"UPDATE PREPARED for {UPDATE_WINDOW_SECONDS // 60} minutes: stop, restart or reinstall the controller now. "
+                     "All maps keep their current state. Other actions are blocked; use update cancel to undo.")
+            self.emit("update_prepared", maps=list(self.servers), seconds=UPDATE_WINDOW_SECONDS)
+            return True
+
+    def cancel_update(self):
+        with self.lock:
+            if not self.update_pending():
+                self.say("No prepared update.")
+                return False
+            self.update_until = None
+            self.say("Update preparation cancelled. Stopping the controller stops the maps again.")
+            self.emit("update_cancelled", maps=list(self.servers))
+            return True
+
+    def expire_update(self):
+        """Announce expiry once. The deadline itself needs no timer."""
+        with self.lock:
+            if self.update_until is None or self.update_pending():
+                return
+            self.update_until = None
+            self.say("Update preparation expired. Stopping the controller stops the maps again.")
+            self.emit("update_expired", maps=list(self.servers))
 
     def say(self, message):
         self.log(message)
@@ -525,7 +569,10 @@ class Controller:
         """Source is a fixed audit label: console, web, scheduler or autostart."""
         with self.lock:
             names = list(names)
-            if cmd != "status" and self.manual_maintenance_pending:
+            if cmd != "status" and self.update_pending():
+                self.say("Action blocked: controller update prepared; use update cancel first.")
+                ok = False
+            elif cmd != "status" and self.manual_maintenance_pending:
                 self.say("Action blocked: delayed maintenance pending; use maintenance cancel first.")
                 ok = False
             else:
@@ -1098,6 +1145,34 @@ def shutdown_maps(ctl, guard):
             ctl.emit("shutdown_failed", maps=names, reason="shutdown incomplete; autostart blocked")
 
 
+def leave_maps_running(ctl, marker):
+    """Controller-only shutdown for a prepared update."""
+    with ctl.lock:
+        ctl.say("Update prepared: maps left in their current state. No game servers stopped.")
+        try:
+            marker.touch()
+        except OSError:
+            ctl.say("WARNING: could not record the update; autostart may start offline maps at the next start.")
+
+
+def resume_after_update(ctl, marker, *, wall=time.time):
+    """Once after a prepared update: adopt running maps instead of starting offline ones."""
+    try:
+        age = wall() - marker.stat().st_mtime
+        marker.unlink()
+    except OSError:
+        return False
+    if not -60 <= age <= UPDATE_MARKER_SECONDS:
+        return False  # stale, for example after a host outage: use normal autostart
+    names = ctl.selected("all")
+    _, states = ctl.parallel(ctl.state, names)
+    running = [name for name in names if states.get(name) in ("running", "starting")]
+    for name in running:
+        ctl.record_intent(name, "online")  # health must still notice a later outage
+    ctl.say(f"Resumed after controller update; autostart skipped once. Running maps: {', '.join(running) or 'none'}.")
+    return True
+
+
 def optional_web(ctl, monitor, guard):
     """A missing or damaged optional interface must never take the controller down."""
     try:
@@ -1120,6 +1195,7 @@ def main():
     monitor = HealthMonitor(ctl, event=lambda payload: ctl.emit(**payload))
     scheduler = Scheduler(ctl, ROOT / "scheduler-state.json", atomic_write)
     guard = ROOT / ".shutdown-incomplete"
+    update_marker = ROOT / ".update-prepared"
 
     def help_text():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
@@ -1130,6 +1206,7 @@ def main():
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
+        ctl.say("      update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
     ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
@@ -1137,7 +1214,9 @@ def main():
     help_text()
     ctl.run_target("status", "all")
     if ctl.enabled and config.get("autostart", True):
-        if guard.exists():
+        if resume_after_update(ctl, update_marker):
+            pass
+        elif guard.exists():
             ctl.say("AUTOSTART BLOCKED: previous shutdown was incomplete. Review status and explicitly run start all.")
         elif ctl.selected("all"):
             ctl.run_target("start", "all", source="autostart")
@@ -1156,11 +1235,15 @@ def main():
                 help_text()
                 continue
             if parts == ["shutdown"]:
+                updating = ctl.enabled and ctl.update_pending()
                 if web:
                     web.close()
                 scheduler.close()
                 monitor.close()
-                shutdown_maps(ctl, guard)
+                if updating:
+                    leave_maps_running(ctl, update_marker)
+                else:
+                    shutdown_maps(ctl, guard)
                 notifier.close()
                 ctl.say("Controller shutting down.")
                 return
@@ -1189,6 +1272,14 @@ def main():
                     store.change(edit)
                 else:
                     raise ValueError("Use schedule list/history/preview or schedule enable/disable NAME")
+                continue
+            if parts[0] == "update":
+                if parts == ["update", "prepare"]:
+                    ctl.prepare_update(scheduled=lambda: bool(scheduler.pending))
+                elif parts == ["update", "cancel"]:
+                    ctl.cancel_update()
+                else:
+                    raise ValueError("Use update prepare or update cancel")
                 continue
             if parts[0] == "maintenance":
                 if parts == ["maintenance", "status"]:

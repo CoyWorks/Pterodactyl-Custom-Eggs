@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Node-side allowlisted ARK snapshot bridge. No shell, Docker socket or remote restore."""
 from collections import OrderedDict
 import datetime as dt

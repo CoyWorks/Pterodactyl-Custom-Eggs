@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Legacy-compatible watcher archives with verified publication and retention."""
 import datetime as dt
 import gzip

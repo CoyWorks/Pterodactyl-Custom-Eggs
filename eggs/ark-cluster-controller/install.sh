@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 # Install or update the controller from an extracted, verified release bundle.
 # Usage: install.sh TARGET_DIRECTORY
 # Preserves configuration, keys and scheduler state. POSIX sh; no network access.

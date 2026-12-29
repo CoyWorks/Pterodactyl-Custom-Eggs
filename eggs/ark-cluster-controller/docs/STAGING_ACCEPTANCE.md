@@ -85,6 +85,12 @@ Use [Backup](BACKUP.md) and [host tools](../backup/host_tools/README.md).
 - DC-03: revoke only the disposable test webhook or use an invalid staging URL within the supported configuration format. Verify a generic delivery failure and that SaveWorld and ordinary staging operations are unaffected. Restore the webhook or disable the destination. Use automated mocked tests for HTTP 429/backoff; do not intentionally flood Discord.
 - DC-04: inspect the automated HTTP header tests (Discord, Panel, bridge). A real successful DC-01 is required for the Discord delivery acceptance gate; do not infer Cloudflare behavior from a mock.
 
+## Installing and updating
+
+- UP-01: install the egg from the release on a new staging server. Record the installation log and the version line.
+- UP-02: with both maps running, run `update prepare`, then Reinstall and Start. Confirm in the game consoles that no map was saved, stopped or started by the controller, that autostart was skipped once, and that health returns to READY.
+- UP-03: run `update prepare`, then `update cancel`. Confirm that a normal controller Stop saves and stops the maps again.
+
 ## Evidence and gate checklist
 
 Copy this table for each tested revision. Use the test IDs above and redact paths, IDs and credentials before attaching any evidence to GitHub.
@@ -99,6 +105,7 @@ Copy this table for each tested revision. Use the test IDs above and redact path
 | #5 | BK-01–06, verified restore drills | NOT RUN | |
 | #21 | BK-07, scoped near-retention performance and corruption | NOT RUN | |
 | #6 | DC-01–03, real channel and event routing | NOT RUN | |
+| Updating | UP-01–03, release install and update with running maps | NOT RUN | |
 | #17 | DC-01, DC-04, real delivery plus HTTP header tests | NOT RUN | |
 
 A FAIL, missing platform, unavailable staging environment or NOT RUN remains an open acceptance item; report it explicitly. After testing, disable schedules, return the controller to read-only with autostart off, shut down disposable resources gracefully, revoke test credentials/webhooks and retain evidence and recovery copies according to the test owner's policy. Review production deployment separately; a live controller stop/reinstall may stop the game maps.

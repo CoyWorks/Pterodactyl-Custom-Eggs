@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Deliberate host-admin restore tooling; never starts or stops game servers."""
 import argparse
 import datetime as dt

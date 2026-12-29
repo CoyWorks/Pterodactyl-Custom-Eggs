@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Player-aware maintenance and persistent calendar scheduler for ARK SE."""
 import copy
 import datetime as dt
@@ -172,7 +173,7 @@ class DelayedMaintenance:
 
     def queue(self, action, target, seconds=None):
         with self.ctl.lock:
-            if self.job or self.ctl.manual_maintenance_pending:
+            if self.job or self.ctl.reserved():
                 raise ValueError("A delayed maintenance job is already pending")
             if action not in DISRUPTIVE or not self.ctl.enabled:
                 raise ValueError("Delayed maintenance requires live stop/restart")
@@ -362,6 +363,7 @@ class Scheduler:
         if self.stop_event.is_set() or not self.ctl.lock.acquire(blocking=False):
             return
         try:
+            self.ctl.expire_update()
             if self.failed:
                 self.manual.advance(stopping=self.stop_event.is_set)
                 return
@@ -388,6 +390,12 @@ class Scheduler:
                 if not self.mark(key, "claimed", "schedule due", schedule=item["name"], maps=names):
                     return
                 due.append((key, item, names))
+
+            if self.ctl.update_pending():
+                # Never start work that a controller update could cut off.
+                for key, _, _ in due:
+                    self.mark(key, "skipped", "controller update prepared")
+                return
 
             if self.manual.job:
                 # Claim calendar occurrences but never run them across a manual

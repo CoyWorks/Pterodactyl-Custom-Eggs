@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Shared configuration for standalone ARK backup and restore host tools."""
 import json
 import os

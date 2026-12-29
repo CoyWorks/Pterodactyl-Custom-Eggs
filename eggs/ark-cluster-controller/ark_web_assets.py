@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Self-contained, dependency-free dashboard assets."""
 
 HTML = '''<!doctype html>
@@ -22,7 +23,7 @@ function date(value){return value?new Date(value).toLocaleString():"Not verified
 function button(action,target,label,cls){const b=node("button",label,cls);b.dataset.action=action;b.dataset.target=target;return b;}
 function render(){
  const ready=connected&&state&&!state.busy&&state.live&&!sending;
- $("connection").textContent=!connected?"Disconnected · Controls disabled":state.busy?"Operation in progress · Please wait":!state.live?"Read-only or maintenance pending":sending?"Sending request…":"Connected · Controller ready";
+ $("connection").textContent=!connected?"Disconnected · Controls disabled":state.busy?"Operation in progress · Please wait":!state.live?"Read-only, or maintenance or update pending":sending?"Sending request…":"Connected · Controller ready";
  const notices=[];if(connected&&state&&state.maps.length){if(!state.health_enabled)notices.push("Health monitoring is disabled, so map states are unknown and the controls stay unavailable. Set health.enabled to true in controller.json.");if(!state.stop_protected)notices.push("Stop is unavailable because player awareness is disabled. Set players.enabled to true in controller.json, or use the controller console.");}
  $("notice").hidden=!notices.length;$("notice").textContent=notices.join(" ");
  if(!state){document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);return;}

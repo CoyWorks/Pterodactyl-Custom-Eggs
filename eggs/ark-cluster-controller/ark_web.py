@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Opt-in, private web console for the existing ARK controller.
 
 No direct power/RCON client, arbitrary command endpoint, or secret exposure.
@@ -185,6 +186,9 @@ def event_text(payload):
         "maintenance_cancelled": ("Forced maintenance cancelled", "warning"),
         "maintenance_failed": ("Forced maintenance failed or refused", "error"),
         "maintenance_completed": ("Forced maintenance completed", "success"),
+        "update_prepared": ("Controller update prepared; actions blocked", "warning"),
+        "update_cancelled": ("Controller update cancelled", "info"),
+        "update_expired": ("Controller update preparation expired", "warning"),
         "schedule_claimed": ("Scheduled action due", "info"),
         "schedule_deferred": ("Scheduled action waiting: players present or unknown", "warning"),
         "schedule_countdown": ("Scheduled maintenance countdown started", "warning"),
@@ -230,7 +234,7 @@ class WebConsole:
         live = False
         try:
             if available:
-                live = self.ctl.enabled and not self.ctl.manual_maintenance_pending
+                live = self.ctl.enabled and not self.ctl.reserved()
                 config = self.ctl.config
                 with self.monitor.lock:
                     records = dict(self.monitor.records)
@@ -278,8 +282,8 @@ class WebConsole:
         if not self.ctl.lock.acquire(blocking=False):
             raise ValueError("Controller busy; try again")
         try:
-            if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
-                raise ValueError("Controller is read-only or maintenance is pending")
+            if not self.ctl.enabled or self.ctl.reserved():
+                raise ValueError("Controller is read-only or maintenance or an update is pending")
             if not self.stop_protected():
                 raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
@@ -299,8 +303,8 @@ class WebConsole:
         if not self.ctl.lock.acquire(blocking=False):
             raise ValueError("Controller busy; try again")
         try:
-            if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
-                raise ValueError("Controller is read-only or maintenance is pending")
+            if not self.ctl.enabled or self.ctl.reserved():
+                raise ValueError("Controller is read-only or maintenance or an update is pending")
             if action == "stop" and not self.stop_protected():
                 raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
@@ -330,7 +334,7 @@ class WebConsole:
             with self.lock:
                 if self.closing:
                     return
-            if (not self.ctl.enabled or self.ctl.manual_maintenance_pending or self.roster(target) != roster
+            if (not self.ctl.enabled or self.ctl.reserved() or self.roster(target) != roster
                     or (action == "stop" and not self.stop_protected())):
                 self.note("Action refused: configuration changed", "warning")
                 return
