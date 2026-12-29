@@ -20,6 +20,8 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all force in 5m / stop island force in 60s | Announce a one-off forced operation, wait, then use the existing safe workflow even if players remain online. |
 | restart all force countdown | Use the configured manual force delay (default 300 seconds). |
 | maintenance status / maintenance cancel | Show or cancel an outstanding manual countdown before its shutdown phase. |
+| broadcast all MESSAGE / broadcast island MESSAGE | Show a message in the game on selected running maps, through RCON. At most 200 characters on one line; accents become plain letters, and emoji and the pipe character are refused. |
+| version | Show the running controller version and mode. |
 | update prepare / update cancel | For 10 minutes, let the next controller stop, restart or reinstall leave all maps running; see [Updating](INSTALLATION.md#updating). Blocks other actions meanwhile. |
 | schedule list / schedule preview | Show configured schedules and next times. |
 | schedule history | Show recent execution claims and results. |

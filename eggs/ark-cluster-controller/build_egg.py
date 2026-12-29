@@ -78,7 +78,7 @@ def version():
 
 def notes():
     text = (HERE / "CHANGELOG.md").read_text(encoding="utf-8")
-    section = re.search(rf"^## {re.escape(version()[1:])}(?: .*)?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    section = re.search(rf"^## {re.escape(version()[1:])}(?: [^\n]*)?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if not section or not section[1].strip():
         raise SystemExit(f"CHANGELOG.md has no section for {version()[1:]}")
     # Relative links do not work on a release page.

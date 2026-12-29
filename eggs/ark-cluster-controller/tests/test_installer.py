@@ -9,6 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import build_egg
 
@@ -36,10 +37,19 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(files[name], (build_egg.HERE / name).read_text(encoding="utf-8").encode())
 
     def test_release_notes_have_absolute_links(self):
-        notes = build_egg.notes()
-        self.assertIn("update prepare", notes)
-        self.assertNotIn("\n## ", notes)
-        self.assertNotIn("](docs/", notes)
+        self.assertTrue(build_egg.notes())  # the current version has a changelog section
+        with tempfile.TemporaryDirectory() as folder, patch.object(build_egg, "HERE", pathlib.Path(folder)), \
+                patch.object(build_egg, "version", lambda: "v1.2.0"):
+            changelog = pathlib.Path(folder) / "CHANGELOG.md"
+            changelog.write_text("# Changelog\n\n## 1.2.0 (new)\n- See [web](docs/WEB.md), [x](https://example.invalid)\n\n## 1.1.0\n- old\n")
+            notes = build_egg.notes()
+            self.assertIn(f"/blob/{build_egg.TAG_PREFIX}v1.2.0/eggs/", notes)
+            self.assertIn("(https://example.invalid)", notes)
+            self.assertNotIn("](docs/", notes)
+            self.assertNotIn("old", notes)
+            changelog.write_text("# Changelog\n\n## 1.1.0\n- old\n")
+            with self.assertRaises(SystemExit):
+                build_egg.notes()
 
     def test_every_local_import_is_bundled(self):
         local = {path.stem for path in build_egg.HERE.glob("*.py")}

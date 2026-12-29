@@ -12,7 +12,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ark_web import BoundedServer, RejectionLog, WebConsole, event_text, load_settings
+from ark_web import BoundedServer, RejectionLog, WebConsole, event_text, load_settings, start_web
 from build_egg import HERE
 
 
@@ -93,6 +93,33 @@ class WebTests(unittest.TestCase):
         self.ctl.manual_maintenance_pending = True
         with self.assertRaises(ValueError):
             self.web.prepare_stop("all")
+
+    def test_broadcast(self):
+        sent = []
+        self.ctl.announce = lambda names, message, *, source: sent.append((names, message, source)) or True
+        with self.assertRaises(ValueError):
+            self.web.submit("broadcast", "all")
+        self.web.submit("broadcast", "island", message="Hi")
+        self.wait()
+        self.assertEqual(sent, [(["island"], "Hi", "web")])
+        self.assertFalse(self.calls)
+        self.ctl.enabled = False
+        with self.assertRaises(ValueError):
+            self.web.submit("broadcast", "all", message="Hi")
+
+    def test_start_failure_names_the_reason_without_secrets(self):
+        root = pathlib.Path(self.tmp.name)
+        (root / "webui.json").write_text('{"enabled": true}')
+        key = root / "webui.key"
+        for content, expected in ((b"hunter2", "exactly 64 characters"), (b"hunter2\xff", "unreadable characters")):
+            key.write_bytes(content)
+            key.chmod(0o600)
+            self.assertIsNone(start_web(self.ctl, None, None, root))
+            self.assertIn(expected, self.said[-1])
+            self.assertNotIn("hunter2", self.said[-1])
+        (root / "webui.json").write_text('{"enabled": true,}')
+        self.assertIsNone(start_web(self.ctl, None, None, root))
+        self.assertIn("not valid JSON (line 1)", self.said[-1])
 
     def test_prepared_update_blocks_actions(self):
         self.ctl.reserved = lambda: True
