@@ -31,6 +31,7 @@ class BundleTests(unittest.TestCase):
             files = {member.name: tar.extractfile(member).read() for member in tar}
         self.assertEqual(files["MODULES"].decode().split(), list(build_egg.MODULES))
         self.assertEqual(files["VERSION"].decode().strip(), build_egg.version())
+        self.assertIn(b"GNU GENERAL PUBLIC LICENSE", files["LICENSE"])
         for name in (*build_egg.MODULES, "controller.example.json", "install.sh"):
             self.assertEqual(files[name], (build_egg.HERE / name).read_text(encoding="utf-8").encode())
 

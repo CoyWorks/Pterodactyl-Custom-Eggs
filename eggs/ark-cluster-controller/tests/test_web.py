@@ -25,7 +25,7 @@ class WebTests(unittest.TestCase):
         self.sources = []
         self.t = 0
         specs = {"island": {"id": "one"}, "fjordur": {"id": "two"}}
-        self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False,
+        self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False, reserved=lambda: self.ctl.manual_maintenance_pending,
                                    servers=specs, config={"players": {"enabled": True}}, clock=lambda: 0,
                                    intent_snapshot=lambda: (0, {}),
                                    save_verifier=SimpleNamespace(lock=threading.Lock(), records={}),
@@ -93,6 +93,15 @@ class WebTests(unittest.TestCase):
         self.ctl.manual_maintenance_pending = True
         with self.assertRaises(ValueError):
             self.web.prepare_stop("all")
+
+    def test_prepared_update_blocks_actions(self):
+        self.ctl.reserved = lambda: True
+        for action in ("start", "save"):
+            with self.assertRaisesRegex(ValueError, "update is pending"):
+                self.web.submit(action, "all")
+        with self.assertRaisesRegex(ValueError, "update is pending"):
+            self.web.prepare_stop("all")
+        self.assertFalse(self.web.snapshot()["live"])
 
     def test_save_only_running(self):
         self.web.submit("save", "all")

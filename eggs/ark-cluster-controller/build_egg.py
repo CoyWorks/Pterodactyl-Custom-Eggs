@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Build the PTDL_v2 egg and the release bundle that it downloads."""
 import argparse
 import gzip
@@ -58,6 +59,7 @@ def bundle():
     """Return a reproducible tar.gz: fixed order, owner, mode and time."""
     names = (*MODULES, "controller.example.json", "install.sh")
     files = {name: (HERE / name).read_text(encoding="utf-8").encode("utf-8") for name in names}
+    files["LICENSE"] = (HERE.parents[1] / "LICENSE").read_bytes()
     files["MODULES"] = ("\n".join(MODULES) + "\n").encode()
     files["VERSION"] = (version() + "\n").encode()
     buf = io.BytesIO()

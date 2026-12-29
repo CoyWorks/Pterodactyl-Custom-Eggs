@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Opt-in observation of the exact active world file after confirmed ASE RCON."""
 import copy
 import datetime as dt

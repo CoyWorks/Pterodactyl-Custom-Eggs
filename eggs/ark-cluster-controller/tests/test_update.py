@@ -1,0 +1,129 @@
+import contextlib
+import copy
+import datetime as dt
+import io
+import json
+import os
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ark_maintenance import Scheduler
+from test_controller import CONFIG, FakeApi, module
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.marker = self.root / ".update-prepared"
+        self.now = 0
+        self.api, self.logs, self.events = FakeApi(), [], []
+        self.ctl = module.Controller(copy.deepcopy(CONFIG), self.api, rcon=self.api, log=self.logs.append,
+                                     sleep=lambda _: None, clock=lambda: self.now)
+        self.ctl.event_sink = self.events.append
+
+    def kinds(self):
+        return [event["kind"] for event in self.events]
+
+    def test_prepared_update_blocks_every_action_until_cancelled(self):
+        self.assertTrue(self.ctl.prepare_update())
+        for action in ("start", "stop", "restart", "save", "backup"):
+            self.assertFalse(self.ctl.run_target(action, "all"))
+        self.assertTrue(self.ctl.run_target("status", "all"))
+        self.assertEqual(self.api.events, [])
+        self.assertTrue(self.ctl.cancel_update())
+        self.assertFalse(self.ctl.cancel_update())
+        self.assertTrue(self.ctl.run_target("save", "all"))
+
+    def test_expiry_is_exact_and_announced_once(self):
+        scheduler = Scheduler(self.ctl, self.root / "journal.json", module.atomic_write)
+        self.ctl.prepare_update()
+        self.now = module.UPDATE_WINDOW_SECONDS - 1
+        scheduler.tick()
+        self.assertTrue(self.ctl.update_pending())
+        self.now += 1
+        self.assertFalse(self.ctl.update_pending())
+        scheduler.tick()
+        scheduler.tick()
+        self.assertEqual(self.kinds(), ["update_prepared", "update_expired"])
+        self.assertTrue(self.ctl.run_target("save", "all"))
+
+    def test_refused_during_maintenance_and_unneeded_when_read_only(self):
+        with self.assertRaises(ValueError):
+            self.ctl.prepare_update(scheduled=lambda: True)
+        self.ctl.manual_maintenance_pending = True
+        with self.assertRaises(ValueError):
+            self.ctl.prepare_update()
+        self.ctl.manual_maintenance_pending = False
+        self.ctl.enabled = False
+        self.assertFalse(self.ctl.prepare_update())
+        self.assertFalse(self.ctl.update_pending())
+
+    def test_due_schedule_and_manual_countdown_are_refused(self):
+        self.ctl.config["scheduler"] = {"enabled": True, "schedules": [
+            {"name": "save", "action": "save", "target": "all", "time": "05:00", "timezone": "UTC", "days": [1]}]}
+        self.ctl.config["players"] = {"enabled": True}
+        due = dt.datetime(2026, 12, 28, 5, 0, 1, tzinfo=dt.timezone.utc).timestamp()
+        scheduler = Scheduler(self.ctl, self.root / "journal.json", module.atomic_write, wall=lambda: due)
+        self.ctl.prepare_update()
+        with self.assertRaises(ValueError):
+            scheduler.queue_manual("stop", "all", 60)
+        scheduler.tick()
+        self.assertEqual([v["status"] for v in scheduler.history.values()], ["skipped"])
+        self.ctl.cancel_update()
+        scheduler.tick()
+        self.assertEqual(self.api.events, [])  # never replayed
+
+    def test_resume_adopts_running_maps_only_once(self):
+        self.api.states["89abcdef"] = "offline"
+        self.marker.touch()
+        self.assertTrue(module.resume_after_update(self.ctl, self.marker))
+        self.assertEqual(self.api.events, [])
+        self.assertEqual({k: v[0] for k, v in self.ctl.intent_snapshot()[1].items()}, {"01234567": "online"})
+        self.assertFalse(module.resume_after_update(self.ctl, self.marker))
+
+    def test_stale_marker_uses_normal_autostart(self):
+        self.marker.touch()
+        old = self.marker.stat().st_mtime - module.UPDATE_MARKER_SECONDS - 60
+        os.utime(self.marker, (old, old))
+        self.assertFalse(module.resume_after_update(self.ctl, self.marker))
+        self.assertFalse(self.marker.exists())
+
+    def run_main(self, *commands):
+        (self.root / "controller.json").write_text(json.dumps(CONFIG))
+        original = module.Controller
+        def controller(config, api, **options):
+            return original(config, api, rcon=self.api, sleep=lambda _: None, **options)
+        output = io.StringIO()
+        with (patch.object(module, "ROOT", self.root), patch.object(module, "ApiClient", lambda *_: self.api),
+              patch.object(module, "Controller", controller), patch("sys.stdin", io.StringIO("\n".join(commands) + "\n")),
+              contextlib.redirect_stdout(output)):
+            module.main()
+        return output.getvalue()
+
+    def test_full_update_cycle_leaves_maps_untouched(self):
+        self.api.states["89abcdef"] = "offline"  # deliberately offline map
+        self.marker.touch()  # keep autostart out of the first run
+        before = dict(self.api.states)
+        output = self.run_main("update prepare", "shutdown")
+        self.assertIn("UPDATE PREPARED", output)
+        self.assertIn("No game servers stopped", output)
+        self.assertTrue(self.marker.exists())
+        self.assertFalse((self.root / ".shutdown-incomplete").exists())
+        output = self.run_main("update prepare", "update cancel", "status all")
+        self.assertIn("autostart skipped once. Running maps: island", output)
+        self.assertEqual(self.api.events, [])
+        self.assertEqual(self.api.states, before)
+        self.assertFalse(self.marker.exists())
+
+    def test_cancelled_update_restores_normal_shutdown(self):
+        self.run_main("update prepare", "update cancel", "shutdown")
+        self.assertEqual([event[0] for event in self.api.events], ["save", "save", "stop", "stop"])
+        self.assertFalse(self.marker.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

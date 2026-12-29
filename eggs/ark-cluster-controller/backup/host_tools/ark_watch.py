@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Watch one map or shared CrossARK storage; never issue game commands."""
 import argparse
 import logging

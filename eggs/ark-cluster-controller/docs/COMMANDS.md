@@ -20,6 +20,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all force in 5m / stop island force in 60s | Announce a one-off forced operation, wait, then use the existing safe workflow even if players remain online. |
 | restart all force countdown | Use the configured manual force delay (default 300 seconds). |
 | maintenance status / maintenance cancel | Show or cancel an outstanding manual countdown before its shutdown phase. |
+| update prepare / update cancel | For 10 minutes, let the next controller stop, restart or reinstall leave all maps running; see [Updating](INSTALLATION.md#updating). Blocks other actions meanwhile. |
 | schedule list / schedule preview | Show configured schedules and next times. |
 | schedule history | Show recent execution claims and results. |
 | schedule enable NAME / schedule disable NAME | Edit an existing schedule's enabled flag. |
@@ -54,7 +55,7 @@ Map options are `id`, `save_command`, `query_host`, `query_port`, `rcon_host`, a
 ## Pterodactyl power buttons
 
 - **Start:** starts the controller; with autostart enabled and no guard marker, starts offline managed servers.
-- **Stop:** sends the Egg's `shutdown` command, which runs the same pre-save/stop workflow and exits the controller.
+- **Stop:** sends the Egg's `shutdown` command, which runs the same pre-save/stop workflow and exits the controller. After `update prepare`, it exits without stopping any map.
 - **Restart:** panel stops then starts the controller. With an enabled autostart setting this acts as a cluster restart; if shutdown was incomplete, the guard blocks automatic start. With autostart disabled, use `restart all` for cluster restart.
 - **Kill:** avoid it. Forced termination of the controller does not coordinate shutdown of games.
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Narrow host-backup spool client and optional outbound Discord delivery."""
 import hashlib
 import hmac

@@ -2,7 +2,9 @@
 
 ## 0.5.0-rc.1
 
-- Install and update from GitHub Releases. The egg downloads a versioned, checksum-verified bundle, selected with the new `VERSION` variable. Document an update procedure that keeps the maps running.
+- Install and update from GitHub Releases. The egg downloads a versioned, checksum-verified bundle, selected with the new `VERSION` variable. The bundle holds the installation logic, so later releases do not need a new egg.
+- Add `update prepare` and `update cancel`. A prepared stop, restart or reinstall of the controller leaves every map in its current state and blocks other actions meanwhile.
+- License the project under GPL-3.0.
 - Add an optional, private [web dashboard](docs/WEB_UI.md) for Start, Save and Stop (#33). It is disabled by default.
 - Refuse Stop from the dashboard while player awareness is disabled, and explain unavailable controls (#35).
 - Retry failed start requests. Report every unfinished restart as `restart_failed` and keep health alerts active for its maps (#36).
