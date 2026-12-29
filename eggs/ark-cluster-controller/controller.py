@@ -28,6 +28,8 @@ from ark_maintenance import PlayerAwareness, Scheduler, player_settings, schedul
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
 VERSION = CONTROLLER_VERSION
+START_ATTEMPTS = 4
+START_RETRY_SECONDS = 5
 STATES = ("offline", "starting", "running", "stopping")
 RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
 
@@ -403,10 +405,24 @@ class Controller:
         raise RuntimeError("Timed out waiting for confirmed offline state; map state may be unknown")
 
     def start_one(self, name):
-        current = self.state(name)
-        if current == "stopping":
-            self.wait_offline(name)
-            current = self.state(name)
+        # Recheck state before every attempt: a failed response does not prove
+        # that the panel rejected the start request.
+        for attempt in range(1, START_ATTEMPTS + 1):
+            try:
+                current = self.state(name)
+                if current != "stopping":
+                    self.start_from(name, current)
+                    return
+            except (RuntimeError, OSError, ValueError, KeyError):
+                if attempt == START_ATTEMPTS:
+                    raise
+                self.say(f"{name}: start attempt {attempt} of {START_ATTEMPTS} failed; rechecking state before retrying.")
+                self.sleep(START_RETRY_SECONDS)
+            else:
+                self.wait_offline(name)
+        raise RuntimeError("Start not confirmed; map repeatedly reported stopping")
+
+    def start_from(self, name, current):
         if current in ("running", "starting"):
             self.record_intent(name, "online")
             self.say(f"{name}: already {current}")
@@ -518,6 +534,14 @@ class Controller:
                           reason=f"{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
             return ok
 
+    def restart_failed(self, names, reason):
+        """Restart intent is online; health must not hide an unfinished restart."""
+        if not names:
+            return
+        for name in names:
+            self.record_intent(name, "online")
+        self.emit("restart_failed", maps=names, reason=reason)
+
     def _run(self, cmd, names, *, force_players=False):
         if not names or any(name not in self.servers for name in names):
             raise ValueError("Unknown or empty server selection")
@@ -547,18 +571,20 @@ class Controller:
                 after = self.intent_snapshot()[1]
                 affected = [name for name in names if after.get(self.sid(name)) != before.get(self.sid(name))
                             and after.get(self.sid(name), (None,))[0] == "offline"]
-                for name in affected:
-                    # Restart intent is online; health must not hide an aborted outage.
-                    self.record_intent(name, "online")
                 self.say("RESTART ABORTED: pre-save or shutdown failed. No start signals sent; check maps that may be offline or stopping.")
-                if affected:
-                    self.emit("restart_failed", maps=affected, reason="shutdown attempted; maps may remain offline or stopping; manual recovery required")
+                self.restart_failed(affected, "shutdown attempted; maps may remain offline or stopping; manual recovery required")
                 return False
             if settings["coordinated_restart"]:
                 if not self.backup.snapshot(roster, mode="coordinated", include_cluster=True):
                     self.say("RESTART ABORTED: coordinated offline backup failed. Maps remain offline.")
+                    self.restart_failed(names, "coordinated backup failed; maps remain offline; manual recovery required")
                     return False
-            return self.parallel(self.start_one, names)[0]
+            ok, started = self.parallel(self.start_one, names)
+            if not ok:
+                self.say("RESTART INCOMPLETE: start failed for one or more maps; check maps that may be offline.")
+                self.restart_failed([name for name in names if name not in started],
+                                    "start failed; maps may remain offline; manual recovery required")
+            return ok
         if cmd == "backup":
             settings = backup_settings(self.config)
             if not settings["enabled"]:
