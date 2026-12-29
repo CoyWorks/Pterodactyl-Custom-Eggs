@@ -1,5 +1,7 @@
 # Private web dashboard (experimental)
 
+![Dashboard with two running maps, a message box and recent activity](images/dashboard.png)
+
 The optional dashboard runs inside the existing controller process. It exposes Start, Save and Stop for enabled maps and the cluster, and can show a message to players on running maps. It shares the same controller locks, player gates and verified pre-stop saves. A message is limited to one validated line for the game's `Broadcast` command. No other console or RCON commands, force controls, or configuration editing are exposed. Activity is a bounded in-memory feed of translated controller events, not a raw console log or persistent audit trail.
 
 ## Local test
@@ -10,11 +12,58 @@ Use an isolated test controller first. Web access is disabled unless `webui.json
 {"enabled": true, "bind": "127.0.0.1", "port": 65004, "origin": "http://127.0.0.1:65004", "allowed_clients": ["127.0.0.1"]}
 ```
 
-Create `webui.key` next to `controller.json` as the controller account (`umask 077; openssl rand -hex 32 > webui.key`). Use HTTP Basic username `admin` and the generated password. Keep the key out of Git and panel backup exports. The listener accepts HTTP only on loopback; a browser outside this container cannot directly reach that listener.
+The controller creates `webui.key` with a random password when it starts, or when you run `setup`. Read it under **Files** and store it in a password manager; the username is `admin`. To replace the password, delete the file and restart the controller. A password of your own choice is refused. Keep the key out of Git and panel backup exports. The listener accepts HTTP only on loopback; a browser outside this container cannot directly reach that listener.
 
 ## LAN access
 
 Use a private HTTPS reverse proxy with an appropriate Pterodactyl allocation, exact private proxy source IP in `allowed_clients`, `bind` matching the container listener (typically `0.0.0.0`), and the exact HTTPS browser origin. Preserve the browser Host header, never expose the upstream plaintext port publicly, and firewall access to trusted LAN/VPN clients. The application rejects other origins, source addresses, hosts and unauthenticated requests. Connections from addresses outside `allowed_clients` are closed without a response. The controller console shows the reason and source address of rejected requests (rate-limited, without credentials or contents), which helps to find the correct proxy address. At most 16 connections are handled at once, each for at most 15 seconds. It does not trust forwarded IP headers. Confirm the observed proxy source address with the actual Docker configuration before deployment. Do not send Basic credentials across an untrusted upstream network.
+
+### Example with nginx
+
+This example uses the proxy `10.0.0.10`, a controller on node `10.0.0.20` with allocation `65004`, and the address `https://ark.example.com`.
+
+`webui.json`:
+
+```json
+{
+  "enabled": true,
+  "bind": "0.0.0.0",
+  "port": 65004,
+  "origin": "https://ark.example.com",
+  "allowed_clients": ["10.0.0.10"]
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name ark.example.com;
+    ssl_certificate     /etc/letsencrypt/live/ark.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/ark.example.com/privkey.pem;
+
+    # Only your own network or VPN.
+    allow 10.0.0.0/24;
+    deny all;
+
+    location / {
+        proxy_pass http://10.0.0.20:65004;
+        proxy_set_header Host $http_host;
+    }
+}
+```
+
+- With another HTTPS port, such as `listen 8443 ssl`, include it in `origin`: `https://ark.example.com:8443`. Do not use that port as a Pterodactyl allocation on the same address.
+- If nginx runs on the node itself, the controller may see the node address or the Docker gateway, often `172.18.0.1`. The console shows the address it rejects.
+- Changes to `webui.json` need a controller restart. Run `update prepare` first to keep the maps running.
+
+| Result | Cause |
+| --- | --- |
+| 502 Bad Gateway | The dashboard did not start, or the proxy address is not in `allowed_clients`. Look for `Web console not started` or `Web request rejected` in the console, or run `check`. |
+| 403 Forbidden | The address in the browser differs from `origin`, or nginx does not pass the Host header. |
+| Repeated login prompt | Wrong password; copy it again from `webui.key`. |
+| Buttons stay disabled | `enabled`, `health.enabled` or `players.enabled` is `false`, or a map state is unknown. |
 
 Stop requires a one-use challenge valid for 60 seconds and a typed confirmation naming the selection. A successful operation can mean that an asynchronous power command was accepted; the map status is independently monitored. The normal Pterodactyl console and scheduler remain available.
 

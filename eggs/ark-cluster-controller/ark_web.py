@@ -67,7 +67,7 @@ def load_settings(root):
         raise ValueError("webui.key must have mode 600 or 400")
     password = key.read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", password):
-        raise ValueError("webui.key must contain exactly 64 characters 0-9 and a-f; create it with: openssl rand -hex 32")
+        raise ValueError("webui.key must contain exactly 64 characters 0-9 and a-f; delete the file and restart the controller to create a valid one")
     return {"bind": str(bind), "port": port, "origin": origin, "host": url.netloc,
             "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
 

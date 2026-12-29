@@ -1,7 +1,10 @@
 # Troubleshooting
 
+Run `check` first: it names most configuration problems.
+
 | Symptom | Check |
 | --- | --- |
+| CONFIGURATION ERROR at start | `controller.json` is invalid. The message names the line; often a comma is missing or left over. |
 | API HTTP 401 | Key missing/revoked/invalid; verify it belongs to the dedicated Client API user. |
 | API HTTP 403 | Subuser permission or key IP restriction. Confirm the account can access each target. |
 | API HTTP 404 | Incorrect eight-character identifier or target is not visible to the account. |

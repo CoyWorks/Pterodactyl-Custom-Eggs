@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.0-rc.4
 
+- Add a guided setup, `python3 ark_setup.py`: it asks for the panel, maps, RCON, Discord and dashboard settings, tests them and writes protected key files.
+- Add `setup` to create missing key files without SSH, and `check` to test panel access, permissions, RCON, game query and key files without changing anything.
+- Create `webui.key` automatically and make key files private at every start.
+- Show a readable reason instead of a traceback when `controller.json` is invalid.
+- Add a one-page quick start, an nginx example and a security policy. Console permission is no longer listed as required.
 - Keep health alerts active for running maps after `update prepare` when `autostart` is off.
 
 ## 0.5.0-rc.3
