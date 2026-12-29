@@ -153,6 +153,28 @@ class HostTests(unittest.TestCase):
         self.assertEqual(live.read_bytes(), b"new world")
         self.assertEqual(list(self.save.glob("*.bak")), [])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX symlinks")
+    def test_restore_refuses_swapped_staging_file(self):
+        arc = self.snapshot()
+        live = self.save / "TheIsland.ark"
+        live.write_bytes(b"new world")
+        victim = self.save.parent / "victim"
+        victim.write_bytes(b"untouched")
+        victim.chmod(0o600)
+        calls = []
+        def guard():
+            calls.append(1)
+            if len(calls) == 2:
+                staged = next(self.save.glob("*.partial"))
+                staged.unlink()
+                staged.symlink_to(victim)
+        with self.assertRaisesRegex(ValueError, "Staged world was replaced"):
+            restore_world(self.config["maps"]["island"], arc, guard, confirm=True)
+        self.assertEqual(live.read_bytes(), b"new world")
+        self.assertFalse(live.is_symlink())
+        self.assertEqual(victim.read_bytes(), b"untouched")
+        self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
+
     def test_restore_refuses_sidecar(self):
         arc = self.snapshot()
         (self.save / "TheIsland.ark-wal").write_bytes(b"wal")
