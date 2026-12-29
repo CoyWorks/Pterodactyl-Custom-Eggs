@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0-dev
+
+- Add an optional, private [web dashboard](docs/WEB_UI.md) for Start, Save and Stop (#33). It is disabled by default.
+- Refuse Stop from the dashboard while player awareness is disabled, and explain unavailable controls (#35).
+- Retry failed start requests. Report every unfinished restart as `restart_failed` and keep health alerts active for its maps (#36).
+- Keep the controller running when the optional web modules are missing (#38).
+- Reject unlisted clients before allocating a thread, and bound web connections and total request time (#39).
+- Name the source of each operation (`console`, `web`, `scheduler` or `autostart`) and log rejected web requests without their contents (#40).
+- Show restart, maintenance and schedule failures on the dashboard (#41).
+- Exclude `webui.key` and `webui.json` from Git (#37).
+- Write restored worlds through one file descriptor, so a swapped file name cannot redirect a privileged write (#42).
+- Compare embedded egg sources by content, independent of the local compression library (#42).
+
 ## 0.4.0 — First production-targeted release
 
 - Consolidate the tested 0.3.x development series: cluster and group operations, private RCON saves, stable world-file verification, player-aware scheduling and announced forced maintenance, health monitoring, Discord notifications, and optional authenticated backup integration.

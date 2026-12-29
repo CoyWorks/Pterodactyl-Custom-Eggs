@@ -14,11 +14,16 @@ import os
 import pathlib
 import re
 import secrets
+import socket
+import sys
 import threading
 import time
 import urllib.parse
 
+from ark_maintenance import player_settings
 from ark_web_assets import HTML, CSS, JS
+
+STOP_UNPROTECTED = "Stop unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
 
 
 def load_settings(root):
@@ -65,6 +70,94 @@ def load_settings(root):
             "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
 
 
+class RejectionLog:
+    """Bounded audit lines: fixed reasons and the peer address, never request contents."""
+    LINES, WINDOW = 5, 60
+
+    def __init__(self, say, *, clock=time.monotonic):
+        self.say, self.clock = say, clock
+        self.lock = threading.Lock()
+        self.windows = {}
+
+    def __call__(self, reason, address):
+        with self.lock:
+            now = self.clock()
+            started, count = self.windows.get(reason, (now, 0))
+            suppressed = 0
+            if now - started >= self.WINDOW:
+                suppressed, started, count = max(0, count - self.LINES), now, 0
+            self.windows[reason] = (started, count + 1)
+        if count < self.LINES:
+            extra = f" ({suppressed} similar rejections suppressed earlier)" if suppressed else ""
+            self.say(f"Web request rejected: {reason}; client {address}{extra}")
+        elif count == self.LINES:
+            self.say(f"Web request rejected: {reason}; further lines suppressed for up to {self.WINDOW}s")
+
+
+MAX_CONNECTIONS = 16
+REQUEST_SECONDS = 15
+
+
+class BoundedServer(http.server.ThreadingHTTPServer):
+    """Reject strangers before allocating a thread; bound connections and total time."""
+    daemon_threads = True
+
+    def __init__(self, address, handler, *, clients, say, rejected=lambda *_: None, limit=MAX_CONNECTIONS, seconds=REQUEST_SECONDS, clock=time.monotonic):
+        self.clients, self.say, self.seconds, self.clock = clients, say, seconds, clock
+        self.rejected = rejected
+        self.slots = threading.BoundedSemaphore(limit)
+        self.deadlines = {}
+        self.deadline_lock = threading.Lock()
+        super().__init__(address, handler)
+
+    def verify_request(self, request, client_address):
+        if ipaddress.ip_address(client_address[0]) in self.clients:
+            return True
+        self.rejected("address not in allowed_clients", client_address[0])
+        return False
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.rejected("connection limit reached", client_address[0])
+            self.shutdown_request(request)
+            return
+        with self.deadline_lock:
+            self.deadlines[request] = self.clock() + self.seconds
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.release(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.release(request)
+
+    def release(self, request):
+        with self.deadline_lock:
+            known = self.deadlines.pop(request, None) is not None
+        if known:
+            self.slots.release()
+
+    def service_actions(self):
+        # Runs in the accept loop. Socket timeouts restart on every byte; this
+        # deadline does not. Shutdown makes the handler thread see end-of-file.
+        with self.deadline_lock:
+            expired = [request for request, deadline in self.deadlines.items() if self.clock() >= deadline]
+        for request in expired:
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def handle_error(self, request, client_address):
+        error = sys.exc_info()[1]
+        if not isinstance(error, (OSError, ValueError)):
+            self.say(f"Web request failed internally: {type(error).__name__}")
+
+
 def event_text(payload):
     """Render only fixed event text; never forward raw logs or arbitrary fields."""
     kind = payload.get("kind")
@@ -87,6 +180,17 @@ def event_text(payload):
         "health_alert": ("Health alert", "warning"),
         "health_recovered": ("Health recovered", "success"),
         "shutdown_failed": ("Shutdown incomplete", "error"),
+        "restart_failed": ("Restart unfinished; maps may still be offline", "error"),
+        "maintenance_countdown": ("Forced maintenance countdown started", "warning"),
+        "maintenance_cancelled": ("Forced maintenance cancelled", "warning"),
+        "maintenance_failed": ("Forced maintenance failed or refused", "error"),
+        "maintenance_completed": ("Forced maintenance completed", "success"),
+        "schedule_claimed": ("Scheduled action due", "info"),
+        "schedule_deferred": ("Scheduled action waiting: players present or unknown", "warning"),
+        "schedule_countdown": ("Scheduled maintenance countdown started", "warning"),
+        "schedule_skipped": ("Scheduled action skipped", "warning"),
+        "schedule_failed": ("Scheduled action failed or refused", "error"),
+        "schedule_completed": ("Scheduled action completed", "success"),
     }
     return messages.get(kind)
 
@@ -102,7 +206,9 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
+        self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
+        self.rejected = RejectionLog(ctl.say)
 
     def note(self, message, level="info", targets=()):
         with self.lock:
@@ -146,13 +252,19 @@ class WebConsole:
                                  "health": rec.get("status", "unknown") if fresh else "unknown",
                                  "last_save": dt.datetime.fromtimestamp(verified, dt.timezone.utc).isoformat() if verified is not None else None})
                 self.cached_maps = rows
+                self.cached_flags = {"stop_protected": self.stop_protected(),
+                                     "health_enabled": bool(health.get("enabled", False))}
         finally:
             if available:
                 self.ctl.lock.release()
         with self.lock:
             busy = not available or bool(self.job and self.job["state"] == "running")
-            return {"maps": list(self.cached_maps), "live": bool(live), "busy": busy or self.closing,
+            return {"maps": list(self.cached_maps), **self.cached_flags, "live": bool(live), "busy": busy or self.closing,
                     "job": dict(self.job) if self.job else None, "events": list(self.events), "csrf": self.csrf}
+
+    def stop_protected(self):
+        """Web Stop promises player checks, so it must never run without them."""
+        return player_settings(self.ctl.config)["enabled"]
 
     def roster(self, target):
         if not isinstance(target, str) or (target != "all" and target not in self.ctl.servers):
@@ -168,6 +280,8 @@ class WebConsole:
         try:
             if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
                 raise ValueError("Controller is read-only or maintenance is pending")
+            if not self.stop_protected():
+                raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
             phrase = "STOP " + ("ALL" if target == "all" else target)
             token = secrets.token_urlsafe(24)
@@ -187,6 +301,8 @@ class WebConsole:
         try:
             if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
                 raise ValueError("Controller is read-only or maintenance is pending")
+            if action == "stop" and not self.stop_protected():
+                raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
             with self.lock:
                 if self.closing or self.job and self.job["state"] == "running":
@@ -214,11 +330,13 @@ class WebConsole:
             with self.lock:
                 if self.closing:
                     return
-            if not self.ctl.enabled or self.ctl.manual_maintenance_pending or self.roster(target) != roster:
+            if (not self.ctl.enabled or self.ctl.manual_maintenance_pending or self.roster(target) != roster
+                    or (action == "stop" and not self.stop_protected())):
                 self.note("Action refused: configuration changed", "warning")
                 return
             names = [name for name, _ in roster]
             self.note(f"{action.capitalize()} requested", targets=names)
+            self.ctl.say(f"Web console: {action} requested for {', '.join(names)}")
             if action == "save" and target == "all":
                 # Offline worlds are already stopped; do not make a cluster save
                 # fail solely because a map is intentionally offline.
@@ -231,7 +349,7 @@ class WebConsole:
                     self.note("No running maps to save", "info")
                     ok = True
                     return
-            ok = self.ctl.run(action, names)  # all existing fail-closed gates apply
+            ok = self.ctl.run(action, names, source="web")  # all existing fail-closed gates apply
             if ok and action == "start" and target == "all":
                 self.guard.unlink(missing_ok=True)
         except Exception:
@@ -271,12 +389,15 @@ class WebConsole:
                 self.wfile.write(raw)
 
             def authorized(self):
-                if (ipaddress.ip_address(self.client_address[0]) not in console.settings["clients"]
-                        or self.headers.get_all("Host") != [console.settings["host"]]):
+                # The client address was already checked before this thread existed.
+                if self.headers.get_all("Host") != [console.settings["host"]]:
+                    console.rejected("Host header does not match origin", self.client_address[0])
                     self.send(403, {"error": "Forbidden"})
                     return False
                 auth = self.headers.get_all("Authorization")
                 if (not auth or len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), console.settings["authorization"].encode())):
+                    if auth:  # browsers always probe once without credentials
+                        console.rejected("invalid credentials", self.client_address[0])
                     self.send(401, {"error": "Authentication required"}, authenticate=True)
                     return False
                 return True
@@ -298,6 +419,7 @@ class WebConsole:
                     return
                 if (self.headers.get_all("Origin") != [console.settings["origin"]]
                         or self.headers.get_all("X-CSRF-Token") != [console.csrf]):
+                    console.rejected("origin or CSRF check failed", self.client_address[0])
                     self.send(403, {"error": "Origin or CSRF check failed"})
                     return
                 try:
@@ -321,8 +443,8 @@ class WebConsole:
                     # Do not echo malformed JSON or caller-supplied values.
                     self.send(409, {"error": str(exc) if type(exc) is ValueError and not isinstance(exc, json.JSONDecodeError) else "Invalid request"})
 
-        self.httpd = http.server.ThreadingHTTPServer((self.settings["bind"], self.settings["port"]), Handler)
-        self.httpd.daemon_threads = True
+        self.httpd = BoundedServer((self.settings["bind"], self.settings["port"]), Handler,
+                                   clients=self.settings["clients"], say=self.ctl.say, rejected=self.rejected)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.note("Web console ready", "success")
 

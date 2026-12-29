@@ -6,6 +6,8 @@ import gzip
 import hashlib
 import io
 import json
+import re
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -69,15 +71,35 @@ def build():
     }
 
 
+def normalized(egg):
+    """Decode embedded modules: compressed bytes vary by zlib version, contents must not."""
+    def decode(match):
+        return gzip.decompress(base64.b64decode(match[1], validate=True)).decode("utf-8")
+
+    result = json.loads(json.dumps(egg))
+    installation = result["scripts"]["installation"]
+    installation["script"] = re.sub(r"(?<=<<'B64'\n)([A-Za-z0-9+/=]+)(?=\nB64\n)", decode, installation["script"])
+    return result
+
+
+def in_sync(egg):
+    try:
+        return normalized(json.loads(DEST.read_text(encoding="utf-8"))) == normalized(egg)
+    except (OSError, ValueError, KeyError, TypeError, EOFError, zlib.error):
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     egg = build()
     if args.check:
-        if json.loads(DEST.read_text(encoding="utf-8")) != egg:
+        if not in_sync(egg):
             raise SystemExit("Generated egg is out of sync. Run build_egg.py.")
         print("Egg matches source and example config.")
+    elif in_sync(egg):
+        print("Egg already matches source; not rewritten.")
     else:
         DEST.write_text(json.dumps(egg, indent=4) + "\n", encoding="utf-8")
         print(DEST)

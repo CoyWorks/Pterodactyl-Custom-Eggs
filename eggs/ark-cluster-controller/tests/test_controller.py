@@ -61,6 +61,73 @@ class ControllerTests(unittest.TestCase):
         )
         self.names = list(self.config["servers"])
 
+    def test_controller_survives_missing_web_modules(self):
+        with patch.dict("sys.modules", {"ark_web": None}):
+            self.assertIsNone(module.optional_web(self.controller, None, None))
+        self.assertTrue(any("Web interface unavailable" in line for line in self.logs))
+
+    def test_operation_events_name_their_source(self):
+        events = []
+        self.controller.event_sink = events.append
+        self.controller.run_target("start", "all")
+        self.controller.run_target("start", "all", source="autostart")
+        self.controller.run("start", self.names, source="web")
+        self.assertEqual([e["source"] for e in events if e["kind"] == "operation_completed"],
+                         ["console", "autostart", "web"])
+
+    def flaky_start(self, failures, *, accept=False):
+        """Fail the first N start requests, optionally after the panel applied them."""
+        power, left = self.api.power, [failures]
+        def patched(sid, signal):
+            if signal == "start" and sid == "01234567" and left[0]:
+                left[0] -= 1
+                if accept:
+                    power(sid, signal)
+                raise RuntimeError("API HTTP 502: power")
+            power(sid, signal)
+        self.api.power = patched
+
+    def test_transient_start_error_is_retried(self):
+        self.flaky_start(1)
+        self.assertTrue(self.controller.run("restart", self.names))
+        self.assertEqual(set(self.api.states.values()), {"starting"})
+        self.assertEqual({v[0] for v in self.controller.intent_snapshot()[1].values()}, {"online"})
+
+    def test_accepted_start_with_lost_response_is_not_sent_twice(self):
+        self.flaky_start(1, accept=True)
+        self.assertTrue(self.controller.run("restart", ["island"]))
+        self.assertEqual([e[0] for e in self.api.events].count("start"), 1)
+
+    def test_persistent_start_failure_reports_and_alerts(self):
+        self.flaky_start(99)
+        events = []
+        self.controller.event_sink = events.append
+        self.assertFalse(self.controller.run("restart", self.names))
+        failed = [e for e in events if e["kind"] == "restart_failed"]
+        self.assertEqual([e["maps"] for e in failed], [["island"]])
+        self.assertEqual(self.api.states["89abcdef"], "starting")
+        self.assertEqual(self.controller.intent_snapshot()[1]["01234567"][0], "online")
+
+        clock, alerts = [0], []
+        self.controller.config["health"] = {"enabled": True}
+        self.api.resources = lambda sid, *, timeout=15: {"current_state": self.api.states[sid], "resources": {}}
+        monitor = module.HealthMonitor(self.controller, clock=lambda: clock[0], event=alerts.append)
+        for _ in range(20):
+            clock[0] += 700
+            monitor.poll_once()
+        self.assertIn(("health_alert", "island", "unexpected-offline"),
+                      [(e["kind"], e["map"], e["status"]) for e in alerts])
+
+    def test_failed_coordinated_backup_reports_and_never_starts(self):
+        self.config["backup"] = {"enabled": True, "coordinated_restart": True}
+        events = []
+        self.controller.event_sink = events.append
+        with patch.object(self.controller.backup, "snapshot", return_value=False):
+            self.assertFalse(self.controller.run("restart", self.names))
+        self.assertNotIn("start", [e[0] for e in self.api.events])
+        self.assertEqual([e["maps"] for e in events if e["kind"] == "restart_failed"], [self.names])
+        self.assertEqual({v[0] for v in self.controller.intent_snapshot()[1].values()}, {"online"})
+
     def test_stop_saves_all_before_wait_and_stop(self):
         self.assertTrue(self.controller.run("stop", self.names))
         events = self.api.events
