@@ -18,7 +18,10 @@ import threading
 import time
 import urllib.parse
 
+from ark_maintenance import player_settings
 from ark_web_assets import HTML, CSS, JS
+
+STOP_UNPROTECTED = "Stop unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
 
 
 def load_settings(root):
@@ -102,6 +105,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
+        self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
 
     def note(self, message, level="info", targets=()):
@@ -146,13 +150,19 @@ class WebConsole:
                                  "health": rec.get("status", "unknown") if fresh else "unknown",
                                  "last_save": dt.datetime.fromtimestamp(verified, dt.timezone.utc).isoformat() if verified is not None else None})
                 self.cached_maps = rows
+                self.cached_flags = {"stop_protected": self.stop_protected(),
+                                     "health_enabled": bool(health.get("enabled", False))}
         finally:
             if available:
                 self.ctl.lock.release()
         with self.lock:
             busy = not available or bool(self.job and self.job["state"] == "running")
-            return {"maps": list(self.cached_maps), "live": bool(live), "busy": busy or self.closing,
+            return {"maps": list(self.cached_maps), **self.cached_flags, "live": bool(live), "busy": busy or self.closing,
                     "job": dict(self.job) if self.job else None, "events": list(self.events), "csrf": self.csrf}
+
+    def stop_protected(self):
+        """Web Stop promises player checks, so it must never run without them."""
+        return player_settings(self.ctl.config)["enabled"]
 
     def roster(self, target):
         if not isinstance(target, str) or (target != "all" and target not in self.ctl.servers):
@@ -168,6 +178,8 @@ class WebConsole:
         try:
             if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
                 raise ValueError("Controller is read-only or maintenance is pending")
+            if not self.stop_protected():
+                raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
             phrase = "STOP " + ("ALL" if target == "all" else target)
             token = secrets.token_urlsafe(24)
@@ -187,6 +199,8 @@ class WebConsole:
         try:
             if not self.ctl.enabled or self.ctl.manual_maintenance_pending:
                 raise ValueError("Controller is read-only or maintenance is pending")
+            if action == "stop" and not self.stop_protected():
+                raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
             with self.lock:
                 if self.closing or self.job and self.job["state"] == "running":
@@ -214,7 +228,8 @@ class WebConsole:
             with self.lock:
                 if self.closing:
                     return
-            if not self.ctl.enabled or self.ctl.manual_maintenance_pending or self.roster(target) != roster:
+            if (not self.ctl.enabled or self.ctl.manual_maintenance_pending or self.roster(target) != roster
+                    or (action == "stop" and not self.stop_protected())):
                 self.note("Action refused: configuration changed", "warning")
                 return
             names = [name for name, _ in roster]

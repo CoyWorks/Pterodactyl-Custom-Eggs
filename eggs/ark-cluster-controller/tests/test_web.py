@@ -25,7 +25,7 @@ class WebTests(unittest.TestCase):
         self.t = 0
         specs = {"island": {"id": "one"}, "fjordur": {"id": "two"}}
         self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False,
-                                   servers=specs, config={}, clock=lambda: 0,
+                                   servers=specs, config={"players": {"enabled": True}}, clock=lambda: 0,
                                    intent_snapshot=lambda: (0, {}),
                                    save_verifier=SimpleNamespace(lock=threading.Lock(), records={}),
                                    selected=lambda target: list(specs) if target == "all" else [target],
@@ -51,6 +51,24 @@ class WebTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.web.submit("stop", "all", c["token"], c["phrase"])
         self.assertEqual(self.calls, [("stop", ["island", "fjordur"])])
+
+    def test_stop_refused_without_player_awareness(self):
+        c = self.web.prepare_stop("all")
+        self.assertTrue(self.web.snapshot()["stop_protected"])
+        self.ctl.config = {}  # player awareness defaults to disabled
+        self.assertFalse(self.web.snapshot()["stop_protected"])
+        with self.assertRaisesRegex(ValueError, "player awareness is disabled"):
+            self.web.prepare_stop("all")
+        with self.assertRaisesRegex(ValueError, "player awareness is disabled"):
+            self.web.submit("stop", "all", c["token"], c["phrase"])
+        # Disabled between acceptance and execution.
+        self.web.job = {"id": "x", "action": "stop", "target": "all", "state": "running"}
+        self.web.execute("x", "stop", "all", self.web.roster("all"))
+        self.assertEqual(self.web.job["state"], "failed")
+        self.assertFalse(self.calls)
+        self.web.submit("save", "all")
+        self.wait()
+        self.assertEqual(self.calls, [("save", ["island"])])
 
     def test_expired_and_changed_roster(self):
         c = self.web.prepare_stop("all")
