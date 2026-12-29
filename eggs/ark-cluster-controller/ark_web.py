@@ -14,6 +14,8 @@ import os
 import pathlib
 import re
 import secrets
+import socket
+import sys
 import threading
 import time
 import urllib.parse
@@ -66,6 +68,65 @@ def load_settings(root):
         raise ValueError("webui.key must contain 64 lowercase random hex characters")
     return {"bind": str(bind), "port": port, "origin": origin, "host": url.netloc,
             "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
+
+
+MAX_CONNECTIONS = 16
+REQUEST_SECONDS = 15
+
+
+class BoundedServer(http.server.ThreadingHTTPServer):
+    """Reject strangers before allocating a thread; bound connections and total time."""
+    daemon_threads = True
+
+    def __init__(self, address, handler, *, clients, say, limit=MAX_CONNECTIONS, seconds=REQUEST_SECONDS, clock=time.monotonic):
+        self.clients, self.say, self.seconds, self.clock = clients, say, seconds, clock
+        self.slots = threading.BoundedSemaphore(limit)
+        self.deadlines = {}
+        self.deadline_lock = threading.Lock()
+        super().__init__(address, handler)
+
+    def verify_request(self, request, client_address):
+        return ipaddress.ip_address(client_address[0]) in self.clients
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        with self.deadline_lock:
+            self.deadlines[request] = self.clock() + self.seconds
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.release(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.release(request)
+
+    def release(self, request):
+        with self.deadline_lock:
+            known = self.deadlines.pop(request, None) is not None
+        if known:
+            self.slots.release()
+
+    def service_actions(self):
+        # Runs in the accept loop. Socket timeouts restart on every byte; this
+        # deadline does not. Shutdown makes the handler thread see end-of-file.
+        with self.deadline_lock:
+            expired = [request for request, deadline in self.deadlines.items() if self.clock() >= deadline]
+        for request in expired:
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def handle_error(self, request, client_address):
+        error = sys.exc_info()[1]
+        if not isinstance(error, (OSError, ValueError)):
+            self.say(f"Web request failed internally: {type(error).__name__}")
 
 
 def event_text(payload):
@@ -286,8 +347,8 @@ class WebConsole:
                 self.wfile.write(raw)
 
             def authorized(self):
-                if (ipaddress.ip_address(self.client_address[0]) not in console.settings["clients"]
-                        or self.headers.get_all("Host") != [console.settings["host"]]):
+                # The client address was already checked before this thread existed.
+                if self.headers.get_all("Host") != [console.settings["host"]]:
                     self.send(403, {"error": "Forbidden"})
                     return False
                 auth = self.headers.get_all("Authorization")
@@ -336,8 +397,8 @@ class WebConsole:
                     # Do not echo malformed JSON or caller-supplied values.
                     self.send(409, {"error": str(exc) if type(exc) is ValueError and not isinstance(exc, json.JSONDecodeError) else "Invalid request"})
 
-        self.httpd = http.server.ThreadingHTTPServer((self.settings["bind"], self.settings["port"]), Handler)
-        self.httpd.daemon_threads = True
+        self.httpd = BoundedServer((self.settings["bind"], self.settings["port"]), Handler,
+                                   clients=self.settings["clients"], say=self.ctl.say)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.note("Web console ready", "success")
 

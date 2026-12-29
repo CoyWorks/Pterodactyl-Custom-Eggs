@@ -1,10 +1,12 @@
 import gzip
 import base64
 import http.client
+import http.server
 import ipaddress
 import json
 import pathlib
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -12,7 +14,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ark_web import WebConsole, event_text, load_settings
+from ark_web import BoundedServer, WebConsole, event_text, load_settings
 import build_egg
 from build_egg import build, HERE
 
@@ -22,6 +24,7 @@ class WebTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.calls = []
+        self.said = []
         self.t = 0
         specs = {"island": {"id": "one"}, "fjordur": {"id": "two"}}
         self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False,
@@ -30,6 +33,7 @@ class WebTests(unittest.TestCase):
                                    save_verifier=SimpleNamespace(lock=threading.Lock(), records={}),
                                    selected=lambda target: list(specs) if target == "all" else [target],
                                    sid=lambda name: specs[name]["id"], state=lambda name: "running" if name == "island" else "offline",
+                                   say=lambda message: self.said.append(message),
                                    run=lambda action, names: self.calls.append((action, names)) or True)
         monitor = SimpleNamespace(lock=threading.Lock(), records={})
         self.web = WebConsole(self.ctl, monitor, pathlib.Path(self.tmp.name) / "guard", {}, clock=lambda: self.t)
@@ -128,6 +132,68 @@ class WebTests(unittest.TestCase):
         self.assertEqual(request("POST", "/api/action", {**post, "Origin": "https://evil"}, msg)[0], 403)
         self.assertEqual(request("POST", "/api/action", {**post, "Origin": "https://localhost"}, msg)[0], 409)
         self.assertFalse(self.calls)
+
+    def bounded(self, clients, **options):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.send_response(204)
+                self.end_headers()
+
+        server = BoundedServer(("127.0.0.1", 0), Handler, clients=clients, say=self.said.append, **options)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def connect(self, server):
+        sock = socket.create_connection(server.server_address, timeout=3)
+        self.addCleanup(sock.close)
+        return sock
+
+    def eventually(self, check):
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            if check():
+                return
+            time.sleep(.01)
+        self.fail("Condition not reached")
+
+    def closed(self, sock):
+        try:
+            return sock.recv(1) == b""
+        except ConnectionError:
+            return True
+
+    def test_unlisted_client_never_gets_a_thread(self):
+        server = self.bounded({ipaddress.IPv4Address("10.0.0.1")})
+        with patch.object(server, "process_request") as process:
+            self.assertTrue(self.closed(self.connect(server)))
+        process.assert_not_called()
+
+    def test_connection_limit_and_total_deadline(self):
+        now = [0]
+        server = self.bounded({ipaddress.IPv4Address("127.0.0.1")}, limit=2, seconds=15, clock=lambda: now[0])
+        slow = [self.connect(server) for _ in range(2)]
+        self.eventually(lambda: len(server.deadlines) == 2)
+        self.assertTrue(self.closed(self.connect(server)))  # third connection refused
+        now[0] = 14
+        for sock in slow:
+            sock.sendall(b"G")  # progress must not extend the deadline
+        time.sleep(.1)
+        self.assertEqual(len(server.deadlines), 2)
+        now[0] = 15
+        self.eventually(lambda: not server.deadlines)
+        for sock in slow:
+            self.assertTrue(self.closed(sock))
+        sock = self.connect(server)
+        sock.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        self.assertIn(b"204", sock.recv(100))
+        self.eventually(lambda: not server.deadlines)
+        self.assertFalse(self.said)
 
     def test_egg_payloads(self):
         script = build()["scripts"]["installation"]["script"]
