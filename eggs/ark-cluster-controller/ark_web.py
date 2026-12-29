@@ -70,6 +70,30 @@ def load_settings(root):
             "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
 
 
+class RejectionLog:
+    """Bounded audit lines: fixed reasons and the peer address, never request contents."""
+    LINES, WINDOW = 5, 60
+
+    def __init__(self, say, *, clock=time.monotonic):
+        self.say, self.clock = say, clock
+        self.lock = threading.Lock()
+        self.windows = {}
+
+    def __call__(self, reason, address):
+        with self.lock:
+            now = self.clock()
+            started, count = self.windows.get(reason, (now, 0))
+            suppressed = 0
+            if now - started >= self.WINDOW:
+                suppressed, started, count = max(0, count - self.LINES), now, 0
+            self.windows[reason] = (started, count + 1)
+        if count < self.LINES:
+            extra = f" ({suppressed} similar rejections suppressed earlier)" if suppressed else ""
+            self.say(f"Web request rejected: {reason}; client {address}{extra}")
+        elif count == self.LINES:
+            self.say(f"Web request rejected: {reason}; further lines suppressed for up to {self.WINDOW}s")
+
+
 MAX_CONNECTIONS = 16
 REQUEST_SECONDS = 15
 
@@ -78,18 +102,23 @@ class BoundedServer(http.server.ThreadingHTTPServer):
     """Reject strangers before allocating a thread; bound connections and total time."""
     daemon_threads = True
 
-    def __init__(self, address, handler, *, clients, say, limit=MAX_CONNECTIONS, seconds=REQUEST_SECONDS, clock=time.monotonic):
+    def __init__(self, address, handler, *, clients, say, rejected=lambda *_: None, limit=MAX_CONNECTIONS, seconds=REQUEST_SECONDS, clock=time.monotonic):
         self.clients, self.say, self.seconds, self.clock = clients, say, seconds, clock
+        self.rejected = rejected
         self.slots = threading.BoundedSemaphore(limit)
         self.deadlines = {}
         self.deadline_lock = threading.Lock()
         super().__init__(address, handler)
 
     def verify_request(self, request, client_address):
-        return ipaddress.ip_address(client_address[0]) in self.clients
+        if ipaddress.ip_address(client_address[0]) in self.clients:
+            return True
+        self.rejected("address not in allowed_clients", client_address[0])
+        return False
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
+            self.rejected("connection limit reached", client_address[0])
             self.shutdown_request(request)
             return
         with self.deadline_lock:
@@ -168,6 +197,7 @@ class WebConsole:
         self.cached_maps = []
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
+        self.rejected = RejectionLog(ctl.say)
 
     def note(self, message, level="info", targets=()):
         with self.lock:
@@ -295,6 +325,7 @@ class WebConsole:
                 return
             names = [name for name, _ in roster]
             self.note(f"{action.capitalize()} requested", targets=names)
+            self.ctl.say(f"Web console: {action} requested for {', '.join(names)}")
             if action == "save" and target == "all":
                 # Offline worlds are already stopped; do not make a cluster save
                 # fail solely because a map is intentionally offline.
@@ -307,7 +338,7 @@ class WebConsole:
                     self.note("No running maps to save", "info")
                     ok = True
                     return
-            ok = self.ctl.run(action, names)  # all existing fail-closed gates apply
+            ok = self.ctl.run(action, names, source="web")  # all existing fail-closed gates apply
             if ok and action == "start" and target == "all":
                 self.guard.unlink(missing_ok=True)
         except Exception:
@@ -349,10 +380,13 @@ class WebConsole:
             def authorized(self):
                 # The client address was already checked before this thread existed.
                 if self.headers.get_all("Host") != [console.settings["host"]]:
+                    console.rejected("Host header does not match origin", self.client_address[0])
                     self.send(403, {"error": "Forbidden"})
                     return False
                 auth = self.headers.get_all("Authorization")
                 if (not auth or len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), console.settings["authorization"].encode())):
+                    if auth:  # browsers always probe once without credentials
+                        console.rejected("invalid credentials", self.client_address[0])
                     self.send(401, {"error": "Authentication required"}, authenticate=True)
                     return False
                 return True
@@ -374,6 +408,7 @@ class WebConsole:
                     return
                 if (self.headers.get_all("Origin") != [console.settings["origin"]]
                         or self.headers.get_all("X-CSRF-Token") != [console.csrf]):
+                    console.rejected("origin or CSRF check failed", self.client_address[0])
                     self.send(403, {"error": "Origin or CSRF check failed"})
                     return
                 try:
@@ -398,7 +433,7 @@ class WebConsole:
                     self.send(409, {"error": str(exc) if type(exc) is ValueError and not isinstance(exc, json.JSONDecodeError) else "Invalid request"})
 
         self.httpd = BoundedServer((self.settings["bind"], self.settings["port"]), Handler,
-                                   clients=self.settings["clients"], say=self.ctl.say)
+                                   clients=self.settings["clients"], say=self.ctl.say, rejected=self.rejected)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.note("Web console ready", "success")
 

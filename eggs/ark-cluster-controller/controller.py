@@ -511,7 +511,7 @@ class Controller:
             raise ValueError("Unknown map or group")
         return [name for name in names if include_disabled or self.servers[name].get("enabled", True)]
 
-    def run_target(self, cmd, target, *, force_players=False):
+    def run_target(self, cmd, target, *, force_players=False, source="console"):
         # Resolve the roster and execute under the same lock. No config edits
         # can race the operation, including future scheduler invocations.
         with self.lock:
@@ -519,30 +519,31 @@ class Controller:
             if not names:
                 self.say("No eligible maps selected.")
                 return False
-            return self.run(cmd, names, force_players=force_players)
+            return self.run(cmd, names, force_players=force_players, source=source)
 
-    def run(self, cmd, names, *, force_players=False):
+    def run(self, cmd, names, *, force_players=False, source="console"):
+        """Source is a fixed audit label: console, web, scheduler or autostart."""
         with self.lock:
             names = list(names)
             if cmd != "status" and self.manual_maintenance_pending:
                 self.say("Action blocked: delayed maintenance pending; use maintenance cancel first.")
                 ok = False
             else:
-                ok = self._run(cmd, names, force_players=force_players)
+                ok = self._run(cmd, names, force_players=force_players, source=source)
             if cmd != "status":
-                self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names,
+                self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names, source=source,
                           reason=f"{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
             return ok
 
-    def restart_failed(self, names, reason):
+    def restart_failed(self, names, reason, source):
         """Restart intent is online; health must not hide an unfinished restart."""
         if not names:
             return
         for name in names:
             self.record_intent(name, "online")
-        self.emit("restart_failed", maps=names, reason=reason)
+        self.emit("restart_failed", maps=names, reason=reason, source=source)
 
-    def _run(self, cmd, names, *, force_players=False):
+    def _run(self, cmd, names, *, force_players=False, source="console"):
         if not names or any(name not in self.servers for name in names):
             raise ValueError("Unknown or empty server selection")
         if cmd == "status":
@@ -572,18 +573,18 @@ class Controller:
                 affected = [name for name in names if after.get(self.sid(name)) != before.get(self.sid(name))
                             and after.get(self.sid(name), (None,))[0] == "offline"]
                 self.say("RESTART ABORTED: pre-save or shutdown failed. No start signals sent; check maps that may be offline or stopping.")
-                self.restart_failed(affected, "shutdown attempted; maps may remain offline or stopping; manual recovery required")
+                self.restart_failed(affected, "shutdown attempted; maps may remain offline or stopping; manual recovery required", source)
                 return False
             if settings["coordinated_restart"]:
                 if not self.backup.snapshot(roster, mode="coordinated", include_cluster=True):
                     self.say("RESTART ABORTED: coordinated offline backup failed. Maps remain offline.")
-                    self.restart_failed(names, "coordinated backup failed; maps remain offline; manual recovery required")
+                    self.restart_failed(names, "coordinated backup failed; maps remain offline; manual recovery required", source)
                     return False
             ok, started = self.parallel(self.start_one, names)
             if not ok:
                 self.say("RESTART INCOMPLETE: start failed for one or more maps; check maps that may be offline.")
                 self.restart_failed([name for name in names if name not in started],
-                                    "start failed; maps may remain offline; manual recovery required")
+                                    "start failed; maps may remain offline; manual recovery required", source)
             return ok
         if cmd == "backup":
             settings = backup_settings(self.config)
@@ -1139,7 +1140,7 @@ def main():
         if guard.exists():
             ctl.say("AUTOSTART BLOCKED: previous shutdown was incomplete. Review status and explicitly run start all.")
         elif ctl.selected("all"):
-            ctl.run_target("start", "all")
+            ctl.run_target("start", "all", source="autostart")
 
     notifier.start()
     monitor.start()

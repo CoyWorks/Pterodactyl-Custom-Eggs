@@ -518,7 +518,7 @@ class Scheduler:
         if self.failed or self.stop_event.is_set():
             return
         try:
-            ok = self.ctl.run(item["action"], names, force_players=forced)
+            ok = self.ctl.run(item["action"], names, force_players=forced, source="scheduler")
         except Exception:
             ok = False
         finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")

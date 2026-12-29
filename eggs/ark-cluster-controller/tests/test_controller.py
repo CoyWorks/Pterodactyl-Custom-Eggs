@@ -66,6 +66,15 @@ class ControllerTests(unittest.TestCase):
             self.assertIsNone(module.optional_web(self.controller, None, None))
         self.assertTrue(any("Web interface unavailable" in line for line in self.logs))
 
+    def test_operation_events_name_their_source(self):
+        events = []
+        self.controller.event_sink = events.append
+        self.controller.run_target("start", "all")
+        self.controller.run_target("start", "all", source="autostart")
+        self.controller.run("start", self.names, source="web")
+        self.assertEqual([e["source"] for e in events if e["kind"] == "operation_completed"],
+                         ["console", "autostart", "web"])
+
     def flaky_start(self, failures, *, accept=False):
         """Fail the first N start requests, optionally after the panel applied them."""
         power, left = self.api.power, [failures]

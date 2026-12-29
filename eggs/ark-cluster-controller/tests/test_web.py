@@ -14,7 +14,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ark_web import BoundedServer, WebConsole, event_text, load_settings
+from ark_web import BoundedServer, RejectionLog, WebConsole, event_text, load_settings
 import build_egg
 from build_egg import build, HERE
 
@@ -25,6 +25,7 @@ class WebTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.calls = []
         self.said = []
+        self.sources = []
         self.t = 0
         specs = {"island": {"id": "one"}, "fjordur": {"id": "two"}}
         self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False,
@@ -34,7 +35,7 @@ class WebTests(unittest.TestCase):
                                    selected=lambda target: list(specs) if target == "all" else [target],
                                    sid=lambda name: specs[name]["id"], state=lambda name: "running" if name == "island" else "offline",
                                    say=lambda message: self.said.append(message),
-                                   run=lambda action, names: self.calls.append((action, names)) or True)
+                                   run=lambda action, names, *, source: self.sources.append(source) or self.calls.append((action, names)) or True)
         monitor = SimpleNamespace(lock=threading.Lock(), records={})
         self.web = WebConsole(self.ctl, monitor, pathlib.Path(self.tmp.name) / "guard", {}, clock=lambda: self.t)
 
@@ -55,6 +56,8 @@ class WebTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.web.submit("stop", "all", c["token"], c["phrase"])
         self.assertEqual(self.calls, [("stop", ["island", "fjordur"])])
+        self.assertEqual(self.sources, ["web"])
+        self.assertIn("Web console: stop requested for island, fjordur", self.said)
 
     def test_stop_refused_without_player_awareness(self):
         c = self.web.prepare_stop("all")
@@ -123,7 +126,11 @@ class WebTests(unittest.TestCase):
                 conn.close()
         auth = {"Host": "localhost", "Authorization": "Basic test"}
         self.assertEqual(request("GET", "/api/state", {"Host": "localhost"})[0], 401)
+        self.assertEqual(self.said, [])  # normal browser probe is not a failed login
+        self.assertEqual(request("GET", "/api/state", {**auth, "Authorization": "Basic SECRET"})[0], 401)
         self.assertEqual(request("GET", "/api/state", {**auth, "Host": "evil"})[0], 403)
+        self.assertEqual(self.said, ["Web request rejected: invalid credentials; client 127.0.0.1",
+                                     "Web request rejected: Host header does not match origin; client 127.0.0.1"])
         status, body = request("GET", "/api/state", auth)
         self.assertEqual(status, 200)
         csrf = json.loads(body)["csrf"]
@@ -132,6 +139,18 @@ class WebTests(unittest.TestCase):
         self.assertEqual(request("POST", "/api/action", {**post, "Origin": "https://evil"}, msg)[0], 403)
         self.assertEqual(request("POST", "/api/action", {**post, "Origin": "https://localhost"}, msg)[0], 409)
         self.assertFalse(self.calls)
+
+    def test_rejection_log_is_bounded(self):
+        now = [0]
+        log = RejectionLog(self.said.append, clock=lambda: now[0])
+        for _ in range(100):
+            log("invalid credentials", "10.0.0.1")
+        self.assertEqual(len(self.said), 6)
+        log("connection limit reached", "10.0.0.2")
+        self.assertEqual(len(self.said), 7)
+        now[0] = 60
+        log("invalid credentials", "10.0.0.1")
+        self.assertIn("95 similar rejections suppressed", self.said[-1])
 
     def bounded(self, clients, **options):
         class Handler(http.server.BaseHTTPRequestHandler):

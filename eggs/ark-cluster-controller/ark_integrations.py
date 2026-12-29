@@ -269,7 +269,7 @@ class DiscordNotifier:
         kind = str(event.get("kind", "event"))[:80]
         severity = event_severity(kind)
         parts = [severity.upper(), kind.replace("_", " ")]
-        for field in ("map", "maps", "schedule", "maintenance_id", "action", "status", "reason", "seconds", "broadcast_ok", "mode", "archive", "at"):
+        for field in ("map", "maps", "schedule", "maintenance_id", "action", "source", "status", "reason", "seconds", "broadcast_ok", "mode", "archive", "at"):
             if field in event:
                 value = event[field]
                 if isinstance(value, list):
@@ -288,7 +288,7 @@ class DiscordNotifier:
                 levels = ("info", "warning", "error")
                 if not test and (levels.index(severity) < levels.index(minimum) or not self.matches(kind, patterns)):
                     continue
-                identity = (name, kind, event.get("map"), tuple(event.get("maps", [])), event.get("schedule"), event.get("status"), event.get("reason"), event.get("seconds"), event.get("action"), event.get("maintenance_id"), event.get("broadcast_ok"))
+                identity = (name, kind, event.get("map"), tuple(event.get("maps", [])), event.get("schedule"), event.get("status"), event.get("reason"), event.get("seconds"), event.get("action"), event.get("source"), event.get("maintenance_id"), event.get("broadcast_ok"))
                 if not test and identity in self.seen:
                     continue
                 try:
