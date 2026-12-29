@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-CONTROLLER_VERSION = "0.5.0-dev"
+CONTROLLER_VERSION = "0.5.0-rc.1"
 USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
 DISCORD_DRAIN_SECONDS = 5
 
