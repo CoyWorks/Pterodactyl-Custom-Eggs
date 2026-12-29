@@ -11,6 +11,7 @@
 - Show restart, maintenance and schedule failures on the dashboard (#41).
 - Exclude `webui.key` and `webui.json` from Git (#37).
 - Write restored worlds through one file descriptor, so a swapped file name cannot redirect a privileged write (#42).
+- Pack the installer modules into one checksum-verified archive, which leaves more room below the Pterodactyl import limit (#42).
 - Compare embedded egg sources by content, independent of the local compression library (#42).
 
 ## 0.4.0 — First production-targeted release
