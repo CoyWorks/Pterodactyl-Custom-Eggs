@@ -4,7 +4,7 @@ The optional dashboard runs inside the existing controller process. It exposes S
 
 ## Local test
 
-Use an isolated test controller first. Web access is disabled unless `webui.json` is created and the controller process starts again. Enable health monitoring in `controller.json`: unknown or stale map state disables the relevant controls.
+Use an isolated test controller first. Web access is disabled unless `webui.json` is created and the controller process starts again. Enable health monitoring in `controller.json`: unknown or stale map state disables the relevant controls. Set `players.enabled` to `true` as well: the dashboard refuses Stop while player awareness is disabled, because it cannot check for connected players.
 
 ```json
 {"enabled": true, "bind": "127.0.0.1", "port": 65004, "origin": "http://127.0.0.1:65004", "allowed_clients": ["127.0.0.1"]}
@@ -14,7 +14,7 @@ Create `webui.key` next to `controller.json` as the controller account (`umask 0
 
 ## LAN access
 
-Use a private HTTPS reverse proxy with an appropriate Pterodactyl allocation, exact private proxy source IP in `allowed_clients`, `bind` matching the container listener (typically `0.0.0.0`), and the exact HTTPS browser origin. Preserve the browser Host header, never expose the upstream plaintext port publicly, and firewall access to trusted LAN/VPN clients. The application rejects other origins, source addresses, hosts and unauthenticated requests. It does not trust forwarded IP headers. Confirm the observed proxy source address with the actual Docker configuration before deployment. Do not send Basic credentials across an untrusted upstream network.
+Use a private HTTPS reverse proxy with an appropriate Pterodactyl allocation, exact private proxy source IP in `allowed_clients`, `bind` matching the container listener (typically `0.0.0.0`), and the exact HTTPS browser origin. Preserve the browser Host header, never expose the upstream plaintext port publicly, and firewall access to trusted LAN/VPN clients. The application rejects other origins, source addresses, hosts and unauthenticated requests. Connections from addresses outside `allowed_clients` are closed without a response. The controller console shows the reason and source address of rejected requests (rate-limited, without credentials or contents), which helps to find the correct proxy address. At most 16 connections are handled at once, each for at most 15 seconds. It does not trust forwarded IP headers. Confirm the observed proxy source address with the actual Docker configuration before deployment. Do not send Basic credentials across an untrusted upstream network.
 
 Stop requires a one-use challenge valid for 60 seconds and a typed confirmation naming the selection. A successful operation can mean that an asynchronous power command was accepted; the map status is independently monitored. The normal Pterodactyl console and scheduler remain available.
 

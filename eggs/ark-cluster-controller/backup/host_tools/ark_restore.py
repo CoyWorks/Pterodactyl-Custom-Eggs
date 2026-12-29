@@ -110,28 +110,28 @@ def restore_world(spec, archive, guard, *, confirm):
     archive_before = stamp(archive)
     original_info = live.lstat()
     fd, filename = tempfile.mkstemp(prefix=".ark-restore-", suffix=".partial", dir=source)
-    os.close(fd)
     temp = pathlib.Path(filename)
+    # The game account can write to this directory. Work through the original
+    # descriptor, so swapping the name can never redirect a privileged write.
     try:
-        with tarfile.open(archive, "r:gz") as tar:
+        with os.fdopen(fd, "w+b") as writer, tarfile.open(archive, "r:gz") as tar:
             members = tar.getmembers()
             if any(m.name in (world + "-wal", world + "-journal") for m in members):
                 raise ValueError("Archive contains world sidecars; world-only rollback unsafe")
             member = tar.getmember(world)
-            with tar.extractfile(member) as reader, temp.open("wb") as writer:
+            with tar.extractfile(member) as reader:
                 shutil.copyfileobj(reader, writer, length=1024 * 1024)
-                writer.flush()
-                os.fsync(writer.fileno())
-            if temp.stat().st_size != member.size:
+            writer.flush()
+            if os.fstat(writer.fileno()).st_size != member.size:
                 raise ValueError("Staged world size mismatch")
+            if os.name == "posix":
+                os.fchown(writer.fileno(), original_info.st_uid, original_info.st_gid)
+                os.fchmod(writer.fileno(), stat.S_IMODE(original_info.st_mode))
+            os.fsync(writer.fileno())
+            staged = os.fstat(writer.fileno())
         if stamp(archive) != archive_before:
             raise ValueError("Archive changed during restore")
         verify(archive, world)
-        if os.name == "posix":
-            os.chown(temp, original_info.st_uid, original_info.st_gid)
-        os.chmod(temp, stat.S_IMODE(original_info.st_mode))
-        with temp.open("r+b") as stream:
-            os.fsync(stream.fileno())
         guard()
         if stamp(live) != previous:
             raise ValueError("Live world changed; refusing replacement")
@@ -146,6 +146,10 @@ def restore_world(spec, archive, guard, *, confirm):
         # expected to change when the link is created.
         if stamp(live)[:5] != previous[:5]:
             raise ValueError("World changed after safety backup; refusing replacement")
+        current = temp.lstat()
+        if (not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns)
+                != (staged.st_dev, staged.st_ino, staged.st_size, staged.st_mtime_ns)):
+            raise ValueError("Staged world was replaced; refusing replacement")
         os.replace(temp, live)
         sync_dir(source)
         return safety
