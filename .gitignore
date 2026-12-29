@@ -23,4 +23,6 @@
 
 **/host_tools/host.json
 /dist/
+/eggs/*/dist/
+/eggs/*/notes.md
 **/panel-read.key
