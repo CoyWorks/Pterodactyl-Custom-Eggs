@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep health alerts active for running maps after `update prepare` when `autostart` is off.
+
 ## 0.5.0-rc.3
 
 - Report a newer controller version in the console, on the dashboard and through Discord. The daily check never installs anything and can be disabled with `update_check`. Add the `update check` command.

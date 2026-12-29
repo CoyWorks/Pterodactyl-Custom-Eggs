@@ -92,11 +92,12 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(module.resume_after_update(self.ctl, self.marker))
         self.assertFalse(self.marker.exists())
 
-    def run_main(self, *commands):
-        (self.root / "controller.json").write_text(json.dumps(CONFIG))
+    def run_main(self, *commands, **config):
+        (self.root / "controller.json").write_text(json.dumps({**CONFIG, **config}))
         original = module.Controller
         def controller(config, api, **options):
-            return original(config, api, rcon=self.api, sleep=lambda _: None, **options)
+            self.started = original(config, api, rcon=self.api, sleep=lambda _: None, **options)
+            return self.started
         output = io.StringIO()
         with (patch.object(module, "ROOT", self.root), patch.object(module, "ApiClient", lambda *_: self.api),
               patch.object(module, "Controller", controller), patch("sys.stdin", io.StringIO("\n".join(commands) + "\n")),
@@ -114,10 +115,22 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(self.marker.exists())
         self.assertFalse((self.root / ".shutdown-incomplete").exists())
         output = self.run_main("update prepare", "update cancel", "status all")
-        self.assertIn("autostart skipped once. Running maps: island", output)
+        self.assertIn("no maps started. Running maps: island", output)
         self.assertEqual(self.api.events, [])
         self.assertEqual(self.api.states, before)
         self.assertFalse(self.marker.exists())
+
+    def test_running_maps_stay_monitored_with_autostart_off(self):
+        self.api.states["89abcdef"] = "offline"
+        self.run_main("update prepare", "shutdown", autostart=False)
+        output = self.run_main("status all", autostart=False)
+        self.assertIn("Running maps: island.", output)
+        self.assertEqual({k: v[0] for k, v in self.started.intent_snapshot()[1].items()}, {"01234567": "online"})
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.api.events, [])
+        output = self.run_main("status all", autostart=False)  # an ordinary start adopts and starts nothing
+        self.assertNotIn("Resumed", output)
+        self.assertEqual(self.api.events, [])
 
     def test_console_broadcast_and_version(self):
         sent = []

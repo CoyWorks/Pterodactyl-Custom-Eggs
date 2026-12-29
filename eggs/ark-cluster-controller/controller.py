@@ -1202,7 +1202,7 @@ def resume_after_update(ctl, marker, *, wall=time.time):
     running = [name for name in names if states.get(name) in ("running", "starting")]
     for name in running:
         ctl.record_intent(name, "online")  # health must still notice a later outage
-    ctl.say(f"Resumed after controller update; autostart skipped once. Running maps: {', '.join(running) or 'none'}.")
+    ctl.say(f"Resumed after controller update; no maps started. Running maps: {', '.join(running) or 'none'}.")
     return True
 
 
@@ -1250,10 +1250,10 @@ def main():
     ctl.say("ARK Cluster Controller ready")
     help_text()
     ctl.run_target("status", "all")
-    if ctl.enabled and config.get("autostart", True):
-        if resume_after_update(ctl, update_marker):
-            pass
-        elif guard.exists():
+    # Adopt running maps after an update even with autostart off, so health monitors them.
+    resumed = ctl.enabled and resume_after_update(ctl, update_marker)
+    if ctl.enabled and not resumed and config.get("autostart", True):
+        if guard.exists():
             ctl.say("AUTOSTART BLOCKED: previous shutdown was incomplete. Review status and explicitly run start all.")
         elif ctl.selected("all"):
             ctl.run_target("start", "all", source="autostart")
