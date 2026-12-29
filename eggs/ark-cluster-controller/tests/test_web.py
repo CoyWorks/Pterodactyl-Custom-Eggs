@@ -25,7 +25,7 @@ class WebTests(unittest.TestCase):
         self.sources = []
         self.t = 0
         specs = {"island": {"id": "one"}, "fjordur": {"id": "two"}}
-        self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False, reserved=lambda: self.ctl.manual_maintenance_pending,
+        self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False, update_available=None, reserved=lambda: self.ctl.manual_maintenance_pending,
                                    servers=specs, config={"players": {"enabled": True}}, clock=lambda: 0,
                                    intent_snapshot=lambda: (0, {}),
                                    save_verifier=SimpleNamespace(lock=threading.Lock(), records={}),

@@ -49,7 +49,7 @@ python3 -m unittest discover -s tests -v
 python3 build_egg.py --check
 ```
 
-Run `python3 build_egg.py` after changing the version or the egg itself. The egg downloads a versioned, checksum-verified bundle from GitHub Releases during installation; it needs no connection to GitHub while running.
+Run `python3 build_egg.py` after changing the version or the egg itself. The egg downloads a versioned, checksum-verified bundle from GitHub Releases during installation; while running, it only checks GitHub once a day for a newer version, which can be disabled.
 
 To publish a release:
 

@@ -51,3 +51,9 @@ The `players`, `scheduler`, `backup` and `discord` sections are optional and dis
 ## Per-map SaveWorld file verification
 
 Each server entry can optionally include `save_verification` (disabled by default). See [Save verification](SAVE_VERIFICATION.md) for backend permissions, timeouts and example paths. Configure via JSON and `config reload`.
+
+## Update check
+
+`update_check` (default `true`) looks for a newer controller release on GitHub shortly after the start and then once a day. A newer version is reported in the console, on the web dashboard and as the `update_available` event. Nothing is downloaded or installed; see [Updating](INSTALLATION.md#updating).
+
+The request goes to `api.github.com` and contains no configuration, map names or keys. GitHub sees the public IP address of the node and the controller version. Set `update_check` to `false` and run `config reload` to stop it. `update check` in the console always checks on request. A stable version reports only stable releases; a release candidate also reports newer candidates.
