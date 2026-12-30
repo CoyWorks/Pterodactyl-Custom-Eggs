@@ -30,6 +30,10 @@ SessionName="My ARK"
 
 [SomeMod]
 Setting=SECRETmod
+PreventFreeFloors=True
+NumberOfStructures=12.500000
+DoorPassword=1234567
+UnknownRate=1.000000
 
 [/script/shootergame.shootergameusersettings]
 LastServer=SECRETlast
@@ -86,6 +90,18 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(rows["ServerAdminPassword"]["cells"]["one"], {"value": None, "source": "hidden"})
         self.assertEqual(rows["ServerPassword"]["cells"]["one"]["source"], "unset")  # empty: no password
         self.assertNotIn("LastServer", rows)
+        self.assertEqual(rows["Setting"]["cells"]["one"]["source"], "hidden")
+        self.assertEqual(rows["DoorPassword"]["cells"]["one"]["source"], "hidden")
+        self.assertNotIn("1234567", json.dumps(rows))
+
+    def test_lists_and_mod_settings_are_visible(self):
+        crate = '[/script/shootergame.shootergamemode]\nConfigOverrideSupplyCrateItems=(SupplyCrateClassString="Token_Tauri_Url_C",Quantity=%d)\n'
+        rows = self.rows(one=MapSettings({USER: SERVER_INI, GAME: crate % 1}), two=MapSettings({USER: "[S]\n", GAME: crate % 2}))
+        self.assertTrue(rows["ConfigOverrideSupplyCrateItems"]["differs"])
+        self.assertIn("Token_Tauri", rows["ConfigOverrideSupplyCrateItems"]["cells"]["one"]["value"])
+        self.assertEqual(rows["PreventFreeFloors"]["cells"]["one"]["value"], "True")
+        self.assertEqual(rows["NumberOfStructures"]["cells"]["one"]["value"], "12.5")
+        self.assertEqual((rows["UnknownRate"]["label"], rows["UnknownRate"]["cells"]["one"]["value"]), ("Unknown rate (SomeMod)", "1"))
 
     def test_encodings_and_odd_lines(self):
         text = "[ServerSettings]\r\nSessionName=Müller\r\n"

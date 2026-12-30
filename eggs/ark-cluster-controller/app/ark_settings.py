@@ -15,6 +15,9 @@ CACHE_SECONDS = 300
 MIN_REFRESH_SECONDS = 10
 HIDDEN = "(hidden)"
 SECRET = re.compile(r"password|passwd|token|secret|webhook|api_?key|private|credential|auth|url|uri|license", re.IGNORECASE)
+# A secret inside another value, such as ?password=x, or a web address.
+INLINE = re.compile(r"(?:password|passwd|token|secret|webhook|api_?key)\s*[=:]\s*[^\s,)]|://", re.IGNORECASE)
+PLAIN = re.compile(r"true|false|[+-]?\d{0,9}(?:\.\d{1,9})?f?", re.IGNORECASE)
 SHOWN_SECTIONS = {(file, section) for file, section, _ in CATALOG}
 KNOWN_NAMES = {}
 for _file, _section, _name in CATALOG:
@@ -63,9 +66,9 @@ def parse(text):
     return entries, strange
 
 
-def protected(file, section, name):
-    """Hide passwords everywhere, and every value in sections that belong to mods or the engine."""
-    return bool(SECRET.search(name)) or (file, section.lower()) not in SHOWN_SECTIONS
+def protected(file, section, name, value):
+    """Hide passwords everywhere. In sections of mods show only on/off and ordinary numbers."""
+    return bool(SECRET.search(name)) or (file, section.lower()) not in SHOWN_SECTIONS and not PLAIN.fullmatch(value)
 
 
 def internal(file, section):
@@ -121,9 +124,9 @@ class MapSettings:
                 key = (file, section.lower(), name.lower())
                 if internal(file, section):
                     continue
-                if protected(file, section, name):
+                if protected(file, section, name, value):
                     value = HIDDEN if value else ""  # only: set or empty
-                elif key not in CATALOG and SECRET.search(value):
+                elif INLINE.search(value):
                     value = HIDDEN
                 self.values.setdefault(key, []).append(value)
                 self.names.setdefault(key, (section, name))
@@ -171,7 +174,8 @@ def describe(key, maps):
     if bracket and base in STAT_BASES and index[:-1].isdigit() and int(index[:-1]) < len(STATS):
         return {"file": key[0], "section": section, "name": name, "category": "Stats", "kind": "float", "default": None,
                 "label": f"{STAT_BASES[base]}: {STATS[int(index[:-1])]}"}
-    return {"file": key[0], "section": section, "name": name, "category": "Lists" if key[2] in REPEATED else "Not in the catalog",
+    category = "Lists" if key[2] in REPEATED else "Not in the catalog" if key[:2] in SHOWN_SECTIONS else "Mods and other sections"
+    return {"file": key[0], "section": section, "name": name, "category": category,
             "kind": None, "default": None}
 
 
@@ -186,7 +190,7 @@ def label(name):
 
 def tidy(value, kind):
     """3.500000 → 3.5"""
-    number = canonical(value, kind) if value is not None and kind in ("int", "float") else None
+    number = canonical(value, kind) if value is not None and kind != "bool" and kind != "text" else None
     return f"{number:.10g}" if isinstance(number, float) else value
 
 
@@ -210,7 +214,7 @@ def compare(maps):
                 cell["value"] = tidy(cell["value"], entry["kind"])
             cells[alias] = cell
         rows.append({"file": entry["file"], "section": entry["section"], "name": entry["name"], "category": entry["category"],
-                     "label": entry.get("label") or label(entry["name"]), "default": tidy(entry["default"], entry["kind"]), "cells": cells,
+                     "label": entry.get("label") or label(entry["name"]) + (f" ({entry['section']})" if entry["category"].startswith("Mods") else ""), "default": tidy(entry["default"], entry["kind"]), "cells": cells,
                      "differs": len(seen) > 1, "changed": changed})
     order = list(dict.fromkeys(row["category"] for row in rows))
     return sorted(rows, key=lambda row: order.index(row["category"]))

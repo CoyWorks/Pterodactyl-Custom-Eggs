@@ -40,6 +40,6 @@ In the console, `settings` shows the differences between the maps and `settings 
 ## Good to know
 
 - The controller reads only `GameUserSettings.ini` and `Game.ini` in `ShooterGame/Saved/Config/LinuxServer`, and only when you open the page or use the command. The result is kept in memory for five minutes. Every read is visible in the activity log of the map in the panel.
-- Passwords, web addresses and all values in sections of mods are removed while reading. You only see whether they are set, so two different passwords are not reported as a difference.
+- Passwords and web addresses are removed while reading. In sections of mods you see on/off and numbers; text is hidden, because it can contain a secret. Of hidden values you only see whether they are set, so two different passwords are not reported as a difference.
 - The values come from the files. A change in a file works after the map restarts, and ARK can overwrite `GameUserSettings.ini` when it stops. Therefore change the file while the map is offline.
 - Names and defaults come from the [ARK wiki](https://ark.wiki.gg/wiki/Server_configuration_(Survival_Evolved)), December 2026. They are not verified against the game itself. Settings that only exist in ARK: Survival Ascended are left out; if one is in your file, you see it under "Not in the catalog".
