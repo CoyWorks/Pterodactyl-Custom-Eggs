@@ -93,19 +93,21 @@ Use [Backup](BACKUP.md) and [host tools](../backup/host_tools/README.md).
 
 ## Evidence and gate checklist
 
+**REPORTED OK** means that the maintainer confirmed on 2026-12-30 that the 0.5.0 functions work on the staging cluster, but that the individual cases were not recorded. It is weaker than PASS. Record new runs as PASS or FAIL with a time and observation, in particular the restore drills (#5) and stop persistence (#23) before changing those areas.
+
 Copy this table for each tested revision. Use the test IDs above and redact paths, IDs and credentials before attaching any evidence to GitHub.
 
 | Issue | Mandatory staging evidence | Result | UTC / evidence |
 | --- | --- | --- | --- |
-| #13 | SV-01–04, both exact world files and both backends | NOT RUN | |
-| #3 | PA-01–05, Steam and Epic presence | NOT RUN | |
-| #29 | MF-01–03, announced forced maintenance | NOT RUN | |
-| #4 | SC-01–05, journal and restart behavior | NOT RUN | |
-| #23 | GS-01–03, egg stop persistence and final save gate | NOT RUN | |
-| #5 | BK-01–06, verified restore drills | NOT RUN | |
-| #21 | BK-07, scoped near-retention performance and corruption | NOT RUN | |
-| #6 | DC-01–03, real channel and event routing | NOT RUN | |
-| Updating | UP-01–03, release install and update with running maps | NOT RUN | |
-| #17 | DC-01, DC-04, real delivery plus HTTP header tests | NOT RUN | |
+| #13 | SV-01–04, both exact world files and both backends | REPORTED OK | 2026-12-29 14:08: save of Ragnarok verified (bridge or panel backend not recorded) |
+| #3 | PA-01–05, Steam and Epic presence | REPORTED OK | no details recorded |
+| #29 | MF-01–03, announced forced maintenance | REPORTED OK | no details recorded |
+| #4 | SC-01–05, journal and restart behavior | REPORTED OK | no details recorded |
+| #23 | GS-01–03, egg stop persistence and final save gate | REPORTED OK | no details recorded |
+| #5 | BK-01–06, verified restore drills | REPORTED OK | no details recorded |
+| #21 | BK-07, scoped near-retention performance and corruption | REPORTED OK | no details recorded |
+| #6 | DC-01–03, real channel and event routing | REPORTED OK | 2026-12-29: messages received in the real channel |
+| Updating | UP-01–03, release install and update with running maps | REPORTED OK | 2026-12-29 22:37: rc.3 to rc.4 with Ragnarok running; map stayed up, autostart skipped, health ready at first poll |
+| #17 | DC-01, DC-04, real delivery plus HTTP header tests | REPORTED OK | 2026-12-29: messages received in the real channel; header tests are automated |
 
 A FAIL, missing platform, unavailable staging environment or NOT RUN remains an open acceptance item; report it explicitly. After testing, disable schedules, return the controller to read-only with autostart off, shut down disposable resources gracefully, revoke test credentials/webhooks and retain evidence and recovery copies according to the test owner's policy. Review production deployment separately; a live controller stop/reinstall may stop the game maps.

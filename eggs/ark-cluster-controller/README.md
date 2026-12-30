@@ -18,9 +18,9 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - **Safe to try:** read-only until you activate it, with a limited API account and no root or Docker access.
 - **Easy updates:** reports new versions and updates while the maps keep running.
 
-## Planned v1.0.0 development
+## What comes next
 
-The stable v0.5.0 controller remains the baseline. Development of v1.0 is tracked in the proposed [roadmap](docs/ROADMAP.md), [feature issue index](docs/FEATURE_TRACKING.md), [architecture](docs/ARCHITECTURE_V1.md), and [safe runtime storage migration](docs/STORAGE_LAYOUT.md). **These are planning documents; they do not imply that v1.0 features or folder migrations have shipped.**
+The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature index](docs/FEATURE_TRACKING.md) shows what exists today and what is planned. Background: [architecture](docs/ARCHITECTURE_V1.md) and [storage layout](docs/STORAGE_LAYOUT.md).
 
 ## Quick links
 

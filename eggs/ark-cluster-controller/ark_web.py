@@ -21,8 +21,10 @@ import threading
 import time
 import urllib.parse
 
-from ark_integrations import CONTROLLER_VERSION
-from ark_maintenance import announcement_text, player_settings
+from ark_integrations import CONTROLLER_VERSION, backup_settings, discord_settings
+from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
+from ark_save_verification import verification_settings
+from ark_updates import update_check_enabled
 from ark_web_assets import HTML, CSS, JS
 
 STOP_UNPROTECTED = "Stop unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
@@ -214,6 +216,8 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
+        self.scheduler = None
+        self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
         self.rejected = RejectionLog(ctl.say)
@@ -270,6 +274,59 @@ class WebConsole:
             return {"maps": list(self.cached_maps), **self.cached_flags, "live": bool(live), "busy": busy or self.closing,
                     "job": dict(self.job) if self.job else None, "events": list(self.events),
                     "version": "v" + CONTROLLER_VERSION, "update": self.ctl.update_available, "csrf": self.csrf}
+
+    def status_page(self):
+        """Read-only overview. Never includes addresses, server IDs, key names or free text."""
+        config = self.ctl.config  # replaced as a whole on reload, never edited in place
+        players, backup, discord = player_settings(config), backup_settings(config), discord_settings(config)
+        health = config.get("health", {}).get("enabled", False)
+        maps = [spec for spec in config["servers"].values() if spec.get("enabled", True)]
+        verified = sum(verification_settings(spec)["enabled"] for spec in maps)
+        scheduler = self.scheduler
+        pending = dict(scheduler.pending) if scheduler else {}
+
+        def row(label, value, level="info"):
+            return {"label": label, "value": value, "level": level}
+
+        if self.ctl.update_pending():
+            work = row("Maintenance", "Controller update prepared; actions blocked", "warning")
+        elif self.ctl.manual_maintenance_pending:
+            work = row("Maintenance", "Forced maintenance countdown running", "warning")
+        elif pending:
+            work = row("Maintenance", "Scheduled maintenance waiting", "warning")
+        else:
+            work = row("Maintenance", "Nothing pending")
+        groups = [
+            {"title": "Controller", "rows": [
+                row("Version", "v" + CONTROLLER_VERSION),
+                row("Update", f"{self.ctl.update_available} available", "warning") if self.ctl.update_available else
+                row("Update", "No newer version known" if update_check_enabled(config) else "Automatic check is off"),
+                row("Mode", "Live", "success") if self.ctl.enabled else row("Mode", "Read-only: no actions possible", "warning"),
+                work,
+                row("Maps", f"{len(maps)} enabled of {len(config['servers'])}")]},
+            {"title": "Protection", "rows": [
+                row("Player check before stop", "On", "success") if players["enabled"] else
+                row("Player check before stop", "Off: Stop is unavailable here", "warning"),
+                row("Health monitoring", "On", "success") if health else
+                row("Health monitoring", "Off: map buttons are unavailable here", "warning"),
+                row("Save file verification", f"{verified} of {len(maps)} maps", "success" if maps and verified == len(maps) else "info"),
+                row("Start maps with controller", "On" if config.get("autostart", True) else "Off")]},
+            {"title": "Services", "rows": [
+                row("Discord notifications", f"On, {len(discord['destinations'])} destination(s)", "success") if discord["enabled"] else
+                row("Discord notifications", "Off"),
+                row("Backups", f"On, {backup['policy']}", "success") if backup["enabled"] else row("Backups", "Off")]}]
+
+        settings = schedule_settings(config)
+        now, schedules = dt.datetime.now(dt.timezone.utc), []
+        for item in settings["schedules"]:
+            active = settings["enabled"] and item.get("enabled", True) and not (scheduler and scheduler.failed)
+            due = next_run(item, now) if active else None
+            schedules.append({"name": item["name"], "action": item["action"], "target": item["target"],
+                              "next": due.astimezone(dt.timezone.utc).isoformat() if due else None})
+        schedules.sort(key=lambda item: (item["next"] is None, item["next"] or "", item["name"]))
+        if scheduler and scheduler.failed:
+            groups[2]["rows"].append(row("Scheduler", "Stopped after an error; see the console", "error"))
+        return {"groups": groups, "schedules": schedules, "started": self.started.isoformat()}
 
     def stop_protected(self):
         """Web Stop promises player checks, so it must never run without them."""
@@ -423,6 +480,8 @@ class WebConsole:
                     self.send(200, *assets[self.path])
                 elif self.path == "/api/state":
                     self.send(200, console.snapshot())
+                elif self.path == "/api/status":
+                    self.send(200, console.status_page())
                 else:
                     self.send(404, {"error": "Not found"})
 
@@ -471,12 +530,13 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root):
+def start_web(ctl, monitor, guard, root, scheduler=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
+        web.scheduler = scheduler
         previous = ctl.event_sink
 
         def dispatch(event):

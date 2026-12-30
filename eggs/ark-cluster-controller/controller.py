@@ -1242,7 +1242,7 @@ def resume_after_update(ctl, marker, *, wall=time.time):
     return True
 
 
-def optional_web(ctl, monitor, guard):
+def optional_web(ctl, monitor, guard, scheduler=None):
     """A missing or damaged optional interface must never take the controller down."""
     try:
         from ark_web import start_web
@@ -1254,7 +1254,7 @@ def optional_web(ctl, monitor, guard):
             ctl.say("Created webui.key with a random dashboard password. Read it under Files; the username is admin.")
     except OSError:
         pass  # start_web reports the unusable key
-    return start_web(ctl, monitor, guard, ROOT)
+    return start_web(ctl, monitor, guard, ROOT, scheduler)
 
 
 def check_setup(ctl):
@@ -1323,7 +1323,7 @@ def main():
     monitor.start()
     scheduler.start()
     updates.start()
-    web = optional_web(ctl, monitor, guard)
+    web = optional_web(ctl, monitor, guard, scheduler)
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.

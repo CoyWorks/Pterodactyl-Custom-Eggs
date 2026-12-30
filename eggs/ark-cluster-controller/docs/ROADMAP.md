@@ -1,4 +1,4 @@
-# ARK Cluster Controller — v1.0.0 roadmap
+# ARK Cluster Controller — roadmap to 1.0
 
 Status: **proposed roadmap**, not an implementation claim. Baseline: **v0.5.0 stable**. Keep the existing Pterodactyl Client API, private RCON, read-only defaults, host backup bridge and standard-library Python implementation. The v0.5.0 release remains available and untouched while development proceeds by reviewed PRs.
 
@@ -11,22 +11,50 @@ Status: **proposed roadmap**, not an implementation claim. Baseline: **v0.5.0 st
 - **No automatic production migrations or destructive restore tests**. Preserve runtime config and secrets on all upgrades.
 - Build the initial provider interface around Pterodactyl. Docker may become a future provider; it is **not** a migration requirement.
 
-## Stages and sequencing
+## Releases
 
-| Phase | Proposed milestone | Main outcomes | Release gate |
-| --- | --- | --- | --- |
-| 0 — Baseline and storage safety | v1.0 Phase 0 | Gap audit, persistent operations/journal, storage layout design/migration, staging | No unintended map power transitions after controller restart/upgrade |
-| 1 — Inventory and observability | v1.0 Phase 1 | Map discovery, dashboard v2, cluster validator, durable events | Direct Pterodactyl changes reconcile; readonly mode safe |
-| 2 — Operations and profiles | v1.0 Phase 2 | Graceful operations, crash policy, templates/profiles, transfer checks, coordinated operations | Inject failure and prove no partial unsafe operations |
-| 3 — Recovery | v1.0 Phase 3 | Snapshot manifests, restores, cluster recovery, retention, integrity, offsite | Disposable full recovery drill with checksum and CrossARK validation |
-| 4 — Mods and updates | v1.0 Phase 4 | Inventory, deployment, Workshop monitoring, policies, game updates, impact analysis | Safe staged mod add/update/removal and controlled rollback |
-| 5 — Players and authorization | v1.0 Phase 5 | Player analytics, announced maintenance, Discord, modes, RBAC | Operator/viewer boundaries and occupancy guard tests |
-| 6 — Map lifecycle | v1.0 Phase 6 | Hibernation, assisted map switches, transfer events | No stop on unknown player/transfer state |
-| 7 — Extensibility and 1.0 certification | v1.0 Phase 7 | Provider interface, packaging, upgrades, docs, full compatibility testing | Fresh install plus upgrade and staged disaster recovery |
+Each phase group is one minor version. It ships in small steps: every finished set of issues becomes a patch release, so 0.6.1, 0.6.2 and so on. A step must be usable and safe on its own. [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/milestones) show the current status and the acceptance gate of each version.
 
-These are dependency stages, not guaranteed shipping dates. All 32 requested capabilities have one tracked feature issue or an explicitly reused existing issue. In each feature issue, record *current support vs gaps, functionality, failure modes, permissions, dependencies, tests, and docs*. Link the feature issue to matching prior issues; do not silently close old staging acceptance cases.
+| Version | Phases | Outcome |
+| --- | --- | --- |
+| 0.6.x | 0 and 1 | A safe foundation, plus more insight: status, history, discovery and cluster checks |
+| 0.7.x | 2 | Game settings and profiles from the dashboard, crash recovery, transfer checks |
+| 0.8.x | 3 | Verified backups that can be restored, checked and cleaned up |
+| 0.9.x | 4 and 5 | Mods, game updates, players, schedules and roles |
+| 1.0.0 | 6 and 7 | Hibernation, offsite backups and full certification |
 
-## Feature inventory (32)
+### Steps for 0.6
+
+| Release | Content | Issues |
+| --- | --- | --- |
+| 0.6.0 | Baseline of existing functionality and the Status page | #81, start of #33 |
+| 0.6.1 | Preparing for new features: code and web files in `app/`, same start file | #83, #85 |
+| 0.6.2 | Configuration, secrets and data in their own folders, with a tested migration | #84 |
+| 0.6.3 | Desired map state and running operations survive a controller restart | #82 |
+| 0.6.4 | Lasting history of actions and alerts | #65 |
+| 0.6.5 | Recognize new maps and validate the cluster | #54, #59, rest of #33 |
+
+### Steps for 0.7
+
+1. Read and compare game settings across maps, without write access (#95).
+2. Change settings with a preview, a backup and a planned restart (#95).
+3. Reusable profiles per map (#61).
+4. Crash detection with guarded restart (#56), then transfer checks (#62) and the combined operation workflow (#55).
+
+Later versions are split into steps when they are next in line.
+
+### Parked
+
+Not planned for a version, but kept open with the label `parked`:
+
+- #63 map switch workflow and #64 transfer tracking: the evidence cannot prove that a transfer finished.
+- #75 mod removal impact analysis: much work for an uncertain result; a verified backup protects better.
+- #77 commands from Discord: a second way to control the servers, which needs roles first.
+- #80 other hosting platforms: only worth designing when a second platform is planned.
+
+Merged: #57 map templates into #61, and #60 coordinated operations into #55. The phase epics #87–#94 were replaced by the milestones.
+
+## Feature inventory
 
 | Phase | Feature | Scope |
 | --- | --- | --- |
@@ -83,7 +111,7 @@ These are dependency stages, not guaranteed shipping dates. All 32 requested cap
 
 ## Project workflow
 
-- One feature issue per capability (reuse an existing open issue where it already owns that scope); technical migration work gets separate issues.
+- One feature issue per capability. Every open issue is in a milestone or has the label `parked`.
 - Each feature PR references its issue; scope implementation PRs narrowly, do not mix unrelated migrations.
 - Prefer labels `enhancement`, `documentation`, `bug` already supported by the repository. Add phase/component labels only when created and agreed.
-- Milestones correspond to phases if GitHub permissions permit; otherwise phase tags in titles and the roadmap are authoritative until milestones are configured.
+- Milestones correspond to the versions above. Close an issue only with a linked PR.

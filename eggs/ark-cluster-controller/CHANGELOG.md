@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.5.0 — Stable release candidate for approval
+## 0.6.0
 
-- Promote the tested 0.5.0 release-candidate feature set to the stable version number; no functional changes are intended relative to 0.5.0-rc.4.
-- Include the guided setup and configuration checks, private dashboard and broadcasts, update preparation, health and Discord notifications, and Pterodactyl-first cluster controls delivered across rc.1–rc.4.
-- Retain the existing opt-in, read-only defaults and the experimental designation for backup integration and web dashboard functionality.
-- **Release gate:** do not publish the stable tag until the documented staging acceptance checks have been reviewed, with unresolved failures and untested safety-critical cases explicitly assessed. See [staging acceptance](docs/STAGING_ACCEPTANCE.md), especially #23 (save-to-stop persistence), #13 (verified saves), #5 (restore tests), and the release upgrade tests.
+- Add a read-only Status page to the dashboard: version, mode, pending maintenance, protection, connected services and upcoming schedules. It replaces the empty Settings page.
+- Reorganize the plans for 0.6 to 1.0 into small releases, with a baseline of what 0.5.0 already offers.
+
+## 0.5.0 — First stable release with guided setup and dashboard
+
+- Same functionality as 0.5.0-rc.4. It combines the guided setup and `check`, the private dashboard with messages to players, updates that keep the maps running, health monitoring and Discord notifications.
+- Read-only by default. The backup integration and the dashboard remain experimental. See [staging acceptance](docs/STAGING_ACCEPTANCE.md) for what has been tested.
 
 ## 0.5.0-rc.4
 
