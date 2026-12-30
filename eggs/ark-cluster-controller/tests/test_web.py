@@ -240,6 +240,7 @@ class WebTests(unittest.TestCase):
         self.assertIsNone(self.web.snapshot()["blocked"])
         self.ctl.active = {"action": "stop", "maps": ["island"], "source": "scheduler", "started": 0}
         self.assertEqual(self.web.snapshot()["active"], {"action": "stop", "maps": ["island"], "started": "1970-01-01T00:00:00+00:00"})
+        self.ctl.config["servers"] = self.ctl.servers
         self.ctl.config["scheduler"] = {"enabled": True, "schedules": [
             {"name": "nightly", "action": "restart", "target": "island", "time": "05:00", "timezone": "UTC", "days": [1, 2, 3, 4, 5, 6, 7]}]}
         self.web.scheduler = SimpleNamespace(pending={}, failed=False)
