@@ -22,6 +22,7 @@ import time
 import urllib.parse
 
 from ark_integrations import CONTROLLER_VERSION, backup_settings, discord_settings
+from ark_inventory import discovery_enabled
 from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
 from ark_paths import locate
 from ark_save_verification import verification_settings
@@ -192,6 +193,11 @@ def event_text(payload):
         "health_recovered": ("Health recovered", "success"),
         "shutdown_failed": ("Shutdown incomplete", "error"),
         "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
+        "map_discovered": ("New ARK server found in the panel; see Status", "info"),
+        "map_missing": ("Map is no longer visible in the panel", "warning"),
+        "map_found": ("Map is visible in the panel again", "success"),
+        "cluster_problem": ("Problem between maps found; see Status", "error"),
+        "cluster_recovered": ("Problem between maps solved", "success"),
         "web_denied": ("Dashboard access refused", "warning"),
         "restart_failed": ("Restart unfinished; maps may still be offline", "error"),
         "maintenance_countdown": ("Forced maintenance countdown started", "warning"),
@@ -237,7 +243,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = None
+        self.scheduler = self.inventory = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -334,7 +340,7 @@ class WebConsole:
                     "version": "v" + CONTROLLER_VERSION, "update": self.ctl.update_available, "csrf": self.csrf}
 
     def status_page(self):
-        """Read-only overview. Never includes addresses, server IDs, key names or free text."""
+        """Read-only overview. Never includes addresses, server IDs or key names."""
         config = self.ctl.config  # replaced as a whole on reload, never edited in place
         players, backup, discord = player_settings(config), backup_settings(config), discord_settings(config)
         health = config.get("health", {}).get("enabled", False)
@@ -376,6 +382,8 @@ class WebConsole:
                 row("Discord notifications", "Off"),
                 row("Backups", f"On, {backup['policy']}", "success") if backup["enabled"] else row("Backups", "Off")]}]
 
+        if self.inventory:
+            groups.append({"title": "Cluster", "rows": self.cluster_rows(row, config)})
         settings = schedule_settings(config)
         now, schedules = dt.datetime.now(dt.timezone.utc), []
         for item in settings["schedules"]:
@@ -387,6 +395,19 @@ class WebConsole:
         if scheduler and scheduler.failed:
             groups[2]["rows"].append(row("Scheduler", "Stopped after an error; see the console", "error"))
         return {"groups": groups, "schedules": schedules, "started": self.started.isoformat()}
+
+    def cluster_rows(self, row, config):
+        view = self.inventory.view()
+        if view["at"] is None:
+            if not discovery_enabled(config):
+                return [row("Comparison with the panel", "Off")]
+            return [row("Comparison with the panel", "Failed; see the console" if view["failing"] else "Not done yet", "warning" if view["failing"] else "info")]
+        rows = [row("Comparison with the panel", "Last attempt failed; older result shown", "warning") if view["failing"] else
+                row("Comparison with the panel", "Done", "success")]
+        rows += [row("New ARK server", item["name"][:60], "warning") for item in view["rows"] if item["state"] == "new"]
+        levels = {"FAIL": "error", "WARN": "warning", "OK": "success", "SKIP": "info"}
+        rows += [row(", ".join(item["maps"]), item["text"][0].upper() + item["text"][1:], levels[item["level"]]) for item in view["findings"]]
+        return rows
 
     def stop_protected(self):
         """Web Stop promises player checks, so it must never run without them."""
@@ -593,13 +614,13 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root, scheduler=None):
+def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
-        web.scheduler = scheduler
+        web.scheduler, web.inventory = scheduler, inventory
         previous = ctl.event_sink
 
         def dispatch(event):

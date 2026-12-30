@@ -22,6 +22,7 @@ import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
+from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
@@ -91,14 +92,20 @@ class ApiClient:
         return found
 
     def servers(self):
-        """Servers visible to this account, for the guided setup."""
+        """Servers visible to this account. Start commands are reduced to facts, see ark_inventory."""
         result = []
         for page in range(1, 21):
             data = self.call(f"?page={page}", "server list", max_bytes=8 * 1024 * 1024)
             for item in data["data"]:
                 item = item["attributes"]
                 allocations = item.get("relationships", {}).get("allocations", {}).get("data", [])
+                primary = next((x["attributes"] for x in allocations if x["attributes"].get("is_default")), {})
+                memory = item.get("limits", {}).get("memory")
                 result.append({"identifier": item["identifier"], "uuid": item.get("uuid"), "name": str(item["name"]),
+                               "node": item.get("node"), "ip": primary.get("ip"), "port": primary.get("port"),
+                               "memory": memory if type(memory) is int and memory > 0 else None,
+                               "suspended": bool(item.get("is_suspended")), "installing": bool(item.get("is_installing")),
+                               "transferring": bool(item.get("is_transferring")), "facts": startup_facts(item.get("invocation")),
                                "addresses": [x["attributes"]["ip"] for x in allocations if x["attributes"].get("ip")]})
             if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
                 break
@@ -337,6 +344,7 @@ def validate_config(data):
     backup_settings(data)
     discord_settings(data)
     update_check_enabled(data)
+    discovery_enabled(data)
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
         raise ValueError("groups must be an object")
@@ -1351,7 +1359,24 @@ def show_history(ctl, options):
         ctl.say("Nothing recorded yet.")
 
 
-def optional_web(ctl, monitor, guard, scheduler=None):
+def import_map(ctl, store, inventory, sid, name):
+    """Add a discovered server on explicit request; it stays disabled until the operator enables it."""
+    spec = inventory.proposal(sid, RconClient.private_address)
+
+    def edit(config):
+        if not valid_name(name) or name in config["servers"] or name in config.get("groups", {}):
+            raise ValueError("Use a free name with lowercase letters, digits, - or _")
+        config["servers"][name] = spec
+    store.change(edit)
+    ctl.say(f"Added {name}, disabled. No map was started.")
+    missing = [prefix for prefix in ("rcon", "query") if f"{prefix}_host" not in spec]
+    if missing:
+        ctl.say(f"Not visible in the panel: {' and '.join(missing)} address. Add it with map edit {name} "
+                + " ".join(f"{prefix}_host=ADDRESS {prefix}_port=PORT" for prefix in missing))
+    ctl.say(f"Next: map enable {name}, then setup to create its key file, fill in the RCON password under Files, and run check.")
+
+
+def optional_web(ctl, monitor, guard, scheduler=None, inventory=None):
     """A missing or damaged optional interface must never take the controller down."""
     try:
         from ark_web import start_web
@@ -1363,7 +1388,7 @@ def optional_web(ctl, monitor, guard, scheduler=None):
             ctl.say("Created secrets/webui.key with a random dashboard password. Read it under Files; the username is admin.")
     except OSError:
         pass  # start_web reports the unusable key
-    return start_web(ctl, monitor, guard, ROOT, scheduler)
+    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory)
 
 
 def check_setup(ctl):
@@ -1421,7 +1446,8 @@ def serve(journal):
     def help_text():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
         ctl.say("Setup: setup (create key files) | check (test the configuration; changes nothing)")
-        ctl.say("Maps: map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
+        ctl.say("Maps: discover (compare with the panel) | discover import ID NAME")
+        ctl.say("      map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
         ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
         ctl.say("      schedule list/history/enable/disable NAME | backup status|verify | backup all|alias|group | discord test")
@@ -1449,11 +1475,14 @@ def serve(journal):
                  autostart=config.get("autostart", True), blocked=guard.exists())
 
     updates = UpdateChecker(ctl)
+    inventory = Inventory(ctl)
     notifier.start()
     monitor.start()
     scheduler.start()
     updates.start()
-    web = optional_web(ctl, monitor, guard, scheduler)
+    if not is_example(config):
+        inventory.start()
+    web = optional_web(ctl, monitor, guard, scheduler, inventory)
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1474,6 +1503,14 @@ def serve(journal):
                 adopt(ROOT, ctl.say)  # files that were just placed in the server root
                 prepare_files(ctl.config, ROOT, ctl.say)
                 continue
+            if parts[0] == "discover":
+                if parts == ["discover"]:
+                    inventory.show()
+                elif len(parts) == 4 and parts[1] == "import":
+                    import_map(ctl, store, inventory, parts[2], parts[3])
+                else:
+                    raise ValueError("Use discover or discover import ID NAME")
+                continue
             if parts == ["check"]:
                 check_setup(ctl)
                 continue
@@ -1485,6 +1522,7 @@ def serve(journal):
                 continue
             if parts == ["shutdown"]:
                 updates.close()
+                inventory.close()
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
                     web.close()
@@ -1588,6 +1626,7 @@ def serve(journal):
         except (ValueError, RuntimeError, OSError) as exc:
             ctl.say(f"ERROR: {exc}")
     updates.close()
+    inventory.close()
     if web:
         web.close()
     scheduler.close()

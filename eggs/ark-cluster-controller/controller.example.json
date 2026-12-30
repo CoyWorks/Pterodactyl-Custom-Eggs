@@ -71,6 +71,7 @@
     "max_sample_age_seconds": 15
   },
   "update_check": true,
+  "discovery": true,
   "scheduler": {
     "enabled": false,
     "schedules": [
@@ -107,6 +108,9 @@
         "restart_failed",
         "shutdown_failed",
         "update_available",
+        "web_denied",
+        "map_*",
+        "cluster_*",
         "save_verified",
         "save_verification_*"
       ]

@@ -20,13 +20,15 @@ import urllib.parse
 
 from ark_integrations import webhook_url
 from ark_maintenance import count_players, player_settings
+from ark_inventory import cluster_findings, describe
 from ark_paths import KEY_GLOBS, LayoutError, adopt, is_example, locate, make_folders
-from ark_save_verification import verification_settings
+from ark_save_verification import timestamp_ns, verification_settings
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above app/
 QUICKSTART = "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/main/eggs/ark-cluster-controller/docs/QUICKSTART.md"
+STALE_WORLD_SECONDS = 2 * 3600
 DISCORD_EVENTS = ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*",
-                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied"]
+                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied", "map_*", "cluster_*"]
 
 
 def web_enabled(root):
@@ -200,11 +202,34 @@ def check_map(ctl, name, spec, probe):
     if by_panel:
         directory, _, file = verification["file"].rpartition("/")
         try:
-            names = {item["attributes"]["name"] for item in ctl.api.list_files(spec["id"], directory)["data"]}
-            lines.append(("OK", f"{name}: world file found") if file in names else
-                         ("FAIL", f"{name}: world file not found: {verification['file']}"))
+            times = {item["attributes"]["name"]: item["attributes"].get("modified_at") for item in ctl.api.list_files(spec["id"], directory)["data"]}
+            if file not in times:
+                lines.append(("FAIL", f"{name}: world file not found: {verification['file']}"))
+            else:
+                lines.append(("OK", f"{name}: world file found"))
+                age = ctl.wall() - timestamp_ns(times[file]) / 1e9 if state == "running" and times[file] else 0
+                if age > STALE_WORLD_SECONDS:
+                    lines.append(("WARN", f"{name}: the map runs, but its world file is {int(age // 3600)} hour(s) old; check autosave and the configured file"))
         except Exception as exc:
             lines.append(("FAIL", f"{name}: world file could not be checked: {reason(exc)}"))
+    return lines
+
+
+def check_backup(ctl):
+    """Read the status of the bridge and its watchers. Makes no backup."""
+    try:
+        result = ctl.backup.request("status", timeout=15)
+    except Exception as exc:
+        return [("FAIL", f"backup bridge does not answer ({type(exc).__name__}); check its service, the mount and secrets/backup.key")]
+    lines = [("OK", "backup bridge answers")]
+    for row in result.get("watcher_scopes") or []:
+        label = row.get("map") or "cluster folder"
+        if not row.get("available"):
+            lines.append(("FAIL", f"{label}: its backup folder cannot be read; check the watcher on the node"))
+        elif not row.get("latest"):
+            lines.append(("WARN", f"{label}: the watcher has no backup yet"))
+        elif row.get("invalid_count"):
+            lines.append(("WARN", f"{label}: {row['invalid_count']} damaged backup(s); run backup verify"))
     return lines
 
 
@@ -224,6 +249,13 @@ def run_check(ctl, root, say, *, probe, load_web=None):
             for lines in pool.map(lambda item: check_map(ctl, *item, probe), maps):
                 report.add(lines)
 
+        try:
+            findings = cluster_findings(config, ctl.api.servers())
+        except Exception as exc:
+            report.add([("FAIL", f"server list could not be read: {reason(exc)}")])
+        else:
+            report.add([(item["level"], describe(item)) for item in findings if item["code"] != "missing"])  # reported per map above
+
     if config.get("discord", {}).get("enabled"):
         for name in config["discord"].get("destinations", {}):
             try:
@@ -232,7 +264,7 @@ def run_check(ctl, root, say, *, probe, load_web=None):
             except Exception:
                 report.add([("FAIL", f"secrets/discord.{name}.key is missing or is not a https://discord.com/api/webhooks/... address")])
     if config.get("backup", {}).get("enabled"):
-        report.add([("SKIP", "backups are not tested here; run backup status")])
+        report.add(check_backup(ctl))
     protected, healthy = player_settings(config)["enabled"], config.get("health", {}).get("enabled", False)
     if not protected:
         report.add([("WARN", "players.enabled is false: a stop does not check for connected players")])

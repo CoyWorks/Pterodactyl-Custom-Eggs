@@ -44,6 +44,7 @@ Power and save actions accept a map alias, named group, or `all` and exclude dis
 
 | Command | Behavior |
 | --- | --- |
+| discover / discover import ID NAME | Compare the panel with the configured maps, or add a new server, disabled; see [Discovery](DISCOVERY.md). |
 | map list | Show aliases, IDs, enabled status and Pterodactyl state. |
 | map add aberration fedcba98 | Verify API access and add a map. Example ID only. |
 | map edit aberration id=abcdef01 | Change a map's ID after validating access. |

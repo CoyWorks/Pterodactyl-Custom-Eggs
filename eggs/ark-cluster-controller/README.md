@@ -35,6 +35,7 @@ The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature inde
 - [Standalone host backup and restore tools](backup/host_tools/README.md)
 - [Discord notifications](docs/DISCORD.md)
 - [Health monitoring](docs/HEALTH.md)
+- [Discovery and cluster check](docs/DISCOVERY.md)
 - [Configuration and security](docs/CONFIGURATION.md)
 - [Console commands](docs/COMMANDS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md) and [upgrading older versions](docs/UPGRADING.md)
