@@ -111,6 +111,7 @@
         "web_denied",
         "map_*",
         "cluster_*",
+        "setting_*",
         "save_verified",
         "save_verification_*"
       ]

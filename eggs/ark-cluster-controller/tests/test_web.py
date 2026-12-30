@@ -313,7 +313,8 @@ class WebTests(unittest.TestCase):
         reader = SimpleNamespace(read=lambda *, refresh: result)
         inventory = SimpleNamespace(view=lambda: {"at": None, "failing": False, "rows": [], "findings": [], "memory": {}})
         web = start_web(self.ctl, SimpleNamespace(lock=threading.Lock(), records={}), root / "guard", root,
-                        SimpleNamespace(pending={}, failed=False), inventory, reader)
+                        SimpleNamespace(pending={}, failed=False), inventory, reader,
+                        SimpleNamespace(changes=lambda: [], writable=lambda: ["island"]))
         self.assertIsNotNone(web, self.said)
         self.addCleanup(web.close)
         login = "Basic " + base64.b64encode(b"admin:" + b"ab" * 32).decode()
@@ -326,6 +327,7 @@ class WebTests(unittest.TestCase):
             self.assertEqual(response.status, 200, path)
             connection.close()
         self.assertEqual(json.loads(pages["/api/settings"])["maps"], ["island"])
+        self.assertEqual(json.loads(pages["/api/settings"])["writable"], ["island"])
         self.assertNotIn("failed internally", "\n".join(self.said))
 
     def test_default_disabled(self):

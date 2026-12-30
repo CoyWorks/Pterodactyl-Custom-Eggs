@@ -215,7 +215,7 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def event_severity(kind):
-    if kind.endswith(("_failed", "_timeout")) or kind in ("health_alert", "operation_interrupted", "cluster_problem"):
+    if kind.endswith(("_failed", "_timeout")) or kind in ("health_alert", "operation_interrupted", "cluster_problem", "setting_failed", "setting_uncertain"):
         return "error"
     if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind in ("maintenance_countdown", "web_denied", "map_missing"):
         return "warning"
@@ -281,7 +281,7 @@ class DiscordNotifier:
         kind = str(event.get("kind", "event"))[:80]
         severity = event_severity(kind)
         parts = [severity.upper(), kind.replace("_", " ")]
-        for field in ("version", "server", "map", "maps", "schedule", "maintenance_id", "action", "source", "status", "reason", "seconds", "broadcast_ok", "mode", "archive", "at"):
+        for field in ("version", "server", "setting", "map", "maps", "schedule", "maintenance_id", "action", "source", "status", "reason", "seconds", "broadcast_ok", "mode", "archive", "at"):
             if field in event:
                 value = event[field]
                 if isinstance(value, list):
@@ -300,7 +300,7 @@ class DiscordNotifier:
                 levels = ("info", "warning", "error")
                 if not test and (levels.index(severity) < levels.index(minimum) or not self.matches(kind, patterns)):
                     continue
-                identity = (name, kind, event.get("version"), event.get("server"), event.get("map"), tuple(event.get("maps", [])), event.get("schedule"), event.get("status"), event.get("reason"), event.get("seconds"), event.get("action"), event.get("source"), event.get("maintenance_id"), event.get("broadcast_ok"))
+                identity = (name, kind, event.get("version"), event.get("server"), event.get("setting"), event.get("map"), tuple(event.get("maps", [])), event.get("schedule"), event.get("status"), event.get("reason"), event.get("seconds"), event.get("action"), event.get("source"), event.get("maintenance_id"), event.get("broadcast_ok"))
                 if not test and identity in self.seen:
                     continue
                 try:

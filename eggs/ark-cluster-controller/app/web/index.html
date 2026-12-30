@@ -84,12 +84,12 @@
             />
           </div>
           <div id="settings-messages"></div>
+          <div id="settings-changes"></div>
           <div class="tablebox"><table id="settings-table"></table></div>
           <p id="settings-count" class="muted" role="status"></p>
         </section>
         <p class="muted">
-          This page only reads the files of the maps. A change in a file works after the map restarts. Passwords and web
-          addresses are never shown.
+          Values come from the files of the maps and work after a restart. Passwords and web addresses are never shown.
         </p>
       </section>
       <section id="history-panel" hidden>
@@ -120,6 +120,23 @@
         <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
       </section>
     </main>
+    <dialog id="edit" aria-labelledby="edit-title">
+      <h2 id="edit-title"></h2>
+      <p id="edit-name" class="muted"></p>
+      <label for="edit-value">New value</label>
+      <select id="edit-bool" aria-label="New value">
+        <option>True</option>
+        <option>False</option>
+      </select>
+      <input id="edit-value" autocomplete="off" />
+      <label class="check"><input id="edit-default" type="checkbox" /><span id="edit-default-text"></span></label>
+      <fieldset id="edit-maps"><legend>Maps</legend></fieldset>
+      <div id="edit-preview" role="status"></div>
+      <div class="actions">
+        <button id="edit-cancel">Cancel</button><button id="edit-check">Preview</button
+        ><button id="edit-save" class="primary" disabled>Save change</button>
+      </div>
+    </dialog>
     <dialog id="confirm">
       <h2 id="confirm-title">Confirm stop</h2>
       <p id="stop-maps"></p>

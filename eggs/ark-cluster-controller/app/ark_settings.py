@@ -26,10 +26,10 @@ SCALARS = {name for name in KNOWN_NAMES if not SECRET.search(name)}
 
 
 def read_mode(spec):
-    """Per map: off (default) or read."""
+    """Per map: off (default), read or write."""
     mode = spec.get("game_settings", "off")
-    if mode not in ("off", "read"):
-        raise ValueError("game_settings must be off or read")
+    if mode not in ("off", "read", "write"):
+        raise ValueError("game_settings must be off, read or write")
     return mode
 
 
@@ -214,7 +214,7 @@ def compare(maps):
                 cell["value"] = tidy(cell["value"], entry["kind"])
             cells[alias] = cell
         rows.append({"file": entry["file"], "section": entry["section"], "name": entry["name"], "category": entry["category"],
-                     "label": entry.get("label") or label(entry["name"]) + (f" ({entry['section']})" if entry["category"].startswith("Mods") else ""), "default": tidy(entry["default"], entry["kind"]), "cells": cells,
+                     "label": entry.get("label") or label(entry["name"]) + (f" ({entry['section']})" if entry["category"].startswith("Mods") else ""), "default": tidy(entry["default"], entry["kind"]), "cells": cells, "kind": entry["kind"],
                      "differs": len(seen) > 1, "changed": changed})
     order = list(dict.fromkeys(row["category"] for row in rows))
     return sorted(rows, key=lambda row: order.index(row["category"]))
@@ -230,7 +230,7 @@ class SettingsReader:
 
     def selected(self):
         return {name: spec["id"] for name, spec in self.ctl.config["servers"].items()
-                if spec.get("enabled", True) and read_mode(spec) == "read"}
+                if spec.get("enabled", True) and read_mode(spec) != "off"}
 
     def read_map(self, sid):
         listing = self.ctl.api.list_files(sid, FOLDER)["data"]
@@ -269,7 +269,7 @@ class SettingsReader:
         """Console: differences between maps, or what one map changes from the defaults."""
         names = list(self.ctl.config["servers"])
         if len(options) > 1 or options and options[0] not in names:
-            raise ValueError("Use settings or settings MAP")
+            raise ValueError("Use settings, settings MAP, settings set MAP|all NAME VALUE, settings changes, settings cancel ID or settings accept MAP")
         result, say = self.read(refresh=True), self.ctl.say
         if not result["maps"] and not result["errors"]:
             say("No map allows this yet. Use map edit NAME game_settings=read; see the guide Game settings for the permissions.")
@@ -294,10 +294,12 @@ def text_of(cell):
         "default": " (default)", "start": " (start command)", "conflict": " (set more than once)"}.get(cell["source"], "")
 
 
-def failure(exc):
+def failure(exc, *, writing=False):
     text = str(exc)
     if "HTTP 403" in text:
-        return "no permission; give the API account Files: Read and Read content on this map"
+        if writing:
+            return "no permission to write; give the API account File: Create on this map"
+        return "no permission; give the API account File: Read and Read content on this map"
     if "too large" in text:
         return "a settings file is larger than 2 MB and was not read"
     if "not found in" in text:

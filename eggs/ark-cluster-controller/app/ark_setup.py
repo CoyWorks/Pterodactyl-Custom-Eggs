@@ -29,7 +29,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above 
 QUICKSTART = "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/main/eggs/ark-cluster-controller/docs/QUICKSTART.md"
 STALE_WORLD_SECONDS = 2 * 3600
 DISCORD_EVENTS = ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*",
-                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied", "map_*", "cluster_*"]
+                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied", "map_*", "cluster_*", "setting_*"]
 
 
 def web_enabled(root):
@@ -163,8 +163,8 @@ def check_map(ctl, name, spec, probe):
     try:
         granted = set(ctl.api.permissions(spec["id"]))
         needed = {"control.start", "control.stop"} | ({"file.read"} if by_panel else set())
-        if read_mode(spec) == "read":
-            needed |= {"file.read", "file.read-content"}
+        if read_mode(spec) != "off":
+            needed |= {"file.read", "file.read-content"} | ({"file.create"} if read_mode(spec) == "write" else set())
         if "*" in granted:
             lines.append(("WARN", f"{name}: the API account is an administrator or owner; use a dedicated subuser instead"))
         elif needed - granted:

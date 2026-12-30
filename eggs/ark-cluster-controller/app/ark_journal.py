@@ -11,13 +11,13 @@ import sqlite3
 import threading
 import time
 
-SCHEMA = 3
+SCHEMA = 4
 KEEP_SECONDS = 90 * 86400
 KEEP_OPERATIONS = 5000
 KEEP_EVENTS = 20000
 PRUNE_EVERY = 200
 # Only these fields are stored. Values are fixed texts and names made by the controller itself.
-EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server")
+EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server", "setting")
 # "resume": stopped only because the controller itself was stopped.
 DESIRED = ("online", "offline", "resume")
 
@@ -63,6 +63,12 @@ class Journal:
             self.db.executescript("""BEGIN IMMEDIATE;
                 CREATE TABLE seen (kind TEXT NOT NULL, item TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (kind, item));
                 PRAGMA user_version=3;
+                COMMIT;""")
+        if version < 4:
+            self.db.executescript("""BEGIN IMMEDIATE;
+                CREATE TABLE changes (id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, finished REAL, server TEXT NOT NULL,
+                    name TEXT NOT NULL, value TEXT, previous TEXT, status TEXT NOT NULL, reason TEXT, before_hash TEXT, after_hash TEXT);
+                PRAGMA user_version=4;
                 COMMIT;""")
 
     def fail(self, exc):
@@ -164,6 +170,50 @@ class Journal:
                 sent.append(signal)
         return item
 
+
+    # --- Changes to game settings ---
+
+    CHANGE = ("id", "created", "finished", "server", "name", "value", "previous", "status", "reason", "before_hash", "after_hash")
+
+    def change_rows(self, where, values=()):
+        return [dict(zip(self.CHANGE, row)) for row in self.rows(f"SELECT {', '.join(self.CHANGE)} FROM changes WHERE {where}", values)]
+
+    def add_change(self, server, name, value):
+        with self.lock:
+            self.execute("UPDATE changes SET status = 'replaced', finished = ? WHERE server = ? AND name = ? AND status = 'waiting'",
+                         (self.wall(), server, name))
+            cursor = self.execute("INSERT INTO changes (created, server, name, value, status) VALUES (?, ?, ?, ?, 'waiting')",
+                                  (self.wall(), server, name, value))
+            self.execute("DELETE FROM changes WHERE status NOT IN ('waiting', 'writing') AND created < ?", (self.wall() - KEEP_SECONDS,))
+            return cursor.lastrowid if cursor else None
+
+    def waiting_changes(self, server):
+        return self.change_rows("server = ? AND status IN ('waiting', 'writing') ORDER BY id", (server,))
+
+    def recent_changes(self, limit=30):
+        return self.change_rows("1 ORDER BY status IN ('waiting', 'writing') DESC, id DESC LIMIT ?", (limit,))
+
+    def start_changes(self, ids, before, after):
+        """Durable plan before a write. False when a change was cancelled meanwhile or cannot be recorded."""
+        with self.lock:
+            done = [self.execute("UPDATE changes SET status = 'writing', before_hash = ?, after_hash = ? WHERE id = ? AND status = 'waiting'",
+                                 (before, after, number)) for number in ids]
+            if all(cursor and cursor.rowcount == 1 for cursor in done):
+                return True
+            self.reset_changes([number for number, cursor in zip(ids, done) if cursor and cursor.rowcount == 1])
+            return False
+
+    def reset_changes(self, ids):
+        for number in ids:
+            self.execute("UPDATE changes SET status = 'waiting', before_hash = NULL, after_hash = NULL WHERE id = ?", (number,))
+
+    def finish_change(self, number, status, *, reason=None, previous=None):
+        self.execute("UPDATE changes SET status = ?, finished = ?, reason = ?, previous = ?, before_hash = NULL, after_hash = NULL WHERE id = ?",
+                     (status, self.wall(), reason, previous, number))
+
+    def cancel_change(self, number):
+        cursor = self.execute("UPDATE changes SET status = 'cancelled', finished = ? WHERE id = ? AND status = 'waiting'", (self.wall(), number))
+        return bool(cursor and cursor.rowcount == 1)
 
     def first_time(self, kind, item):
         """True once per item, also across restarts. False when that cannot be recorded."""
