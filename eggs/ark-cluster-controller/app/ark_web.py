@@ -33,7 +33,8 @@ ASSETS = {route: ((pathlib.Path(__file__).with_name("web") / name).read_text(enc
           for route, name, kind in (("/", "index.html", "text/html"), ("/style.css", "style.css", "text/css"),
                                     ("/app.js", "app.js", "application/javascript"))}
 
-STOP_UNPROTECTED = "Stop unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
+CONFIRMED = ("stop", "restart")  # actions that take maps offline
+STOP_UNPROTECTED = "Stop and restart unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
 
 
 def load_settings(root):
@@ -456,7 +457,7 @@ class WebConsole:
         return rows
 
     def stop_protected(self):
-        """Web Stop promises player checks, so it must never run without them."""
+        """Web stop and restart promise player checks, so they must never run without them."""
         return player_settings(self.ctl.config)["enabled"]
 
     def roster(self, target):
@@ -467,7 +468,10 @@ class WebConsole:
             raise ValueError("No enabled maps selected")
         return tuple((name, self.ctl.sid(name)) for name in names)
 
-    def prepare_stop(self, target):
+    def prepare(self, action, target):
+        """One-time confirmation, bound to the action and the selection."""
+        if action not in CONFIRMED:
+            raise ValueError("Unsupported action")
         if not self.ctl.lock.acquire(blocking=False):
             raise ValueError("Controller busy; try again")
         try:
@@ -477,38 +481,38 @@ class WebConsole:
                 raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
             # The token is bound to the selection, and the dialog names every map.
-            phrase = "STOP ALL" if target == "all" else "STOP"
+            phrase = action.upper() + (" ALL" if target == "all" else "")
             token = secrets.token_urlsafe(24)
             with self.lock:
                 if self.closing or self.job and self.job["state"] == "running":
                     raise ValueError("Controller busy; try again")
-                self.challenge = (token, target, roster, phrase, self.clock() + 60)
+                self.challenge = (token, (action, target), roster, phrase, self.clock() + 60)
             return {"token": token, "phrase": phrase, "maps": [name for name, _ in roster]}
         finally:
             self.ctl.lock.release()
 
     def submit(self, action, target, token=None, confirmation=None, *, message=None, force=False):
-        if type(force) is not bool or force and action != "stop":
+        if type(force) is not bool or force and action not in CONFIRMED:
             raise ValueError("Invalid request")
-        if action not in ("start", "stop", "save") and not (action == "broadcast" and message is not None):
+        if action not in ("start", "save", *CONFIRMED) and not (action == "broadcast" and message is not None):
             raise ValueError("Unsupported action")
         if not self.ctl.lock.acquire(blocking=False):
             raise ValueError("Controller busy; try again")
         try:
             if not self.ctl.enabled or self.ctl.reserved():
                 raise ValueError("Controller is read-only or maintenance or an update is pending")
-            if action == "stop" and not self.stop_protected():
+            if action in CONFIRMED and not self.stop_protected():
                 raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
             with self.lock:
                 if self.closing or self.job and self.job["state"] == "running":
                     raise ValueError("Controller busy; try again")
-                if action == "stop":
+                if action in CONFIRMED:
                     challenge = self.challenge
                     self.challenge = None  # one attempt, even if invalid
                     if (not challenge or not isinstance(token, str) or not hmac.compare_digest(token, challenge[0])
-                            or (target, roster, confirmation) != challenge[1:4] or self.clock() >= challenge[4]):
-                        raise ValueError("Stop confirmation expired or invalid; review the target again")
+                            or ((action, target), roster, confirmation) != challenge[1:4] or self.clock() >= challenge[4]):
+                        raise ValueError("Confirmation expired or invalid; review the target again")
                 self.job = {"id": secrets.token_hex(8), "action": action, "target": target, "state": "running"}
             ident = self.job["id"]
         finally:
@@ -527,26 +531,25 @@ class WebConsole:
                 if self.closing:
                     return
             if (not self.ctl.enabled or self.ctl.reserved() or self.roster(target) != roster
-                    or (action == "stop" and not self.stop_protected())):
+                    or (action in CONFIRMED and not self.stop_protected())):
                 self.note("Action refused: configuration changed", "warning")
                 return
             names = [name for name, _ in roster]
-            label = "forced stop" if force else action
+            label = f"forced {action}" if force else action
             self.note(f"{label.capitalize()} requested", "warning" if force else "info", names)
             self.ctl.say(f"Web console: {label} requested for {', '.join(names)}")
             if action == "broadcast":
                 ok = self.ctl.announce(names, message, source="web")
                 return
-            if action == "save" and target == "all":
-                # Offline worlds are already stopped; do not make a cluster save
-                # fail solely because a map is intentionally offline.
+            if action == "restart" or action == "save" and target == "all":
+                # Skip maps that are offline: a save would fail, and a restart would start them.
                 states = {name: self.ctl.state(name) for name in names}
                 if any(state not in ("running", "offline") for state in states.values()):
-                    self.note("Save refused: map state transitional or unknown", "warning", names)
+                    self.note(f"{action.capitalize()} refused: map state transitional or unknown", "warning", names)
                     return
                 names = [name for name in names if states[name] == "running"]
                 if not names:
-                    self.note("No running maps to save", "info")
+                    self.note(f"No running maps to {action}", "info")
                     ok = True
                     return
             # Force skips only the player check; saving and all other gates still apply.
@@ -639,8 +642,8 @@ class WebConsole:
                     data = json.loads(self.rfile.read(size))
                     if not isinstance(data, dict):
                         raise ValueError("Invalid request")
-                    if self.path == "/api/prepare-stop" and set(data) == {"target"}:
-                        self.send(200, console.prepare_stop(data["target"]))
+                    if self.path == "/api/prepare" and set(data) == {"action", "target"}:
+                        self.send(200, console.prepare(data["action"], data["target"]))
                     elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation", "force"} and {"action", "target"} <= set(data):
                         self.send(202, console.submit(**data))
                     elif self.path == "/api/broadcast" and set(data) == {"target", "message"}:
