@@ -103,7 +103,7 @@ Copy this table for each tested revision. Use the test IDs above and redact path
 | #3 | PA-01–05, Steam and Epic presence | REPORTED OK | no details recorded |
 | #29 | MF-01–03, announced forced maintenance | REPORTED OK | no details recorded |
 | #4 | SC-01–05, journal and restart behavior | REPORTED OK | no details recorded |
-| #23 | GS-01–03, egg stop persistence and final save gate | REPORTED OK | no details recorded |
+| #23 | GS-01–03, egg stop persistence and final save gate | PARTIAL | 2026-12-30: placed object still present after a stop through the controller, which saves first. The game's own Stop without that save is not tested |
 | #5 | BK-01–06, verified restore drills | REPORTED OK | no details recorded |
 | #21 | BK-07, scoped near-retention performance and corruption | REPORTED OK | no details recorded |
 | #6 | DC-01–03, real channel and event routing | REPORTED OK | 2026-12-29: messages received in the real channel |

@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import paths
+from ark_paths import locate, make_folders
 from ark_web import BoundedServer, RejectionLog, WebConsole, event_text, load_settings, start_web
 
 
@@ -109,15 +110,16 @@ class WebTests(unittest.TestCase):
 
     def test_start_failure_names_the_reason_without_secrets(self):
         root = pathlib.Path(self.tmp.name)
-        (root / "webui.json").write_text('{"enabled": true}')
-        key = root / "webui.key"
+        make_folders(root)
+        locate(root, "webui.json").write_text('{"enabled": true}')
+        key = locate(root, "webui.key")
         for content, expected in ((b"hunter2", "exactly 64 characters"), (b"hunter2\xff", "unreadable characters")):
             key.write_bytes(content)
             key.chmod(0o600)
             self.assertIsNone(start_web(self.ctl, None, None, root))
             self.assertIn(expected, self.said[-1])
             self.assertNotIn("hunter2", self.said[-1])
-        (root / "webui.json").write_text('{"enabled": true,}')
+        locate(root, "webui.json").write_text('{"enabled": true,}')
         self.assertIsNone(start_web(self.ctl, None, None, root))
         self.assertIn("not valid JSON (line 1)", self.said[-1])
 

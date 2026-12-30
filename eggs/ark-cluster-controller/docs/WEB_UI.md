@@ -6,13 +6,13 @@ The optional dashboard runs inside the existing controller process. It exposes S
 
 ## Local test
 
-Use an isolated test controller first. Web access is disabled unless `webui.json` is created and the controller process starts again. Enable health monitoring in `controller.json`: unknown or stale map state disables the relevant controls. Set `players.enabled` to `true` as well: the dashboard refuses Stop while player awareness is disabled, because it cannot check for connected players.
+Use an isolated test controller first. Web access is disabled unless `config/webui.json` is created and the controller process starts again. Enable health monitoring in `config/controller.json`: unknown or stale map state disables the relevant controls. Set `players.enabled` to `true` as well: the dashboard refuses Stop while player awareness is disabled, because it cannot check for connected players.
 
 ```json
 {"enabled": true, "bind": "127.0.0.1", "port": 65004, "origin": "http://127.0.0.1:65004", "allowed_clients": ["127.0.0.1"]}
 ```
 
-The controller creates `webui.key` with a random password when it starts, or when you run `setup`. Read it under **Files** and store it in a password manager; the username is `admin`. To replace the password, delete the file and restart the controller. A password of your own choice is refused. Keep the key out of Git and panel backup exports. The listener accepts HTTP only on loopback; a browser outside this container cannot directly reach that listener.
+The controller creates `secrets/webui.key` with a random password when it starts, or when you run `setup`. Read it under **Files** and store it in a password manager; the username is `admin`. To replace the password, delete the file and restart the controller. A password of your own choice is refused. Keep the key out of Git and panel backup exports. The listener accepts HTTP only on loopback; a browser outside this container cannot directly reach that listener.
 
 ## LAN access
 
@@ -22,7 +22,7 @@ Use a private HTTPS reverse proxy with an appropriate Pterodactyl allocation, ex
 
 This example uses the proxy `10.0.0.10`, a controller on node `10.0.0.20` with allocation `65004`, and the address `https://ark.example.com`.
 
-`webui.json`:
+`config/webui.json`:
 
 ```json
 {
@@ -56,13 +56,13 @@ server {
 
 - With another HTTPS port, such as `listen 8443 ssl`, include it in `origin`: `https://ark.example.com:8443`. Do not use that port as a Pterodactyl allocation on the same address.
 - If nginx runs on the node itself, the controller may see the node address or the Docker gateway, often `172.18.0.1`. The console shows the address it rejects.
-- Changes to `webui.json` need a controller restart. Run `update prepare` first to keep the maps running.
+- Changes to `config/webui.json` need a controller restart. Run `update prepare` first to keep the maps running.
 
 | Result | Cause |
 | --- | --- |
 | 502 Bad Gateway | The dashboard did not start, or the proxy address is not in `allowed_clients`. Look for `Web console not started` or `Web request rejected` in the console, or run `check`. |
 | 403 Forbidden | The address in the browser differs from `origin`, or nginx does not pass the Host header. |
-| Repeated login prompt | Wrong password; copy it again from `webui.key`. |
+| Repeated login prompt | Wrong password; copy it again from `secrets/webui.key`. |
 | Buttons stay disabled | `enabled`, `health.enabled` or `players.enabled` is `false`, or a map state is unknown. |
 
 Stop requires a one-use challenge valid for 60 seconds and a typed confirmation naming the selection. A successful operation can mean that an asynchronous power command was accepted; the map status is independently monitored. The normal Pterodactyl console and scheduler remain available.

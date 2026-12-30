@@ -143,10 +143,10 @@ class InstallerTests(unittest.TestCase):
     def test_fresh_install(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.names(), {"app", "controller.py", "ark_setup.py", "controller.json", ".pteroignore"})
+        self.assertEqual(self.names(), {"app", "config", "controller.py", "ark_setup.py", ".pteroignore"})
         for name in build_egg.MODULES:
             self.assertEqual((self.server / name).read_bytes(), (build_egg.HERE / name).read_text(encoding="utf-8").encode())
-        self.assertFalse(json.loads((self.server / "controller.json").read_text())["enabled"])
+        self.assertFalse(json.loads((self.server / "config/controller.json").read_text())["enabled"])
         self.assertIn(f"/releases/download/ark-cluster-controller-{build_egg.version()}/", self.log.read_text())
 
     def test_update_preserves_state_and_backs_up_changes(self):
@@ -164,7 +164,7 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue((backup / "app/ark_controller.py").is_file())
         self.install()
         self.assertEqual(list(self.server.glob("*.bak")), [backup])  # nothing changed, so no new backup
-        self.assertEqual(len((self.server / ".pteroignore").read_text().split()), 5)
+        self.assertEqual(len((self.server / ".pteroignore").read_text().split()), 6)
 
     def flat_installation(self):
         """Files of a version up to 0.5, which had all modules in the server root."""

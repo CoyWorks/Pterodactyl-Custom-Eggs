@@ -22,7 +22,8 @@ import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
-from ark_setup import QUICKSTART, ensure_web_key, is_example, prepare_files, protect_keys, run_check
+from ark_paths import LayoutError, adopt, is_example, locate, restore
+from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above app/
@@ -60,7 +61,7 @@ class ApiClient:
         except FileNotFoundError:
             token = ""
         if not token:
-            raise RuntimeError("api.key is missing or empty; run setup")
+            raise RuntimeError("secrets/api.key is missing or empty; run setup")
         req = urllib.request.Request(
             f"{self.base}/api/client{path}",
             data=None if payload is None else json.dumps(payload).encode(),
@@ -193,9 +194,9 @@ class RconClient:
         try:
             password = (self.root / f"rcon.{name}.key").read_bytes().rstrip(b"\r\n")
         except OSError:
-            raise RuntimeError(f"rcon.{name}.key is missing or unreadable; run setup") from None
+            raise RuntimeError(f"secrets/rcon.{name}.key is missing or unreadable; run setup") from None
         if not password.strip():
-            raise RuntimeError(f"rcon.{name}.key is empty; run setup")
+            raise RuntimeError(f"secrets/rcon.{name}.key is empty; run setup")
         if not password or b"\x00" in password or b"\r" in password or b"\n" in password or len(password) > 4096:
             raise ValueError("Invalid RCON key file")
         deadline = self.clock() + timeout
@@ -355,14 +356,14 @@ class Controller:
         self.servers = config["servers"]
         self.enabled = config.get("enabled", False)
         self.api = api
-        self.rcon = rcon if rcon is not None else RconClient(ROOT)
+        self.rcon = rcon if rcon is not None else RconClient(ROOT / "secrets")
         self.sleep = sleep
         self.clock = clock
         self.wall = wall
         self.log = log
         self.event_sink = None
         self.players = PlayerAwareness(self)
-        self.backup = BackupClient(self, ROOT, atomic_write)
+        self.backup = BackupClient(self, ROOT / "secrets", atomic_write)
         self.save_verifier = SaveVerifier(self)
         self.lock = threading.RLock()
         self.manual_maintenance_pending = False
@@ -1247,7 +1248,7 @@ def optional_web(ctl, monitor, guard, scheduler=None):
         return None
     try:
         if ensure_web_key(ROOT):
-            ctl.say("Created webui.key with a random dashboard password. Read it under Files; the username is admin.")
+            ctl.say("Created secrets/webui.key with a random dashboard password. Read it under Files; the username is admin.")
     except OSError:
         pass  # start_web reports the unusable key
     return start_web(ctl, monitor, guard, ROOT, scheduler)
@@ -1263,24 +1264,30 @@ def check_setup(ctl):
 
 
 def main():
-    path = ROOT / "controller.json"
+    try:
+        adopt(ROOT, lambda message: print(message, flush=True))
+    except (LayoutError, OSError) as exc:
+        detail = f"{type(exc).__name__}: could not move files to config, secrets and data" if isinstance(exc, OSError) else exc
+        raise SystemExit(f"FILE LOCATION ERROR: {detail}. No map was touched. Correct this under Files and start the controller again.") from None
+    path = locate(ROOT, "controller.json")
     try:
         raw = path.read_bytes()
         config = ConfigStore.decode(raw)
-        api = ApiClient(config["panel_url"], ROOT / "api.key")
+        api = ApiClient(config["panel_url"], locate(ROOT, "api.key"))
     except (OSError, ValueError) as exc:
-        detail = "controller.json is missing or unreadable" if isinstance(exc, OSError) else exc
+        detail = "config/controller.json is missing or unreadable" if isinstance(exc, OSError) else exc
         # A readable reason instead of a traceback; no map has been touched.
         raise SystemExit(f"CONFIGURATION ERROR: {detail}. Correct the file under Files and start the controller again.") from None
     protect_keys(ROOT)
     ctl = Controller(config, api, log=lambda message: print(message, flush=True))
     store = ConfigStore(path, ctl, raw)
-    notifier = DiscordNotifier(ctl, ROOT)
+    notifier = DiscordNotifier(ctl, ROOT / "secrets")
     ctl.event_sink = notifier.publish
     monitor = HealthMonitor(ctl, event=lambda payload: ctl.emit(**payload))
-    scheduler = Scheduler(ctl, ROOT / "scheduler-state.json", atomic_write)
-    guard = ROOT / ".shutdown-incomplete"
-    update_marker = ROOT / ".update-prepared"
+    scheduler = Scheduler(ctl, locate(ROOT, "scheduler-state.json"), atomic_write)
+    guard = locate(ROOT, ".shutdown-incomplete")
+    update_marker = locate(ROOT, ".update-prepared")
+    rollback = False
 
     def help_text():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
@@ -1294,6 +1301,7 @@ def main():
         ctl.say("      maintenance status | maintenance cancel")
         ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
+        ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
     def show_version():
@@ -1337,6 +1345,7 @@ def main():
                 show_version()
                 continue
             if parts == ["setup"]:
+                adopt(ROOT, ctl.say)  # files that were just placed in the server root
                 prepare_files(ctl.config, ROOT, ctl.say)
                 continue
             if parts == ["check"]:
@@ -1357,6 +1366,11 @@ def main():
                 else:
                     shutdown_maps(ctl, guard)
                 notifier.close()
+                if rollback and (updating or not ctl.enabled):
+                    try:
+                        restore(ROOT, ctl.say)
+                    except (LayoutError, OSError) as exc:
+                        ctl.say(f"WARNING: rollback not prepared: {exc}. Move the files back by hand; see the upgrade guide.")
                 ctl.say("Controller shutting down.")
                 return
             if parts[0] == "save-status":
@@ -1386,14 +1400,19 @@ def main():
                     raise ValueError("Use schedule list/history/preview or schedule enable/disable NAME")
                 continue
             if parts[0] == "update":
-                if parts == ["update", "prepare"]:
+                if parts in (["update", "prepare"], ["update", "prepare", "rollback"]):
+                    rollback = False
                     ctl.prepare_update(scheduled=lambda: bool(scheduler.pending))
+                    rollback = len(parts) == 3
+                    if rollback:
+                        ctl.say("ROLLBACK: when the controller stops, configuration, keys and data move back to the server root for version 0.5.0.")
                 elif parts == ["update", "cancel"]:
+                    rollback = False
                     ctl.cancel_update()
                 elif parts == ["update", "check"]:
                     updates.check(manual=True)
                 else:
-                    raise ValueError("Use update check, update prepare or update cancel")
+                    raise ValueError("Use update check, update prepare, update prepare rollback or update cancel")
                 continue
             if parts[0] == "maintenance":
                 if parts == ["maintenance", "status"]:

@@ -4,7 +4,7 @@ Monitoring is opt-in and read-only. It does not start, stop, restart, or save an
 
 ## Configure
 
-In controller.json, set health.enabled to true, then use config reload. For each map, configure its actual UDP game query host/port, not the game connection port or RCON port. Example:
+In `config/controller.json`, set health.enabled to true, then use config reload. For each map, configure its actual UDP game query host/port, not the game connection port or RCON port. Example:
 
 ```json
 {
@@ -29,7 +29,7 @@ In controller.json, set health.enabled to true, then use config reload. For each
 }
 ```
 
-Merge these settings into your existing controller.json; never replace the rest of the instance configuration with this partial example. The example host and ID are placeholders.
+Merge these settings into your existing `config/controller.json`; never replace the rest of the instance configuration with this partial example. The example host and ID are placeholders.
 
 - Poll interval 5–600 seconds. Failed observations back off exponentially to max_backoff_seconds; recovery is confirmed by consecutive successful samples.
 - API timeout 1–30 seconds and query timeout 1–15 seconds. UDP challenge exchange shares the query deadline; OS DNS resolution may take longer. Numeric addresses bypass DNS resolution; the probe uses the first resolved UDP address.

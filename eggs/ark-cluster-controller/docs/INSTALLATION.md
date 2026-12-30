@@ -13,15 +13,15 @@ New here? Follow the one-page [quick start](QUICKSTART.md). This page explains t
 1. Download `egg-ark-cluster-controller.json` from the [releases page](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases); choose a release named **ARK Cluster Controller**. The egg downloads the matching release bundle from GitHub during installation and verifies its SHA-256 checksum, so the node needs outgoing HTTPS access to GitHub.
 2. In Admin → Nests, create or select a suitable service nest, then Import Egg.
 3. Create a server using **ARK Cluster Controller**. Suggested starting resources: 128 MiB memory, 10–25% CPU, 256 MiB disk, no databases or additional allocations. Pterodactyl requires a primary allocation; use an unused internal dummy port. No public game port or firewall forwarding is necessary.
-4. Keep Start Server when Installed off until you configure it. The installer writes the program, creates a disabled `controller.json` example if absent, and excludes `api.key` from ordinary Pterodactyl backups via `.pteroignore`.
-5. Edit `controller.json` with your own panel HTTPS origin, aliases and eight-character server identifiers. Leave `enabled: false`.
+4. Keep Start Server when Installed off until you configure it. The installer writes the program, creates a disabled `config/controller.json` example if absent, and excludes `secrets/api.key` from ordinary Pterodactyl backups via `.pteroignore`.
+5. Edit `config/controller.json` with your own panel HTTPS origin, aliases and eight-character server identifiers. Leave `enabled: false`.
 
 ## Dedicated Client API account
 
 1. Create a **non-admin** panel account. Use a valid email address you control, or a deliberately non-deliverable placeholder only when supported and you can manage the password securely.
 2. For every managed server, invite that account as a subuser with exactly Control → Start and Stop. Add File → Read only for [save verification](SAVE_VERIFICATION.md) through the panel. Console permission is not needed. Restart is implemented by stop then start; the separate restart permission is not needed. Some panel versions implicitly grant websocket connection for subusers.
 3. Sign in as the service account and create a Client API key via Account → API Credentials. Do not use an administrative Application API key.
-4. Store the key as the only line of `api.key` in the controller server directory. Do not paste it into logs, issues, startup strings or GitHub.
+4. Store the key as the only line of `secrets/api.key` under **Files**. Do not paste it into logs, issues, startup strings or GitHub.
 
 The guided setup stores this key and the RCON passwords for you. Run it on the node while the controller is running:
 
@@ -41,7 +41,7 @@ Before enabling live control, follow [Direct RCON saves](RCON.md) to configure m
 
 1. Start the controller in read-only mode. Verify the console says READ-ONLY TEST and run `check`. Fix every `FAIL` line.
 2. Verify the target server's console save and graceful shutdown independently during a maintenance window. Check that the actual world save files are updated.
-3. Stop the controller while it is still in read-only mode. Edit `controller.json` and set `enabled: true`. If you want manual control only, set `autostart: false`.
+3. Stop the controller while it is still in read-only mode. Edit `config/controller.json` and set `enabled: true`. If you want manual control only, set `autostart: false`.
 4. Start the controller. With autostart enabled it starts configured offline game servers; already running or starting servers are skipped. Use `status all` for current state.
 5. On non-production servers, test `save all`, `stop all`, `start all`, `restart all`, and the top-level Panel Stop and Restart buttons. Verify Wings' stop timeout is long enough for the saves, optional backup, actual target shutdown and the up-to-five-second Discord drain.
 
@@ -53,7 +53,7 @@ Do not enable on an active production cluster until these behaviors have been ve
 
 This procedure keeps the game maps running:
 
-1. Under **Startup**, set **Controller version** to the release you want, for example `v0.5.0`. To roll back, choose an older release that has downloadable bundles (v0.5.0-rc.1 or later).
+1. Under **Startup**, set **Controller version** to the release you want, for example `v0.5.0`. To go back to 0.5.0, follow [Going back to 0.5.0](UPGRADING.md#going-back-to-050) instead, because that version expects your files in another place.
 2. Run `update prepare` in the controller console and wait for `UPDATE PREPARED`.
 3. Within 10 minutes, click **Settings → Reinstall Server**. Configuration, keys and scheduler state are kept. The previous version is saved in a `pre-install.*.bak` folder, which you may delete once the new version works.
 4. Start the controller and check `Controller version` in the first console line. If it still shows the old version, open the installation log: a failed download or checksum leaves the installed files unchanged.
@@ -66,7 +66,7 @@ After the update, autostart is skipped once, so a map that was offline stays off
 
 ### From a version without `update prepare`
 
-Set `enabled: false` in `controller.json` and run `config reload`. After it reports `READ-ONLY TEST`, stop the controller; this does not stop any map. Update, start the controller, set `enabled: true` and run `config reload` again.
+Set `enabled: false` in `config/controller.json` and run `config reload`. After it reports `READ-ONLY TEST`, stop the controller; this does not stop any map. Update, start the controller, set `enabled: true` and run `config reload` again.
 
 An egg from before 0.5.0 contains its own source and has no version setting. Import the new egg into the existing one once (Admin → Nests → the egg → Import), then follow the steps above.
 

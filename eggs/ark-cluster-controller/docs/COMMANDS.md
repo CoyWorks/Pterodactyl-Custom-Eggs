@@ -21,11 +21,12 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all force countdown | Use the configured manual force delay (default 300 seconds). |
 | maintenance status / maintenance cancel | Show or cancel an outstanding manual countdown before its shutdown phase. |
 | broadcast all MESSAGE / broadcast island MESSAGE | Show a message in the game on selected running maps, through RCON. At most 200 characters on one line; accents become plain letters, and emoji and the pipe character are refused. |
-| setup | Create the key files this configuration needs, as empty private files to fill in under Files. Creates `webui.key` with a random password if the dashboard is enabled. |
+| setup | Create the key files this configuration needs, as empty private files to fill in under Files. Creates `secrets/webui.key` with a random password if the dashboard is enabled. |
 | check | Test panel access, permissions, RCON, game query, key files and the dashboard configuration. Changes no settings and sends no saves or power actions. |
 | version | Show the running controller version and mode. |
 | update check | Look for a newer controller release on GitHub now. Reports only; never installs. |
 | update prepare / update cancel | For 10 minutes, let the next controller stop, restart or reinstall leave all maps running; see [Updating](INSTALLATION.md#updating). Blocks other actions meanwhile. |
+| update prepare rollback | The same, but for going [back to 0.5.0](UPGRADING.md#going-back-to-050): at the stop, configuration, keys and data move back to the server root. |
 | schedule list / schedule preview | Show configured schedules and next times. |
 | schedule history | Show recent execution claims and results. |
 | schedule enable NAME / schedule disable NAME | Edit an existing schedule's enabled flag. |
