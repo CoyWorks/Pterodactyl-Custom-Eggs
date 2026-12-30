@@ -52,7 +52,7 @@ The `players`, `scheduler`, `backup` and `discord` sections are optional and dis
 
 ## Per-map SaveWorld file verification
 
-Each server entry can set `game_settings` to `read` to compare its game settings with other maps; the default is `off`. See [Game settings](GAME_SETTINGS.md).
+Each server entry can set `game_settings` to `read` to compare its game settings with other maps, or to `write` to change them as well; the default is `off`. See [Game settings](GAME_SETTINGS.md).
 
 Each server entry can optionally include `save_verification` (disabled by default). See [Save verification](SAVE_VERIFICATION.md) for backend permissions, timeouts and example paths. Configure via JSON and `config reload`.
 

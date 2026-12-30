@@ -453,6 +453,159 @@ async function loadSettings(refresh) {
   $("settings-refresh").disabled = false;
 }
 const cellNotes = { default: "default", start: "start command", conflict: "set more than once", hidden: "hidden" };
+const changeStates = {
+  waiting: "Waiting for the next start",
+  writing: "Not confirmed; see the console",
+  applied: "Changed",
+  failed: "Not changed",
+  cancelled: "Cancelled",
+  replaced: "Replaced by a newer change",
+};
+function drawChanges() {
+  const box = $("settings-changes"),
+    open = settings.changes.filter((c) => ["waiting", "writing"].includes(c.status)),
+    recent = settings.changes.filter((c) => !open.includes(c)).slice(0, 5);
+  box.replaceChildren();
+  if (!open.length && !recent.length) return;
+  box.append(node("h3", "Changes"));
+  const list = node("ul", undefined, "changes");
+  for (const c of [...open, ...recent]) {
+    const li = node("li"),
+      text = node("span", title(c.map) + " · " + c.name + " → " + (c.value ?? "default"));
+    text.append(
+      node(
+        "small",
+        changeStates[c.status] + (c.reason ? ": " + c.reason : "") + (c.finished ? " · " + moment(c.finished) : ""),
+      ),
+    );
+    li.append(text);
+    if (c.status === "waiting") {
+      const b = node("button", "Cancel");
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          await post("/api/settings/cancel", { id: c.id });
+        } catch (e) {
+          alert(e.message);
+        }
+        loadSettings();
+      };
+      li.append(b);
+    } else if (c.status === "applied" && settings.writable.includes(c.map)) {
+      const row = settings.rows.find((r) => r.name === c.name && r.editable);
+      if (row) {
+        const b = node("button", "Undo");
+        b.onclick = () => openEdit(row, [c.map], c.previous);
+        li.append(b);
+      }
+    }
+    list.append(li);
+  }
+  box.append(list);
+}
+let editing = null,
+  plan = null;
+function clearPlan() {
+  plan = null;
+  $("edit-save").disabled = true;
+  $("edit-preview").replaceChildren();
+}
+function openEdit(row, maps, value) {
+  editing = row;
+  clearPlan();
+  const known = Object.values(row.cells).find((c) => c.value !== null && c.source !== "conflict");
+  $("edit-title").textContent = row.label;
+  $("edit-name").textContent = row.name + " in " + row.file;
+  const isBool = row.kind === "bool";
+  $("edit-bool").hidden = !isBool;
+  $("edit-value").hidden = isBool;
+  $("edit-value").inputMode = row.kind === "text" ? "text" : "decimal";
+  const start = value !== undefined && value !== null ? value : known ? known.value : (row.default ?? "");
+  if (isBool) $("edit-bool").value = String(start).toLowerCase() === "true" ? "True" : "False";
+  else $("edit-value").value = start;
+  $("edit-default").checked = value === null;
+  $("edit-default-text").textContent =
+    "Use ARK's default" + (row.default === null ? "" : " (" + row.default + ")") + " and remove the line from the file";
+  const box = $("edit-maps");
+  box.replaceChildren(node("legend", "Maps"));
+  for (const map of settings.writable) {
+    const line = node("label", undefined, "check"),
+      input = node("input");
+    input.type = "checkbox";
+    input.value = map;
+    input.checked = !maps || maps.includes(map);
+    const c = row.cells[map];
+    line.append(input, node("span", title(map) + (c && c.value !== null ? " · now " + c.value : "")));
+    box.append(line);
+  }
+  lockValue();
+  $("edit").showModal();
+}
+function lockValue() {
+  $("edit-value").disabled = $("edit-bool").disabled = $("edit-default").checked;
+}
+$("edit").addEventListener("input", () => {
+  lockValue();
+  clearPlan();
+});
+$("edit-cancel").onclick = () => $("edit").close();
+$("edit-check").onclick = async () => {
+  clearPlan();
+  const box = $("edit-preview"),
+    maps = [...document.querySelectorAll("#edit-maps input:checked")].map((x) => x.value);
+  if (!maps.length) {
+    box.append(node("p", "Choose at least one map.", "warning"));
+    return;
+  }
+  const value = $("edit-default").checked
+    ? null
+    : editing.kind === "bool"
+      ? $("edit-bool").value
+      : $("edit-value").value;
+  $("edit-check").disabled = true;
+  box.append(node("p", "Reading the files…", "muted"));
+  try {
+    const result = await post("/api/settings/preview", { name: editing.name, value, maps });
+    box.replaceChildren();
+    for (const row of result.maps) {
+      const item = node("div", undefined, "planned");
+      item.append(node("strong", title(row.map)));
+      if (row.error) item.append(node("p", "Not changed: " + row.error, "warning"));
+      else {
+        item.append(node("code", "− " + (row.before ?? "(not in the file)")));
+        item.append(node("code", "+ " + (row.after ?? "(line removed, ARK's default)")));
+        item.append(
+          node(
+            "small",
+            row.when === "now"
+              ? "The map is offline: the file is changed right away."
+              : "The map is online: changed at the next start or restart by the controller.",
+          ),
+        );
+      }
+      box.append(item);
+    }
+    plan = result.token;
+    $("edit-save").disabled = !plan;
+    if (plan) $("edit-save").focus();
+  } catch (e) {
+    box.replaceChildren(node("p", e.message, "warning"));
+  }
+  $("edit-check").disabled = false;
+};
+$("edit-save").onclick = async () => {
+  if (!plan) return;
+  const token = plan;
+  $("edit-save").disabled = true;
+  try {
+    await post("/api/settings/save", { token });
+    $("edit").close();
+    setTimeout(loadSettings, 1500);
+  } catch (e) {
+    clearPlan();
+    $("edit-preview").replaceChildren(node("p", e.message, "warning"));
+  }
+};
 function drawSettings() {
   if (!settings) return;
   const box = $("settings-messages"),
@@ -473,6 +626,7 @@ function drawSettings() {
         "muted",
       ),
     );
+  drawChanges();
   const view = $("settings-view").value,
     category = $("settings-category").value,
     words = $("settings-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -500,7 +654,12 @@ function drawSettings() {
         body.append(line);
       }
       const line = node("tr", undefined, row.differs ? "differs" : ""),
-        name = node("th", row.label);
+        name = node("th", row.editable && settings.writable.length ? undefined : row.label);
+      if (row.editable && settings.writable.length) {
+        const b = node("button", row.label, "link");
+        b.onclick = () => openEdit(row);
+        name.append(b);
+      }
       name.scope = "row";
       name.title = row.file + " [" + row.section + "] " + row.name;
       line.append(name);
@@ -525,7 +684,7 @@ function drawSettings() {
   $("settings-count").textContent = !maps.length
     ? ""
     : rows.length
-      ? rows.length + " settings · read at " + time(settings.at)
+      ? rows.length + (rows.length === 1 ? " setting" : " settings") + " · read at " + time(settings.at)
       : view === "differs"
         ? "No differences between these maps · read at " + time(settings.at)
         : "Nothing found for this choice.";

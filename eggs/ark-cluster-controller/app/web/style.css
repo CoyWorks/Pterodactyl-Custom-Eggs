@@ -412,3 +412,58 @@ select:focus-visible {
 #settings-table thead th {
   white-space: nowrap;
 }
+.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.changes {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+}
+.changes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.changes span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.changes small,
+.planned small {
+  display: block;
+  color: var(--muted);
+}
+#edit fieldset {
+  border: 0;
+  margin: 12px 0;
+  padding: 0;
+}
+#edit fieldset .check {
+  margin: 8px 0;
+}
+#edit [hidden] {
+  display: none;
+}
+#edit select,
+#edit #edit-value {
+  width: 100%;
+}
+.planned {
+  margin: 12px 0;
+}
+.planned code {
+  display: block;
+  overflow-wrap: anywhere;
+}

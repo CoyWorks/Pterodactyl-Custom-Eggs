@@ -26,6 +26,7 @@ from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_settings import SettingsReader, read_mode, startup_overrides
+from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
@@ -60,7 +61,9 @@ class ApiClient:
     def request(self, server_id, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False):
         return self.call(f"/servers/{server_id}/{endpoint}", endpoint, payload, timeout=timeout, max_bytes=max_bytes, raw=raw)
 
-    def call(self, path, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False):
+    def call(self, path, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False, content=None):
+        """content sends these exact bytes; payload is sent as JSON."""
+        writing = payload is not None or content is not None
         try:
             token = self.key_path.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
@@ -69,10 +72,10 @@ class ApiClient:
             raise RuntimeError("secrets/api.key is missing or empty; run setup")
         req = urllib.request.Request(
             f"{self.base}/api/client{path}",
-            data=None if payload is None else json.dumps(payload).encode(),
+            data=content if content is not None else None if payload is None else json.dumps(payload).encode(),
             headers={"Authorization": "Bearer " + token, "Accept": "application/json",
-                     "Content-Type": "application/json", "User-Agent": USER_AGENT},
-            method="GET" if payload is None else "POST",
+                     "Content-Type": "application/json" if content is None else "text/plain", "User-Agent": USER_AGENT},
+            method="POST" if writing else "GET",
         )
         try:
             with self.opener.open(req, timeout=timeout) as result:
@@ -81,10 +84,10 @@ class ApiClient:
                     raise RuntimeError("API response too large")
                 return body if raw else json.loads(body) if body else None
         except urllib.error.HTTPError as exc:
-            error = TransientMetadataError if payload is None and (exc.code in (404, 408, 429) or 500 <= exc.code <= 599) else RuntimeError
+            error = TransientMetadataError if not writing and (exc.code in (404, 408, 429) or 500 <= exc.code <= 599) else RuntimeError
             raise error(f"API HTTP {exc.code}: {endpoint}") from None
         except (urllib.error.URLError, TimeoutError) as exc:
-            error = TransientMetadataError if payload is None else RuntimeError
+            error = TransientMetadataError if not writing else RuntimeError
             raise error(f"API connection failed: {type(exc).__name__}") from None
 
     def permissions(self, server_id):
@@ -123,6 +126,11 @@ class ApiClient:
         """Bytes of one text file; needs the permission file.read-content."""
         query = urllib.parse.urlencode({"file": "/" + path.lstrip("/")})
         return self.request(server_id, "files/contents?" + query, timeout=timeout, max_bytes=max_bytes, raw=True)
+
+    def write_file(self, server_id, path, content, *, timeout=30):
+        """Replace one file; needs the permission file.create."""
+        query = urllib.parse.urlencode({"file": "/" + path.lstrip("/")})
+        self.call(f"/servers/{server_id}/files/write?{query}", "files/write", content=bytes(content), timeout=timeout, raw=True, max_bytes=65536)
 
     def resources(self, server_id, *, timeout=15):
         return self.request(server_id, "resources", timeout=timeout)["attributes"]
@@ -390,6 +398,7 @@ class Controller:
         self.update_until = None
         self.journal = journal if journal is not None else Journal(wall=wall, say=self.say)
         self.active = None  # what is running now, for display
+        self.before_start = None  # set by the settings editor
         self.operation = None  # (journal id, action, source) while the operation lock is held
         self.intent_lock = threading.Lock()
         self.intents = {}
@@ -554,6 +563,8 @@ class Controller:
             self.record_intent(name, "online")
             self.say(f"{name}: already {current}")
         elif current == "offline":
+            if self.before_start:
+                self.before_start(name)  # raises when the map must not start
             self.signal(name, "start")
             self.record_intent(name, "online")
             self.say(f"{name}: start accepted (use status to check readiness)")
@@ -1405,7 +1416,7 @@ def import_map(ctl, store, inventory, sid, name):
     ctl.say(f"Next: map enable {name}, then setup to create its key file, fill in the RCON password under Files, and run check.")
 
 
-def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=None):
+def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=None, editor=None):
     """A missing or damaged optional interface must never take the controller down."""
     try:
         from ark_web import start_web
@@ -1417,7 +1428,7 @@ def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=N
             ctl.say("Created secrets/webui.key with a random dashboard password. Read it under Files; the username is admin.")
     except OSError:
         pass  # start_web reports the unusable key
-    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings)
+    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings, editor)
 
 
 def check_setup(ctl):
@@ -1491,6 +1502,7 @@ def serve(journal):
         ctl.say("      maintenance status | maintenance cancel")
         ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
+        ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
         ctl.say("      history (operations) | history events|problems [MAP]")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
@@ -1512,13 +1524,14 @@ def serve(journal):
 
     updates = UpdateChecker(ctl)
     inventory, settings = Inventory(ctl), SettingsReader(ctl)
+    editor = SettingsEditor(ctl, settings)
     notifier.start()
     monitor.start()
     scheduler.start()
     updates.start()
     if not is_example(config):
         inventory.start()
-    web = optional_web(ctl, monitor, guard, scheduler, inventory, settings)
+    web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor)
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1551,7 +1564,8 @@ def serve(journal):
                 check_setup(ctl)
                 continue
             if parts[0] == "settings":
-                settings.show(parts[1:])
+                if not editor.command(parts[1:]):
+                    settings.show(parts[1:])
                 continue
             if parts[0] == "history":
                 show_history(ctl, parts[1:])

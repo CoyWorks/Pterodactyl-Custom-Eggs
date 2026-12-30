@@ -26,6 +26,7 @@ from ark_inventory import discovery_enabled
 from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
 from ark_paths import locate
 from ark_save_verification import verification_settings
+from ark_settings_edit import editable
 from ark_updates import update_check_enabled
 
 # Read once at start. Requests only select an entry here and never open a file.
@@ -171,6 +172,14 @@ class BoundedServer(http.server.ThreadingHTTPServer):
             self.say(f"Web request failed internally: {type(error).__name__}")
 
 
+SETTING_TEXTS = {
+    "setting_queued": ("Game setting will change", "info"),
+    "setting_applied": ("Game setting changed", "success"),
+    "setting_failed": ("Game setting not changed", "error"),
+    "setting_uncertain": ("Map not started: settings file not confirmed; see the console", "error"),
+}
+
+
 def event_text(payload):
     """Render only fixed event text; never forward raw logs or arbitrary fields."""
     kind = payload.get("kind")
@@ -181,6 +190,9 @@ def event_text(payload):
         label = f"forced {action}" if payload.get("mode") == "forced" else action
         return (f"{label.capitalize()} {'request completed' if kind == 'operation_completed' else 'failed or refused'}",
                 "success" if kind == "operation_completed" else "error")
+    if kind in SETTING_TEXTS:
+        name = str(payload.get("setting", ""))
+        return SETTING_TEXTS[kind][0] + (f": {name}" if editable(name) else ""), SETTING_TEXTS[kind][1]
     if kind == "maintenance_blocked":
         cause = {"players present": "players are online", "player count unknown": "the number of players is unknown"}.get(
             payload.get("reason"), "players present or player state unknown")
@@ -248,7 +260,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -448,7 +460,35 @@ class WebConsole:
         if not self.settings_reader:
             return {"at": None, "maps": [], "errors": {}, "rows": [], "warnings": {}, "missing": {}, "unread": []}
         result = self.settings_reader.read(refresh=refresh)
-        return {**result, "at": self.iso(result["at"])}
+        changes = [{**item, "created": self.iso(item["created"]), "finished": self.iso(item["finished"]) if item["finished"] else None}
+                   for item in (self.editor.changes() if self.editor else [])]
+        return {**result, "at": self.iso(result["at"]), "changes": changes, "writable": self.editor.writable() if self.editor else [],
+                "rows": [{**row, "editable": editable(row["name"])} for row in result["rows"]]}
+
+    def plan_setting(self, name, value, maps):
+        """Preview; the returned token stands for exactly this change."""
+        if not self.editor or not self.ctl.enabled or self.ctl.reserved():
+            raise ValueError("Controller is read-only or maintenance or an update is pending")
+        plan = self.editor.preview(name, value, maps)
+        ready = [row["map"] for row in plan["maps"] if not row["error"]]
+        token = secrets.token_urlsafe(24) if ready else None
+        with self.lock:
+            self.plan = (token, plan["name"], plan["value"], ready, self.clock() + 300) if ready else None
+        return {**plan, "token": token}
+
+    def save_setting(self, token):
+        with self.lock:
+            plan, self.plan = self.plan, None
+        if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[4]:
+            raise ValueError("The preview expired; look at the change again")
+        self.editor.queue(plan[1], plan[2], plan[3], "web")
+        return {"accepted": True}
+
+    def cancel_setting(self, number):
+        if not self.editor:
+            raise ValueError("Unknown request")
+        self.editor.cancel(number)
+        return {"accepted": True}
 
     def cluster_rows(self, row, config):
         view = self.inventory.view()
@@ -655,6 +695,12 @@ class WebConsole:
                         self.send(200, console.prepare(data["action"], data["target"]))
                     elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation", "force"} and {"action", "target"} <= set(data):
                         self.send(202, console.submit(**data))
+                    elif self.path == "/api/settings/preview" and set(data) == {"name", "value", "maps"}:
+                        self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
+                    elif self.path == "/api/settings/save" and set(data) == {"token"}:
+                        self.send(202, console.save_setting(data["token"]))
+                    elif self.path == "/api/settings/cancel" and set(data) == {"id"}:
+                        self.send(200, console.cancel_setting(data["id"]))
                     elif self.path == "/api/broadcast" and set(data) == {"target", "message"}:
                         self.send(202, console.submit("broadcast", data["target"], message=announcement_text(data["message"])))
                     else:
@@ -677,13 +723,13 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None):
+def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None, editor=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
-        web.scheduler, web.inventory, web.settings_reader = scheduler, inventory, settings_reader
+        web.scheduler, web.inventory, web.settings_reader, web.editor = scheduler, inventory, settings_reader, editor
         previous = ctl.event_sink
 
         def dispatch(event):

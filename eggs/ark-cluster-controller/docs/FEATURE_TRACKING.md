@@ -23,7 +23,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 
 | Issue | Feature | In 0.5.0 | Notes |
 | --- | --- | --- | --- |
-| [#95](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/95) | Per-server configuration profiles and cluster-wide ASE game settings editor | Partial, after 0.6.0 | Step 1: read and compare. Changing settings and profiles follow |
+| [#95](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/95) | Per-server configuration profiles and cluster-wide ASE game settings editor | Partial, after 0.6.0 | Reading, comparing and changing; profiles follow |
 | [#61](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/61) | Shared configuration profiles | Missing | Includes #57 |
 | [#56](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/56) | Crash detection and recovery | Partial | Health monitoring alerts; no automatic restart |
 | [#62](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/62) | Transfer safety checks | Missing | Documentation only |

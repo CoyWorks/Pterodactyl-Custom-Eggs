@@ -177,7 +177,7 @@ class ReaderTests(unittest.TestCase):
     def test_configuration_is_explicit(self):
         config = copy.deepcopy(CONFIG)
         module.validate_config(config)
-        for bad in ("write", True, None):
+        for bad in ("edit", True, None):
             config["servers"]["island"]["game_settings"] = bad
             with self.assertRaises(ValueError):
                 module.validate_config(config)
