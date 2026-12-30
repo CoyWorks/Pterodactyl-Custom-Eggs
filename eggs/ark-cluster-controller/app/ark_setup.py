@@ -23,6 +23,7 @@ from ark_maintenance import count_players, player_settings
 from ark_inventory import cluster_findings, describe
 from ark_paths import KEY_GLOBS, LayoutError, adopt, is_example, locate, make_folders
 from ark_save_verification import timestamp_ns, verification_settings
+from ark_settings import read_mode
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above app/
 QUICKSTART = "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/main/eggs/ark-cluster-controller/docs/QUICKSTART.md"
@@ -162,12 +163,14 @@ def check_map(ctl, name, spec, probe):
     try:
         granted = set(ctl.api.permissions(spec["id"]))
         needed = {"control.start", "control.stop"} | ({"file.read"} if by_panel else set())
+        if read_mode(spec) == "read":
+            needed |= {"file.read", "file.read-content"}
         if "*" in granted:
             lines.append(("WARN", f"{name}: the API account is an administrator or owner; use a dedicated subuser instead"))
         elif needed - granted:
             lines.append(("FAIL", f"{name}: missing permission(s): {', '.join(sorted(needed - granted))}"))
         else:
-            lines.append(("OK", f"{name}: start and stop permissions present"))
+            lines.append(("OK", f"{name}: required permissions present"))
         if "control.console" in granted:
             lines.append(("WARN", f"{name}: Console permission is not needed; remove it to limit damage from a leaked key"))
     except Exception as exc:

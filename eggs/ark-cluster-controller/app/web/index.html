@@ -15,6 +15,7 @@
         <span id="version" class="muted"></span>
       </div>
       <nav id="pages" class="actions">
+        <button data-page="settings" class="quiet">Settings</button>
         <button data-page="history" class="quiet">History</button>
         <button data-page="status" class="quiet">Status</button>
       </nav>
@@ -59,6 +60,37 @@
           </div>
           <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
         </section>
+      </section>
+      <section id="settings-panel" hidden>
+        <div class="sectionhead">
+          <h2>Game settings</h2>
+          <div class="actions">
+            <button id="settings-refresh">Read again</button><button class="back">Back to dashboard</button>
+          </div>
+        </div>
+        <section class="activity">
+          <div class="filters">
+            <select id="settings-view" aria-label="Show">
+              <option value="differs">Differences between maps</option>
+              <option value="changed">Changed from the default</option>
+              <option value="all">All settings</option>
+            </select>
+            <select id="settings-category" aria-label="Category"></select>
+            <input
+              id="settings-search"
+              type="search"
+              placeholder="Search, such as taming"
+              aria-label="Search settings"
+            />
+          </div>
+          <div id="settings-messages"></div>
+          <div class="tablebox"><table id="settings-table"></table></div>
+          <p id="settings-count" class="muted" role="status"></p>
+        </section>
+        <p class="muted">
+          This page only reads the files of the maps. A change in a file works after the map restarts. Passwords and web
+          addresses are never shown.
+        </p>
       </section>
       <section id="history-panel" hidden>
         <div class="sectionhead">

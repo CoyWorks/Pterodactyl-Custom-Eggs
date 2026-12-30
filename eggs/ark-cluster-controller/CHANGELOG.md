@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add **Restart** to the dashboard, for one map or for all running maps, with the same confirmation, player check and **Force** as Stop. Maps that are offline stay offline.
+- Add a **Settings** page and the `settings` command: compare the game settings of all maps, see what differs from ARK's defaults, and find settings that are doubled or in the wrong file. Read-only, and off until you allow it per map. See [Game settings](docs/GAME_SETTINGS.md).
 - Keep console messages that are written at the same moment on separate lines.
 
 ## 0.6.0 — Memory, history and cluster insight

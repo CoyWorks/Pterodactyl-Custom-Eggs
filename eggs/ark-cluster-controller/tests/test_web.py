@@ -316,6 +316,9 @@ class WebTests(unittest.TestCase):
         self.assertEqual(request("GET", "/api/status", {"Host": "localhost"})[0], 401)
         self.assertEqual(request("GET", "/app.js", {"Host": "localhost"})[0], 401)
         self.assertEqual(request("GET", "/api/history", {"Host": "localhost"})[0], 401)
+        self.assertEqual(request("GET", "/api/settings", {"Host": "localhost"})[0], 401)
+        self.assertEqual(request("GET", "/api/settings", auth)[0], 200)
+        self.assertEqual(request("GET", "/api/settings?file=/etc/passwd", auth)[0], 404)
         for query in ("", "?before=5&map=island&problems=1"):
             self.assertEqual(request("GET", "/api/history" + query, auth)[0], 200)
         for query in ("?before=0", "?before=1%20OR%201", "?map=../x", "?problems=0", "?x=1", "?map=a&map=b", "?junk"):

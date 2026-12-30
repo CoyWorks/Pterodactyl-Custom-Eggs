@@ -21,6 +21,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all force countdown | Use the configured manual force delay (default 300 seconds). |
 | maintenance status / maintenance cancel | Show or cancel an outstanding manual countdown before its shutdown phase. |
 | broadcast all MESSAGE / broadcast island MESSAGE | Show a message in the game on selected running maps, through RCON. At most 200 characters on one line; accents become plain letters, and emoji and the pipe character are refused. |
+| settings / settings MAP | Show the differences in game settings between the maps, or what one map changes from the defaults; see [Game settings](GAME_SETTINGS.md). |
 | history | Show the last 20 operations with time, source and result. |
 | history events [MAP] / history problems [MAP] | Show the last 20 events, or only warnings and errors, for all maps or one map. |
 | setup | Create the key files this configuration needs, as empty private files to fill in under Files. Creates `secrets/webui.key` with a random password if the dashboard is enabled. |

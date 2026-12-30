@@ -248,7 +248,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = None
+        self.scheduler = self.inventory = self.settings_reader = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -443,6 +443,13 @@ class WebConsole:
             groups[2]["rows"].append(row("Scheduler", "Stopped after an error; see the console", "error"))
         return {"groups": groups, "schedules": schedules, "started": self.started.isoformat()}
 
+    def game_settings(self, *, refresh=False):
+        """Settings per map. Passwords were already removed while reading."""
+        if not self.settings_reader:
+            return {"at": None, "maps": [], "errors": {}, "rows": [], "warnings": {}, "missing": {}, "unread": []}
+        result = self.settings_reader.read(refresh=refresh)
+        return {**result, "at": self.iso(result["at"])}
+
     def cluster_rows(self, row, config):
         view = self.inventory.view()
         if view["at"] is None:
@@ -615,6 +622,8 @@ class WebConsole:
                     self.send(200, console.snapshot())
                 elif self.path == "/api/status":
                     self.send(200, console.status_page())
+                elif self.path in ("/api/settings", "/api/settings?refresh=1"):
+                    self.send(200, console.game_settings(refresh=self.path.endswith("=1")))
                 elif self.path.partition("?")[0] == "/api/history":
                     try:
                         self.send(200, console.history(self.path.partition("?")[2]))
@@ -668,13 +677,13 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None):
+def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
-        web.scheduler, web.inventory = scheduler, inventory
+        web.scheduler, web.inventory, web.settings_reader = scheduler, inventory, settings
         previous = ctl.event_sink
 
         def dispatch(event):

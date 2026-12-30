@@ -25,6 +25,7 @@ from ark_integrations import BackupClient, DiscordNotifier, event_severity, back
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_paths import LayoutError, adopt, is_example, locate, restore
+from ark_settings import SettingsReader, read_mode, startup_overrides
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
 from ark_save_verification import SaveVerifier, verification_settings, backup_freshness
@@ -56,10 +57,10 @@ class ApiClient:
         self.key_path = pathlib.Path(key_path)
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def request(self, server_id, endpoint, payload=None, *, timeout=15, max_bytes=None):
-        return self.call(f"/servers/{server_id}/{endpoint}", endpoint, payload, timeout=timeout, max_bytes=max_bytes)
+    def request(self, server_id, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False):
+        return self.call(f"/servers/{server_id}/{endpoint}", endpoint, payload, timeout=timeout, max_bytes=max_bytes, raw=raw)
 
-    def call(self, path, endpoint, payload=None, *, timeout=15, max_bytes=None):
+    def call(self, path, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False):
         try:
             token = self.key_path.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
@@ -75,10 +76,10 @@ class ApiClient:
         )
         try:
             with self.opener.open(req, timeout=timeout) as result:
-                raw = result.read() if max_bytes is None else result.read(max_bytes + 1)
-                if max_bytes is not None and len(raw) > max_bytes:
+                body = result.read() if max_bytes is None else result.read(max_bytes + 1)
+                if max_bytes is not None and len(body) > max_bytes:
                     raise RuntimeError("API response too large")
-                return json.loads(raw) if raw else None
+                return body if raw else json.loads(body) if body else None
         except urllib.error.HTTPError as exc:
             error = TransientMetadataError if payload is None and (exc.code in (404, 408, 429) or 500 <= exc.code <= 599) else RuntimeError
             raise error(f"API HTTP {exc.code}: {endpoint}") from None
@@ -108,6 +109,7 @@ class ApiClient:
                                "memory": memory if type(memory) is int and memory > 0 else None,
                                "suspended": bool(item.get("is_suspended")), "installing": bool(item.get("is_installing")),
                                "transferring": bool(item.get("is_transferring")), "facts": startup_facts(item.get("invocation")),
+                               "overrides": startup_overrides(item.get("invocation")),
                                "addresses": [x["attributes"]["ip"] for x in allocations if x["attributes"].get("ip")]})
             if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
                 break
@@ -116,6 +118,11 @@ class ApiClient:
     def list_files(self, server_id, directory, *, timeout=15):
         query = urllib.parse.urlencode({"directory": "/" + directory.lstrip("/")})
         return self.request(server_id, "files/list?" + query, timeout=timeout, max_bytes=8 * 1024 * 1024)
+
+    def file_contents(self, server_id, path, *, timeout=15, max_bytes):
+        """Bytes of one text file; needs the permission file.read-content."""
+        query = urllib.parse.urlencode({"file": "/" + path.lstrip("/")})
+        return self.request(server_id, "files/contents?" + query, timeout=timeout, max_bytes=max_bytes, raw=True)
 
     def resources(self, server_id, *, timeout=15):
         return self.request(server_id, "resources", timeout=timeout)["attributes"]
@@ -338,6 +345,7 @@ def validate_config(data):
         command = spec.get("save_command", "saveworld")
         if not isinstance(command, str) or not command.strip() or "\n" in command or "\r" in command:
             raise ValueError(f"{name}: save_command must be a non-empty single-line game command")
+        read_mode(spec)
         verification = verification_settings(spec)
         if verification["enabled"] and verification["method"] == "bridge" and not backup_settings(data)["enabled"]:
             raise ValueError(f"{name}: bridge verification requires backup.enabled")
@@ -1204,7 +1212,7 @@ class ConfigStore:
         seen = set()
         for option in options:
             key, sep, value = option.partition("=")
-            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port") or key in seen:
+            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port", "game_settings") or key in seen:
                 raise ValueError("Invalid or duplicate map option")
             seen.add(key)
             if value == "-" and key.startswith(("query_", "rcon_")):
@@ -1397,7 +1405,7 @@ def import_map(ctl, store, inventory, sid, name):
     ctl.say(f"Next: map enable {name}, then setup to create its key file, fill in the RCON password under Files, and run check.")
 
 
-def optional_web(ctl, monitor, guard, scheduler=None, inventory=None):
+def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=None):
     """A missing or damaged optional interface must never take the controller down."""
     try:
         from ark_web import start_web
@@ -1409,7 +1417,7 @@ def optional_web(ctl, monitor, guard, scheduler=None, inventory=None):
             ctl.say("Created secrets/webui.key with a random dashboard password. Read it under Files; the username is admin.")
     except OSError:
         pass  # start_web reports the unusable key
-    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory)
+    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings)
 
 
 def check_setup(ctl):
@@ -1482,6 +1490,7 @@ def serve(journal):
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
         ctl.say("      broadcast all|alias|group MESSAGE | version")
+        ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      history (operations) | history events|problems [MAP]")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
@@ -1502,14 +1511,14 @@ def serve(journal):
                  autostart=config.get("autostart", True), blocked=guard.exists())
 
     updates = UpdateChecker(ctl)
-    inventory = Inventory(ctl)
+    inventory, settings = Inventory(ctl), SettingsReader(ctl)
     notifier.start()
     monitor.start()
     scheduler.start()
     updates.start()
     if not is_example(config):
         inventory.start()
-    web = optional_web(ctl, monitor, guard, scheduler, inventory)
+    web = optional_web(ctl, monitor, guard, scheduler, inventory, settings)
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1540,6 +1549,9 @@ def serve(journal):
                 continue
             if parts == ["check"]:
                 check_setup(ctl)
+                continue
+            if parts[0] == "settings":
+                settings.show(parts[1:])
                 continue
             if parts[0] == "history":
                 show_history(ctl, parts[1:])
