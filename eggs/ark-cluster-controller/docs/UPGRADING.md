@@ -35,7 +35,7 @@ Up to 0.5.0 all files were in the server root. Since 0.6.0:
 | `app/` | The program; replaced at every installation, so do not store files here |
 | `config/` | `controller.json`, `controller.json.previous`, `webui.json` |
 | `secrets/` | `api.key`, `rcon.ALIAS.key`, `discord.NAME.key`, `webui.key`, `backup.key` |
-| `data/` | Schedule history and markers that the controller maintains |
+| `data/` | Operation journal, schedule history and markers that the controller maintains |
 
 The normal [update](INSTALLATION.md#updating) is enough. At its first start the new version moves your files; you see one line about it in the console. Files are renamed and not copied, so no old copy of a key stays behind. An interrupted move continues at the next start. `secrets/` is excluded from Pterodactyl backups.
 

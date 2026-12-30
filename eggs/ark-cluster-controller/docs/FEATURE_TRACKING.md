@@ -12,7 +12,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#83](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/83) | Runtime folder migration: installer and compatibility bootstrap | Done after 0.5.0 | Program in `app/` |
 | [#84](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/84) | Separate and protect controller configuration, secrets and persistent data | Done after 0.5.0 | `config/`, `secrets/` and `data/`, with migration and rollback |
 | [#85](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/85) | Split embedded web UI assets from controller Python | Done after 0.5.0 | Ordinary files in `app/web/` |
-| [#82](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/82) | Persistent operation journal, locks and crash reconciliation | Partial | The scheduler has a journal; desired map state is lost at a restart, except after `update prepare` |
+| [#82](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/82) | Persistent operation journal, locks and crash reconciliation | Done after 0.5.0 | SQLite journal; interrupted work is reported, never repeated |
 | [#33](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/33) | Minimal local controller web interface | Partial | Start, Save, Stop, messages, activity and status; no resources or player counts |
 | [#65](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/65) | Health alerts and audit log | Partial | Events with their source go to the console, dashboard and Discord; the history is lost at a restart |
 | [#54](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/54) | Map inventory and discovery | Partial | The guided setup lists panel servers; no periodic comparison |

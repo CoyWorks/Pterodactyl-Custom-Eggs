@@ -17,7 +17,7 @@ from ark_updates import BUNDLE, TAG_PREFIX, version_key
 
 DEST = HERE / "egg-ark-cluster-controller.json"
 MODULES = ("controller.py", "ark_setup.py",  # start files in the server root
-           "app/ark_controller.py", "app/ark_integrations.py", "app/ark_maintenance.py", "app/ark_paths.py", "app/ark_save_verification.py",
+           "app/ark_controller.py", "app/ark_integrations.py", "app/ark_journal.py", "app/ark_maintenance.py", "app/ark_paths.py", "app/ark_save_verification.py",
            "app/ark_setup.py", "app/ark_updates.py", "app/ark_web.py",
            "app/web/index.html", "app/web/style.css", "app/web/app.js")
 VERSION_FILE = "app/ark_integrations.py"

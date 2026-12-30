@@ -21,6 +21,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all force countdown | Use the configured manual force delay (default 300 seconds). |
 | maintenance status / maintenance cancel | Show or cancel an outstanding manual countdown before its shutdown phase. |
 | broadcast all MESSAGE / broadcast island MESSAGE | Show a message in the game on selected running maps, through RCON. At most 200 characters on one line; accents become plain letters, and emoji and the pipe character are refused. |
+| history | Show the last 20 operations with time, source and result. |
 | setup | Create the key files this configuration needs, as empty private files to fill in under Files. Creates `secrets/webui.key` with a random password if the dashboard is enabled. |
 | check | Test panel access, permissions, RCON, game query, key files and the dashboard configuration. Changes no settings and sends no saves or power actions. |
 | version | Show the running controller version and mode. |
@@ -60,7 +61,7 @@ Map options are `id`, `save_command`, `query_host`, `query_port`, `rcon_host`, a
 
 ## Pterodactyl power buttons
 
-- **Start:** starts the controller; with autostart enabled and no guard marker, starts offline managed servers.
+- **Start:** starts the controller; with autostart enabled and no guard marker, starts offline managed servers, except maps that were stopped on purpose earlier.
 - **Stop:** sends the Egg's `shutdown` command, which runs the same pre-save/stop workflow and exits the controller. After `update prepare`, it exits without stopping any map.
 - **Restart:** panel stops then starts the controller. With an enabled autostart setting this acts as a cluster restart; if shutdown was incomplete, the guard blocks automatic start. With autostart disabled, use `restart all` for cluster restart.
 - **Kill:** avoid it. Forced termination of the controller does not coordinate shutdown of games.

@@ -189,6 +189,7 @@ def event_text(payload):
         "health_alert": ("Health alert", "warning"),
         "health_recovered": ("Health recovered", "success"),
         "shutdown_failed": ("Shutdown incomplete", "error"),
+        "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
         "restart_failed": ("Restart unfinished; maps may still be offline", "error"),
         "maintenance_countdown": ("Forced maintenance countdown started", "warning"),
         "maintenance_cancelled": ("Forced maintenance cancelled", "warning"),
@@ -315,7 +316,9 @@ class WebConsole:
                 row("Health monitoring", "On", "success") if health else
                 row("Health monitoring", "Off: map buttons are unavailable here", "warning"),
                 row("Save file verification", f"{verified} of {len(maps)} maps", "success" if maps and verified == len(maps) else "info"),
-                row("Start maps with controller", "On" if config.get("autostart", True) else "Off")]},
+                row("Start maps with controller", "On" if config.get("autostart", True) else "Off"),
+                row("Operation journal", "Unavailable: see the console", "warning") if self.ctl.journal.failed else
+                row("Operation journal", "On", "success")]},
             {"title": "Services", "rows": [
                 row("Discord notifications", f"On, {len(discord['destinations'])} destination(s)", "success") if discord["enabled"] else
                 row("Discord notifications", "Off"),

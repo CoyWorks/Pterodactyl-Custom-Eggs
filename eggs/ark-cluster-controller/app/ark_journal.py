@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Durable record of operations and of the state each map should be in.
+
+The journal explains and remembers; it never repeats an operation. The panel stays the
+authority on the real state of a map. If the journal cannot be used, automatic starts and
+schedules are refused, while an operator can still save, stop and start maps.
+"""
+import json
+import os
+import sqlite3
+import threading
+import time
+
+SCHEMA = 1
+KEEP_SECONDS = 90 * 86400
+KEEP_OPERATIONS = 5000
+# "resume": stopped only because the controller itself was stopped.
+DESIRED = ("online", "offline", "resume")
+
+
+class Journal:
+    def __init__(self, path=":memory:", *, wall=time.time, say=print):
+        self.path, self.wall, self.say = path, wall, say
+        self.lock = threading.RLock()
+        self.failed = False
+        self.db = None
+        self.wanted = {}
+        try:
+            if path != ":memory:" and not os.path.lexists(path):
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            self.db = sqlite3.connect(path, timeout=5, check_same_thread=False, isolation_level=None)
+            self.prepare()
+            self.wanted = dict(self.db.execute("SELECT server, state FROM desired"))
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            self.fail(exc)
+
+    def prepare(self):
+        version, = self.db.execute("PRAGMA user_version").fetchone()
+        if version > SCHEMA:
+            raise ValueError("made by a newer controller version")
+        self.db.execute("PRAGMA synchronous=FULL")
+        if version < 1:
+            self.db.executescript("""BEGIN IMMEDIATE;
+                CREATE TABLE desired (server TEXT PRIMARY KEY, state TEXT NOT NULL, at REAL NOT NULL);
+                CREATE TABLE operations (id INTEGER PRIMARY KEY AUTOINCREMENT, started REAL NOT NULL, finished REAL,
+                    source TEXT NOT NULL, action TEXT NOT NULL, maps TEXT NOT NULL, status TEXT NOT NULL);
+                CREATE TABLE signals (operation INTEGER NOT NULL REFERENCES operations(id), at REAL NOT NULL,
+                    map TEXT NOT NULL, signal TEXT NOT NULL, result TEXT NOT NULL);
+                CREATE INDEX signals_operation ON signals(operation);
+                PRAGMA user_version=1;
+                COMMIT;""")
+
+    def fail(self, exc):
+        if not self.failed:
+            self.failed = True
+            reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            self.say(f"OPERATION JOURNAL UNAVAILABLE ({reason}): automatic starts and schedules are refused; manual commands still work. "
+                     "Check free disk space. If data/controller.sqlite3 is damaged, stop the controller with update prepare, delete that file and start again.")
+
+    def execute(self, sql, values=()):
+        """Run one durable statement. Returns None after a failure; never raises."""
+        with self.lock:
+            if self.db is None or self.failed:
+                return None
+            try:
+                return self.db.execute(sql, values)
+            except sqlite3.Error as exc:
+                self.fail(exc)
+                return None
+
+    def rows(self, sql, values=()):
+        with self.lock:
+            cursor = self.execute(sql, values)
+            try:
+                return cursor.fetchall() if cursor else []
+            except sqlite3.Error as exc:
+                self.fail(exc)
+                return []
+
+    def close(self):
+        with self.lock:
+            if self.db is not None:
+                self.db.close()
+                self.db = None
+
+    # --- Desired state ---
+
+    def remember(self, server, state):
+        if state not in DESIRED:
+            raise ValueError("Invalid desired state")
+        with self.lock:
+            if self.wanted.get(server) != state:
+                self.wanted[server] = state
+                self.execute("INSERT OR REPLACE INTO desired VALUES (?, ?, ?)", (server, state, self.wall()))
+
+    def desired(self):
+        with self.lock:
+            return dict(self.wanted)
+
+    def forget_others(self, servers):
+        """A map that was disabled or removed starts without history when it returns."""
+        with self.lock:
+            for server in set(self.wanted) - set(servers):
+                del self.wanted[server]
+                self.execute("DELETE FROM desired WHERE server = ?", (server,))
+
+    # --- Operations ---
+
+    def begin(self, action, maps, source):
+        with self.lock:
+            cursor = self.execute("INSERT INTO operations (started, source, action, maps, status) VALUES (?, ?, ?, ?, 'running')",
+                                  (self.wall(), source, action, json.dumps(list(maps))))
+            return cursor.lastrowid if cursor else None
+
+    def signal(self, operation, name, signal, result):
+        """Record 'sending' before a power signal, so an interruption cannot hide it."""
+        if operation is not None:
+            self.execute("INSERT INTO signals VALUES (?, ?, ?, ?, ?)", (operation, self.wall(), name, signal, result))
+
+    def finish(self, operation, status):
+        if operation is None:
+            return
+        with self.lock:
+            self.execute("UPDATE operations SET finished = ?, status = ? WHERE id = ?", (self.wall(), status, operation))
+            for table, column in (("signals", "operation"), ("operations", "id")):
+                self.execute(f"DELETE FROM {table} WHERE {column} IN (SELECT id FROM operations WHERE status != 'running' "
+                             "AND (started < ? OR id <= ?))", (self.wall() - KEEP_SECONDS, operation - KEEP_OPERATIONS))
+
+    def interrupted(self):
+        """Close operations that a previous process left unfinished, and return them once."""
+        with self.lock:
+            found = [self.record(row) for row in self.rows(
+                "SELECT id, started, finished, source, action, maps, status FROM operations WHERE status = 'running' ORDER BY id")]
+            for item in found:
+                self.finish(item["id"], "interrupted")
+            return found
+
+    def recent(self, limit=20):
+        return [self.record(row) for row in self.rows(
+            "SELECT id, started, finished, source, action, maps, status FROM operations ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def record(self, row):
+        item = dict(zip(("id", "started", "finished", "source", "action", "maps", "status"), row))
+        item["maps"] = json.loads(item["maps"])
+        item["signals"] = {}
+        for name, signal in self.rows("SELECT map, signal FROM signals WHERE operation = ? ORDER BY rowid", (item["id"],)):
+            sent = item["signals"].setdefault(name, [])
+            if signal not in sent:
+                sent.append(signal)
+        return item
+
+
+class AlreadyRunning(RuntimeError):
+    pass
+
+
+class InstanceLock:
+    """Two controllers on the same files would send conflicting power signals."""
+
+    def __init__(self, path):
+        self.stream = None
+        try:
+            import fcntl
+        except ImportError:
+            return  # not on POSIX: development only
+        stream = open(path, "a")
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            stream.close()
+            raise AlreadyRunning("another controller process already uses these files") from None
+        except OSError:
+            stream.close()  # file system without locks
+            return
+        self.stream = stream
+
+    def close(self):
+        if self.stream:
+            self.stream.close()
+            self.stream = None

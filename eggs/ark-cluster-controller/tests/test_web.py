@@ -125,6 +125,7 @@ class WebTests(unittest.TestCase):
 
     def test_status_page_is_complete_and_free_of_internal_details(self):
         self.ctl.update_pending = lambda: False
+        self.ctl.journal = SimpleNamespace(failed=False)
         self.ctl.config = {"panel_url": "https://SECRET.example", "servers": {
             "island": {"id": "SECRETid", "rcon_host": "SECRET", "rcon_port": 1}, "center": {"id": "x", "enabled": False}},
             "players": {"enabled": True}, "discord": {"enabled": True, "destinations": {"hiddenname": ["*"]}},

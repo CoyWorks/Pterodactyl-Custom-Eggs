@@ -83,16 +83,17 @@ class UpdateTests(unittest.TestCase):
     def test_resume_adopts_running_maps_only_once(self):
         self.api.states["89abcdef"] = "offline"
         self.marker.touch()
-        self.assertTrue(module.resume_after_update(self.ctl, self.marker))
+        self.assertTrue(module.update_marker_valid(self.marker))
+        module.restore_maps(self.ctl, resumed=True, autostart=True, blocked=False)
         self.assertEqual(self.api.events, [])
         self.assertEqual({k: v[0] for k, v in self.ctl.intent_snapshot()[1].items()}, {"01234567": "online"})
-        self.assertFalse(module.resume_after_update(self.ctl, self.marker))
+        self.assertFalse(module.update_marker_valid(self.marker))
 
     def test_stale_marker_uses_normal_autostart(self):
         self.marker.touch()
         old = self.marker.stat().st_mtime - module.UPDATE_MARKER_SECONDS - 60
         os.utime(self.marker, (old, old))
-        self.assertFalse(module.resume_after_update(self.ctl, self.marker))
+        self.assertFalse(module.update_marker_valid(self.marker))
         self.assertFalse(self.marker.exists())
 
     def run_main(self, *commands, **config):
