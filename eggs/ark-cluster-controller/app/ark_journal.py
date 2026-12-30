@@ -11,13 +11,13 @@ import sqlite3
 import threading
 import time
 
-SCHEMA = 2
+SCHEMA = 3
 KEEP_SECONDS = 90 * 86400
 KEEP_OPERATIONS = 5000
 KEEP_EVENTS = 20000
 PRUNE_EVERY = 200
 # Only these fields are stored. Values are fixed texts and names made by the controller itself.
-EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode")
+EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server")
 # "resume": stopped only because the controller itself was stopped.
 DESIRED = ("online", "offline", "resume")
 
@@ -58,6 +58,11 @@ class Journal:
                 CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL,
                     level TEXT NOT NULL, maps TEXT NOT NULL, details TEXT NOT NULL, operation INTEGER);
                 PRAGMA user_version=2;
+                COMMIT;""")
+        if version < 3:
+            self.db.executescript("""BEGIN IMMEDIATE;
+                CREATE TABLE seen (kind TEXT NOT NULL, item TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (kind, item));
+                PRAGMA user_version=3;
                 COMMIT;""")
 
     def fail(self, exc):
@@ -159,6 +164,11 @@ class Journal:
                 sent.append(signal)
         return item
 
+
+    def first_time(self, kind, item):
+        """True once per item, also across restarts. False when that cannot be recorded."""
+        cursor = self.execute("INSERT OR IGNORE INTO seen VALUES (?, ?, ?)", (kind, item, self.wall()))
+        return bool(cursor and cursor.rowcount == 1)
 
     # --- Events ---
 

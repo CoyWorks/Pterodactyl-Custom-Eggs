@@ -184,8 +184,8 @@ class FileTests(SetupCase):
 class CheckTests(SetupCase):
     def check(self, *, probe=lambda *_: None, **changes):
         config = {**copy.deepcopy(CONFIG), "players": {"enabled": True}, **changes}
-        for spec in config["servers"].values():
-            spec.update(rcon_host="10.0.0.5", rcon_port=27020)
+        for number, spec in enumerate(config["servers"].values()):
+            spec.update(rcon_host="10.0.0.5", rcon_port=27020 + number)
         ctl = module.Controller(config, self.api, rcon=self.api, log=self.said.append)
         self.said.clear()
         return run_check(ctl, self.root, self.said.append, probe=probe, load_web=load_settings)
@@ -195,6 +195,22 @@ class CheckTests(SetupCase):
         self.assertTrue(self.check(), self.text())
         self.assertIn("RCON works; 0 player(s)", self.text())
         self.assertEqual(self.api.events, [])
+
+    def test_stale_world_and_backup_bridge(self):
+        locate(self.root, "api.key").write_text("token")
+        servers = copy.deepcopy(CONFIG["servers"])
+        for spec in servers.values():
+            spec["save_verification"] = {"enabled": True, "method": "pterodactyl", "file": "Saved/World.ark"}
+        self.api.granted.append("file.read")
+        self.api.list_files = lambda sid, folder: {"data": [{"attributes": {
+            "name": "World.ark", "modified_at": "2020-01-01T00:00:00+00:00" if sid == "01234567" else "2999-01-01T00:00:00+00:00"}}]}
+        self.assertFalse(self.check(servers=servers, backup={"enabled": True, "policy": "off", "spool_path": str(self.root / "none")}))
+        self.assertIn("[WARN] island: the map runs, but its world file is", self.text())
+        self.assertNotIn("[WARN] ragnarok: the map runs", self.text())
+        self.assertIn("[FAIL] backup bridge does not answer", self.text())
+        ctl = SimpleNamespace(backup=SimpleNamespace(request=lambda *_, **__: {"watcher_scopes": [
+            {"map": "island", "available": False}, {"map": None, "available": True, "latest": None}, {"map": "x", "available": True, "latest": "a", "invalid_count": 2}]}))
+        self.assertEqual([level for level, _ in ark_setup.check_backup(ctl)], ["OK", "FAIL", "WARN", "WARN"])
 
     def test_missing_key_and_example(self):
         self.assertFalse(self.check())

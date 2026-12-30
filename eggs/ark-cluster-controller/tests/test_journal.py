@@ -99,6 +99,7 @@ class JournalTests(JournalCase):
         journal = self.journal()
         journal.remember(ISLAND, "offline")
         journal.execute("DROP TABLE events")
+        journal.execute("DROP TABLE seen")
         journal.execute("PRAGMA user_version=1")
         journal.close()
         journal = self.journal()
