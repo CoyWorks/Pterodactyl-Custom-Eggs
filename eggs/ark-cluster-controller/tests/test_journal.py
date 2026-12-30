@@ -261,6 +261,21 @@ class RestoreTests(JournalCase):
             with self.assertRaises(ValueError):
                 module.show_history(self.ctl, bad)
 
+    def test_forced_stop_skips_only_the_player_check(self):
+        self.controller(players={"enabled": True})
+        self.api.list_players = lambda name, spec, *, timeout=5: b"0. Player, 76561198000000000" if name == "ragnarok" else b"No Players Connected"
+        self.assertFalse(self.ctl.run_target("stop", "all", source="web"))
+        blocked, = (x for x in self.events if x["kind"] == "maintenance_blocked")
+        self.assertEqual((blocked["maps"], blocked["reason"]), (["ragnarok"], "players present"))
+        self.api.events.clear()
+        with patch.object(self.api, "save_world", side_effect=RuntimeError("no")):
+            self.assertFalse(self.ctl.run_target("stop", "ragnarok", source="web", force_players=True))
+        self.assertEqual([x for x in self.api.events if x[0] == "stop"], [])  # no save, no stop
+        self.assertTrue(self.ctl.run_target("stop", "ragnarok", source="web", force_players=True))
+        self.assertEqual(self.api.states[RAGNAROK], "offline")
+        done = self.ctl.journal.events(1)[0]
+        self.assertEqual((done["kind"], done["mode"], done["source"]), ("operation_completed", "forced", "web"))
+
     def test_events_are_linked_to_their_operation(self):
         self.controller().run_target("save", "island")
         self.ctl.emit("health_alert", map="island")

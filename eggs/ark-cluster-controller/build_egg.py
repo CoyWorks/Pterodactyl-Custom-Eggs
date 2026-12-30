@@ -93,7 +93,7 @@ def tag_version(tag):
 def notes(release):
     """Changelog section for a release. Until it has its own section, that is Unreleased."""
     text = (HERE / "CHANGELOG.md").read_text(encoding="utf-8")
-    for name in (release[1:], "Unreleased"):
+    for name in (release[1:], release[1:].partition("-")[0], "Unreleased"):
         section = re.search(rf"^## {re.escape(name)}(?: [^\n]*)?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
         if section and section[1].strip():
             break

@@ -177,15 +177,19 @@ def event_text(payload):
     if kind in ("operation_completed", "operation_failed"):
         if action not in ("start", "stop", "save", "restart", "backup"):
             return None
-        return (f"{action.capitalize()} {'request completed' if kind == 'operation_completed' else 'failed or refused'}",
+        label = f"forced {action}" if payload.get("mode") == "forced" else action
+        return (f"{label.capitalize()} {'request completed' if kind == 'operation_completed' else 'failed or refused'}",
                 "success" if kind == "operation_completed" else "error")
+    if kind == "maintenance_blocked":
+        cause = {"players present": "players are online", "player count unknown": "the number of players is unknown"}.get(
+            payload.get("reason"), "players present or player state unknown")
+        return f"Stop blocked: {cause}", "warning"
     messages = {
         "save_rcon_confirmed": ("World Saved acknowledged", "info"),
         "save_file_updated": ("Save file updated; checking stability", "info"),
         "save_verified": ("Save verified", "success"),
         "save_verification_failed": ("Save verification failed", "error"),
         "save_verification_timeout": ("Save verification timed out", "error"),
-        "maintenance_blocked": ("Stop blocked: players present or player state unknown", "warning"),
         "maintenance_warning": ("Maintenance warning sent", "warning"),
         "backup_completed": ("Backup verified", "success"),
         "backup_failed": ("Backup failed or unconfirmed", "error"),
@@ -472,7 +476,8 @@ class WebConsole:
             if not self.stop_protected():
                 raise ValueError(STOP_UNPROTECTED)
             roster = self.roster(target)
-            phrase = "STOP " + ("ALL" if target == "all" else target)
+            # The token is bound to the selection, and the dialog names every map.
+            phrase = "STOP ALL" if target == "all" else "STOP"
             token = secrets.token_urlsafe(24)
             with self.lock:
                 if self.closing or self.job and self.job["state"] == "running":
@@ -482,7 +487,9 @@ class WebConsole:
         finally:
             self.ctl.lock.release()
 
-    def submit(self, action, target, token=None, confirmation=None, *, message=None):
+    def submit(self, action, target, token=None, confirmation=None, *, message=None, force=False):
+        if type(force) is not bool or force and action != "stop":
+            raise ValueError("Invalid request")
         if action not in ("start", "stop", "save") and not (action == "broadcast" and message is not None):
             raise ValueError("Unsupported action")
         if not self.ctl.lock.acquire(blocking=False):
@@ -506,10 +513,10 @@ class WebConsole:
             ident = self.job["id"]
         finally:
             self.ctl.lock.release()
-        threading.Thread(target=self.execute, args=(ident, action, target, roster, message), daemon=True).start()
+        threading.Thread(target=self.execute, args=(ident, action, target, roster, message, force), daemon=True).start()
         return {"accepted": True, "id": ident}
 
-    def execute(self, ident, action, target, roster, message=None):
+    def execute(self, ident, action, target, roster, message=None, force=False):
         ok = False
         acquired = self.ctl.lock.acquire(blocking=False)
         try:
@@ -524,8 +531,9 @@ class WebConsole:
                 self.note("Action refused: configuration changed", "warning")
                 return
             names = [name for name, _ in roster]
-            self.note(f"{action.capitalize()} requested", targets=names)
-            self.ctl.say(f"Web console: {action} requested for {', '.join(names)}")
+            label = "forced stop" if force else action
+            self.note(f"{label.capitalize()} requested", "warning" if force else "info", names)
+            self.ctl.say(f"Web console: {label} requested for {', '.join(names)}")
             if action == "broadcast":
                 ok = self.ctl.announce(names, message, source="web")
                 return
@@ -541,7 +549,8 @@ class WebConsole:
                     self.note("No running maps to save", "info")
                     ok = True
                     return
-            ok = self.ctl.run(action, names, source="web")  # all existing fail-closed gates apply
+            # Force skips only the player check; saving and all other gates still apply.
+            ok = self.ctl.run(action, names, source="web", force_players=force)
             if ok and action == "start" and target == "all":
                 self.guard.unlink(missing_ok=True)
         except Exception:
@@ -632,7 +641,7 @@ class WebConsole:
                         raise ValueError("Invalid request")
                     if self.path == "/api/prepare-stop" and set(data) == {"target"}:
                         self.send(200, console.prepare_stop(data["target"]))
-                    elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation"} and {"action", "target"} <= set(data):
+                    elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation", "force"} and {"action", "target"} <= set(data):
                         self.send(202, console.submit(**data))
                     elif self.path == "/api/broadcast" and set(data) == {"target", "message"}:
                         self.send(202, console.submit("broadcast", data["target"], message=announcement_text(data["message"])))

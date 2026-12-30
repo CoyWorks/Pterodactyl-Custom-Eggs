@@ -90,15 +90,18 @@
     <dialog id="confirm">
       <h2>Confirm stop</h2>
       <p id="stop-maps"></p>
-      <p>
-        Each running map must pass its normal player checks and save successfully before shutdown. This does not force
-        players offline.
-      </p>
+      <p id="stop-players"></p>
+      <p>Every running map is saved first. If a save fails, nothing is stopped.</p>
+      <label class="check"
+        ><input id="force" type="checkbox" /><span
+          >Force: also stop when players are online or the number of players is unknown. They are disconnected without a
+          warning.</span
+        ></label
+      >
       <label for="phrase">Type <strong id="expected"></strong> to continue.</label
       ><input id="phrase" autocomplete="off" spellcheck="false" />
       <div class="actions end">
-        <button id="cancel" autofocus>Cancel</button
-        ><button id="stop-confirm" class="danger" disabled>Confirm stop</button>
+        <button id="cancel">Cancel</button><button id="stop-confirm" class="danger" disabled>Confirm stop</button>
       </div>
     </dialog>
   </body>

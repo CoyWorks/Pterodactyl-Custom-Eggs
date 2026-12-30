@@ -659,7 +659,8 @@ class Controller:
                 ok, operation = self.recorded(cmd, names, force_players=force_players, source=source)
             if cmd != "status":
                 self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names, source=source, operation=operation,
-                          reason=f"{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
+                          **({"mode": "forced"} if force_players else {}),
+                          reason=f"{'forced ' if force_players else ''}{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
             return ok
 
     def recorded(self, cmd, names, *, force_players, source):

@@ -63,6 +63,7 @@ class BundleTests(unittest.TestCase):
             self.assertIn("(https://example.invalid)", notes)
             self.assertNotIn("](docs/", notes)
             self.assertNotIn("old", notes)
+            self.assertEqual(build_egg.notes("v1.1.0-rc.2"), "- old")  # a candidate uses the section of its version
             changelog.write_text("# Changelog\n\n## 1.1.0\n- old\n")
             with self.assertRaises(SystemExit):
                 build_egg.notes("v1.2.0")
