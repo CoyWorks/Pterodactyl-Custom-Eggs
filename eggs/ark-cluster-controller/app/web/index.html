@@ -14,7 +14,10 @@
         <h1>Cluster controller</h1>
         <span id="version" class="muted"></span>
       </div>
-      <button id="status" class="quiet">Status</button>
+      <nav id="pages" class="actions">
+        <button data-page="history" class="quiet">History</button>
+        <button data-page="status" class="quiet">Status</button>
+      </nav>
     </header>
     <main>
       <div id="connection" role="status">Connecting…</div>
@@ -53,17 +56,32 @@
           <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
         </section>
       </section>
+      <section id="history-panel" hidden>
+        <div class="sectionhead">
+          <h2>History</h2>
+          <button class="back">Back to dashboard</button>
+        </div>
+        <section class="activity">
+          <div class="filters">
+            <select id="history-map" aria-label="Map"></select>
+            <label><input id="history-problems" type="checkbox" /> Only warnings and errors</label>
+          </div>
+          <ol id="history-events"></ol>
+          <button id="history-more" class="quiet" hidden>Show older</button>
+        </section>
+        <p class="muted">Kept for 90 days. The console command history events shows more detail.</p>
+      </section>
       <section id="status-panel" hidden>
         <div class="sectionhead">
           <h2>Status</h2>
-          <button id="back">Back to dashboard</button>
+          <button class="back">Back to dashboard</button>
         </div>
         <div id="status-groups" class="groups"><p class="muted">Loading…</p></div>
         <section class="activity">
           <h2>Schedules</h2>
           <ol id="schedules"></ol>
         </section>
-        <p class="muted">Settings are changed in controller.json. This page only shows them.</p>
+        <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
       </section>
     </main>
     <dialog id="confirm">

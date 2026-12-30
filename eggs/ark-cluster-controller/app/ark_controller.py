@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
-from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
+from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
@@ -459,8 +459,12 @@ class Controller:
         self.log(message)
 
     def emit(self, kind, **data):
+        operation = data.pop("operation", self.operation[0] if self.operation else None)
         payload = {"kind": kind, "at": datetime.datetime.fromtimestamp(self.wall(), datetime.timezone.utc).isoformat(), **data}
         self.say(("HEALTH_EVENT " if kind.startswith("health_") else "CONTROLLER_EVENT ") + json.dumps(payload, sort_keys=True))
+        # Health, schedules and updates run beside an operation; do not link them to it.
+        beside = kind.startswith(("health_", "schedule_", "update_", "web_"))
+        self.journal.event(payload, event_severity(kind), None if beside else operation)
         if self.event_sink:
             try:
                 self.event_sink(payload)
@@ -628,7 +632,7 @@ class Controller:
     def run(self, cmd, names, *, force_players=False, source="console"):
         """Source is a fixed audit label: console, web, scheduler, autostart or shutdown."""
         with self.lock:
-            names = list(names)
+            names, operation = list(names), None
             if cmd != "status" and self.update_pending():
                 self.say("Action blocked: controller update prepared; use update cancel first.")
                 ok = False
@@ -641,9 +645,9 @@ class Controller:
                 self.say("Action blocked: scheduled actions need the operation journal.")
                 ok = False
             else:
-                ok = self.recorded(cmd, names, force_players=force_players, source=source)
+                ok, operation = self.recorded(cmd, names, force_players=force_players, source=source)
             if cmd != "status":
-                self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names, source=source,
+                self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names, source=source, operation=operation,
                           reason=f"{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
             return ok
 
@@ -653,7 +657,7 @@ class Controller:
         ok = False
         try:
             ok = self._run(cmd, names, force_players=force_players, source=source)
-            return ok
+            return ok, operation
         finally:
             self.operation = None
             self.journal.finish(operation, "completed" if ok else "failed")
@@ -1112,6 +1116,7 @@ class ConfigStore:
                 if spec.get("enabled", True) and previous.get(name) != spec:
                     self.ctl.intent_revisions[spec["id"]] = self.ctl.intent_version
         self.ctl.journal.forget_others(enabled_ids)
+        self.ctl.journal.event({"kind": "config_changed"})
         self.raw = raw
 
     def change(self, edit):
@@ -1328,13 +1333,22 @@ def restore_maps(ctl, *, resumed, autostart, blocked):
         ctl.run("start", start, source="autostart")
 
 
-def show_history(ctl):
-    items = ctl.journal.recent()
-    if not items:
-        ctl.say("No operations recorded yet.")
-    for item in items:
-        when = datetime.datetime.fromtimestamp(item["started"], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        ctl.say(f"{when} | {item['action']} {', '.join(item['maps'])} | {item['source']} | {item['status']}")
+def show_history(ctl, options):
+    def when(value):
+        return datetime.datetime.fromtimestamp(value, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    if not options:
+        lines = [f"{when(x['started'])} | {x['action']} {', '.join(x['maps'])} | {x['source']} | {x['status']}" for x in reversed(ctl.journal.recent())]
+    elif options[0] in ("events", "problems") and len(options) <= 2 and all(valid_name(x) for x in options[1:]):
+        lines = []
+        for item in reversed(ctl.journal.events(20, name=options[1] if len(options) == 2 else None, problems=options[0] == "problems")):
+            extra = [item[key] for key in ("action", "schedule", "source", "status", "reason", "version") if item.get(key)]
+            lines.append(" | ".join([when(item["at"]), item["level"].upper(), item["kind"].replace("_", " "), ", ".join(item["maps"]) or "-", *extra]))
+    else:
+        raise ValueError("Use history, history events [MAP] or history problems [MAP]")
+    for line in lines:
+        ctl.say(line)
+    if not lines:
+        ctl.say("Nothing recorded yet.")
 
 
 def optional_web(ctl, monitor, guard, scheduler=None):
@@ -1414,7 +1428,8 @@ def serve(journal):
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
-        ctl.say("      broadcast all|alias|group MESSAGE | history | version")
+        ctl.say("      broadcast all|alias|group MESSAGE | version")
+        ctl.say("      history (operations) | history events|problems [MAP]")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
@@ -1423,6 +1438,7 @@ def serve(journal):
         ctl.say(f"Controller version {VERSION}; mode: {'LIVE' if ctl.enabled else 'READ-ONLY TEST'}")
 
     show_version()
+    journal.event({"kind": "controller_started", "version": VERSION, "mode": "live" if ctl.enabled else "read-only"})
     ctl.say("ARK Cluster Controller ready")
     help_text()
     if is_example(config):
@@ -1461,8 +1477,8 @@ def serve(journal):
             if parts == ["check"]:
                 check_setup(ctl)
                 continue
-            if parts == ["history"]:
-                show_history(ctl)
+            if parts[0] == "history":
+                show_history(ctl, parts[1:])
                 continue
             if parts == ["help"]:
                 help_text()
@@ -1484,6 +1500,7 @@ def serve(journal):
                         restore(ROOT, ctl.say)
                     except (LayoutError, OSError) as exc:
                         ctl.say(f"WARNING: rollback not prepared: {exc}. Move the files back by hand; see the upgrade guide.")
+                journal.event({"kind": "controller_stopped", "reason": "update prepared; maps left running" if updating else "normal stop"})
                 ctl.say("Controller shutting down.")
                 return
             if parts[0] == "save-status":

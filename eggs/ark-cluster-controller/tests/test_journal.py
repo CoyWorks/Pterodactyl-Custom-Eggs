@@ -68,6 +68,43 @@ class JournalTests(JournalCase):
         journal.close()
         self.assertEqual(self.journal().desired(), {RAGNAROK: "online"})
 
+    def test_events_are_stored_without_free_fields(self):
+        journal = self.journal()
+        journal.event({"kind": "save_verified", "map": "island", "players": "SECRET-PLAYER", "archive": "x", "reason": "r" * 999})
+        journal.event({"kind": "operation_failed", "maps": ["island", "ragnarok"], "action": "stop", "source": "web"}, "error", 7)
+        journal.event({"kind": "controller_started"})
+        journal.close()
+        journal = self.journal()
+        self.assertNotIn(b"SECRET", self.path.read_bytes())
+        latest, failed, saved = journal.events()
+        self.assertEqual((failed["maps"], failed["action"], failed["operation"]), (["island", "ragnarok"], "stop", 7))
+        self.assertEqual(len(saved["reason"]), 200)
+        self.assertEqual([x["id"] for x in journal.events(1, before=latest["id"])], [failed["id"]])
+        self.assertEqual([x["kind"] for x in journal.events(name="ragnarok")], ["operation_failed"])
+        self.assertEqual(journal.events(name="rag"), [])
+        self.assertEqual([x["kind"] for x in journal.events(problems=True)], ["operation_failed"])
+
+    def test_event_retention_is_bounded(self):
+        journal = self.journal()
+        with patch("ark_journal.KEEP_EVENTS", 300):
+            for _ in range(800):
+                journal.event({"kind": "health_alert"})
+        self.assertEqual(len(journal.events(1000)), 300)
+        self.now += KEEP_SECONDS + 1
+        for _ in range(200):
+            journal.event({"kind": "health_alert"})
+        self.assertEqual(len(journal.events(1000)), 200)
+
+    def test_first_schema_is_upgraded(self):
+        journal = self.journal()
+        journal.remember(ISLAND, "offline")
+        journal.execute("DROP TABLE events")
+        journal.execute("PRAGMA user_version=1")
+        journal.close()
+        journal = self.journal()
+        journal.event({"kind": "health_alert"})
+        self.assertEqual((journal.desired(), len(journal.events()), journal.failed), ({ISLAND: "offline"}, 1, False))
+
     def test_damaged_or_newer_file_is_kept_and_reported(self):
         self.path.write_bytes(b"not a database" * 100)
         journal = self.journal()
@@ -212,9 +249,23 @@ class RestoreTests(JournalCase):
             self.assertFalse(self.ctl.run_target("stop", "island"))
         self.ctl.run_target("save", "ragnarok", source="web")
         self.said.clear()
-        module.show_history(self.ctl)
-        self.assertRegex(self.said[0], r"save ragnarok \| web \| completed$")
-        self.assertRegex(self.said[1], r"stop island \| console \| failed$")
+        module.show_history(self.ctl, [])
+        self.assertRegex(self.said[0], r"stop island \| console \| failed$")
+        self.assertRegex(self.said[1], r"save ragnarok \| web \| completed$")
+        self.said.clear()
+        module.show_history(self.ctl, ["problems", "island"])
+        self.assertEqual(len(self.said), 1)
+        self.assertRegex(self.said[0], r"ERROR \| operation failed \| island \| stop \| console")
+        for bad in (["x"], ["events", "BAD NAME"], ["events", "island", "x"]):
+            with self.assertRaises(ValueError):
+                module.show_history(self.ctl, bad)
+
+    def test_events_are_linked_to_their_operation(self):
+        self.controller().run_target("save", "island")
+        self.ctl.emit("health_alert", map="island")
+        events = {x["kind"]: x["operation"] for x in self.ctl.journal.events()}
+        self.assertEqual(events["operation_completed"], self.ctl.journal.recent()[0]["id"])
+        self.assertIsNone(events["health_alert"])
 
     def test_removed_map_is_forgotten(self):
         self.controller().run_target("stop", "island")

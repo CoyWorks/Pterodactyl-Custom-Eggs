@@ -2,7 +2,7 @@
 
 ![Dashboard with two running maps, a message box and recent activity](images/dashboard.png)
 
-The optional dashboard runs inside the existing controller process. It exposes Start, Save and Stop for enabled maps and the cluster, and can show a message to players on running maps. It shares the same controller locks, player gates and verified pre-stop saves. A message is limited to one validated line for the game's `Broadcast` command. No other console or RCON commands, force controls, or configuration editing are exposed. The Status page shows the version, mode, protection, connected services and upcoming schedules; it changes nothing and shows no addresses, server IDs or keys. Activity is a bounded in-memory feed of translated controller events, not a raw console log or persistent audit trail.
+The optional dashboard runs inside the existing controller process. It exposes Start, Save and Stop for enabled maps and the cluster, and can show a message to players on running maps. It shares the same controller locks, player gates and verified pre-stop saves. A message is limited to one validated line for the game's `Broadcast` command. No other console or RCON commands, force controls, or configuration editing are exposed. The Status page shows the version, mode, protection, connected services and upcoming schedules; it changes nothing and shows no addresses, server IDs or keys. Activity shows the latest events and continues after a restart. The History page goes back 90 days, with a filter per map and one for warnings and errors.
 
 ## Local test
 

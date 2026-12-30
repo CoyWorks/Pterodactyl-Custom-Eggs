@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Durable record of operations and of the state each map should be in.
+"""Durable record of operations, events and the state each map should be in.
 
 The journal explains and remembers; it never repeats an operation. The panel stays the
 authority on the real state of a map. If the journal cannot be used, automatic starts and
@@ -11,9 +11,13 @@ import sqlite3
 import threading
 import time
 
-SCHEMA = 1
+SCHEMA = 2
 KEEP_SECONDS = 90 * 86400
 KEEP_OPERATIONS = 5000
+KEEP_EVENTS = 20000
+PRUNE_EVERY = 200
+# Only these fields are stored. Values are fixed texts and names made by the controller itself.
+EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode")
 # "resume": stopped only because the controller itself was stopped.
 DESIRED = ("online", "offline", "resume")
 
@@ -48,6 +52,12 @@ class Journal:
                     map TEXT NOT NULL, signal TEXT NOT NULL, result TEXT NOT NULL);
                 CREATE INDEX signals_operation ON signals(operation);
                 PRAGMA user_version=1;
+                COMMIT;""")
+        if version < 2:
+            self.db.executescript("""BEGIN IMMEDIATE;
+                CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL,
+                    level TEXT NOT NULL, maps TEXT NOT NULL, details TEXT NOT NULL, operation INTEGER);
+                PRAGMA user_version=2;
                 COMMIT;""")
 
     def fail(self, exc):
@@ -148,6 +158,38 @@ class Journal:
             if signal not in sent:
                 sent.append(signal)
         return item
+
+
+    # --- Events ---
+
+    def event(self, payload, level="info", operation=None):
+        maps = payload.get("maps", [payload["map"]] if payload.get("map") else [])
+        maps = [name for name in maps if isinstance(name, str)] if isinstance(maps, (list, tuple)) else []
+        details = {key: str(payload[key])[:200] for key in EVENT_FIELDS if payload.get(key) is not None}
+        with self.lock:
+            cursor = self.execute("INSERT INTO events (at, kind, level, maps, details, operation) VALUES (?, ?, ?, ?, ?, ?)",
+                                  (self.wall(), str(payload["kind"])[:80], level, json.dumps(maps), json.dumps(details), operation))
+            if cursor and cursor.lastrowid % PRUNE_EVERY == 0:
+                self.execute("DELETE FROM events WHERE at < ? OR id <= ?", (self.wall() - KEEP_SECONDS, cursor.lastrowid - KEEP_EVENTS))
+
+    def events(self, limit=50, *, before=None, name=None, problems=False, kinds=None):
+        """Newest events first; before is the id of the oldest event already shown."""
+        where, values = ["1"], []
+        if before is not None:
+            where.append("id < ?")
+            values.append(before)
+        if name is not None:
+            where.append("instr(maps, ?) > 0")
+            values.append(json.dumps(name))
+        if problems:
+            where.append("level != 'info'")
+        if kinds is not None:
+            where.append(f"kind IN ({', '.join('?' * len(kinds))})")
+            values += kinds
+        rows = self.rows(f"SELECT id, at, kind, level, maps, details, operation FROM events WHERE {' AND '.join(where)} "
+                         "ORDER BY id DESC LIMIT ?", (*values, limit))
+        return [{**json.loads(details), "id": number, "at": at, "kind": kind, "level": level, "maps": json.loads(maps), "operation": operation}
+                for number, at, kind, level, maps, details, operation in rows]
 
 
 class AlreadyRunning(RuntimeError):

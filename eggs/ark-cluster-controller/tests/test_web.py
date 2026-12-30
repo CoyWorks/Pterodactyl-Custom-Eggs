@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import paths
+from ark_journal import Journal
 from ark_paths import locate, make_folders
 from ark_web import BoundedServer, RejectionLog, WebConsole, event_text, load_settings, start_web
 
@@ -29,6 +30,7 @@ class WebTests(unittest.TestCase):
         self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False, update_available=None, reserved=lambda: self.ctl.manual_maintenance_pending,
                                    servers=specs, config={"players": {"enabled": True}}, clock=lambda: 0,
                                    intent_snapshot=lambda: (0, {}),
+                                   journal=Journal(say=self.said.append),
                                    save_verifier=SimpleNamespace(lock=threading.Lock(), records={}),
                                    selected=lambda target: list(specs) if target == "all" else [target],
                                    sid=lambda name: specs[name]["id"], state=lambda name: "running" if name == "island" else "offline",
@@ -125,7 +127,6 @@ class WebTests(unittest.TestCase):
 
     def test_status_page_is_complete_and_free_of_internal_details(self):
         self.ctl.update_pending = lambda: False
-        self.ctl.journal = SimpleNamespace(failed=False)
         self.ctl.config = {"panel_url": "https://SECRET.example", "servers": {
             "island": {"id": "SECRETid", "rcon_host": "SECRET", "rcon_port": 1}, "center": {"id": "x", "enabled": False}},
             "players": {"enabled": True}, "discord": {"enabled": True, "destinations": {"hiddenname": ["*"]}},
@@ -189,6 +190,37 @@ class WebTests(unittest.TestCase):
             if kind.endswith(("_failed", "_timeout")):
                 self.assertEqual(rendered[1], "error", kind)
 
+    def test_history_pages_and_feed_after_restart(self):
+        for number in range(120):
+            self.ctl.journal.event({"kind": "save_verified", "map": "island", "reason": "SECRET"})
+        self.ctl.journal.event({"kind": "operation_failed", "action": "stop", "maps": ["fjordur"], "source": "web"}, "error")
+        self.ctl.journal.event({"kind": "health_state_changed", "map": "island", "previous": "offline", "status": "<b>"})
+        self.ctl.journal.event({"kind": "not_translated"})
+        page, sizes = self.web.history(""), []
+        self.assertEqual(page["events"][0]["message"], "Map state: offline → unknown")
+        self.assertEqual((page["events"][1]["message"], page["events"][1]["source"]), ("Stop failed or refused", "web"))
+        self.assertNotIn("SECRET", json.dumps(page))
+        while True:
+            sizes.append(len(page["events"]))
+            if not page["before"]:
+                break
+            page = self.web.history(f"before={page['before']}")
+        self.assertEqual(sum(sizes), 122)
+        self.assertEqual([e["targets"] for e in self.web.history("problems=1&map=fjordur")["events"]], [["fjordur"]])
+        web = WebConsole(self.ctl, None, None, {})
+        self.assertEqual(web.events[-1]["message"], "Stop failed or refused")
+        self.assertEqual(len(web.events), 98)  # the last 100 events, without the two that are only in the history
+
+    def test_refused_access_is_recorded_and_repeated_attempts_notify_once(self):
+        sent = []
+        self.ctl.emit = lambda kind, **data: sent.append((kind, data["reason"]))
+        for _ in range(50):
+            self.web.rejected("invalid credentials", "10.0.0.1")
+        stored = self.ctl.journal.events()
+        self.assertEqual([x["kind"] for x in stored], ["web_denied"] * RejectionLog.LINES)
+        self.assertNotIn("10.0.0.1", json.dumps(stored))
+        self.assertEqual(sent, [("web_denied", "repeated: invalid credentials")])
+
     def test_default_disabled(self):
         self.assertIsNone(load_settings(self.tmp.name))
 
@@ -210,6 +242,11 @@ class WebTests(unittest.TestCase):
         self.assertEqual(request("GET", "/api/state", {"Host": "localhost"})[0], 401)
         self.assertEqual(request("GET", "/api/status", {"Host": "localhost"})[0], 401)
         self.assertEqual(request("GET", "/app.js", {"Host": "localhost"})[0], 401)
+        self.assertEqual(request("GET", "/api/history", {"Host": "localhost"})[0], 401)
+        for query in ("", "?before=5&map=island&problems=1"):
+            self.assertEqual(request("GET", "/api/history" + query, auth)[0], 200)
+        for query in ("?before=0", "?before=1%20OR%201", "?map=../x", "?problems=0", "?x=1", "?map=a&map=b", "?junk"):
+            self.assertEqual(request("GET", "/api/history" + query, auth)[0], 400, query)
         login = {"Host": "localhost", "Authorization": "Basic test"}
         for path in ("/", "/style.css", "/app.js"):
             self.assertEqual(request("GET", path, login)[0], 200, path)

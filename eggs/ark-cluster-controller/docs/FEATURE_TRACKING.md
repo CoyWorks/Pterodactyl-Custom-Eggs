@@ -14,7 +14,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#85](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/85) | Split embedded web UI assets from controller Python | Done after 0.5.0 | Ordinary files in `app/web/` |
 | [#82](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/82) | Persistent operation journal, locks and crash reconciliation | Done after 0.5.0 | SQLite journal; interrupted work is reported, never repeated |
 | [#33](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/33) | Minimal local controller web interface | Partial | Start, Save, Stop, messages, activity and status; no resources or player counts |
-| [#65](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/65) | Health alerts and audit log | Partial | Events with their source go to the console, dashboard and Discord; the history is lost at a restart |
+| [#65](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/65) | Health alerts and audit log | Done after 0.5.0 | 90 days in SQLite; History page and `history` commands |
 | [#54](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/54) | Map inventory and discovery | Partial | The guided setup lists panel servers; no periodic comparison |
 | [#59](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/59) | Cluster health validator | Partial | `check` tests access, permissions, RCON, query and keys; not CrossARK or ports |
 | [#23](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/23) | Progress between SaveWorld and stop can be lost | Partial | Extra save after a backup; without a backup a stop follows the save after `save_wait_seconds` |
