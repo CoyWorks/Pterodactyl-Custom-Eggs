@@ -124,9 +124,13 @@ class PlayerAwareness:
         if not player_settings(self.ctl.config)["enabled"] or forced:
             return True
         values = self.observe(names)
-        if any(value != 0 for value in values.values()):
+        present = [name for name, value in values.items() if value]
+        unknown = [name for name, value in values.items() if value is None]
+        if present or unknown:
             self.ctl.say("Maintenance blocked: players present or player state unknown.")
-            self.ctl.emit("maintenance_blocked", maps=list(names), reason="players present or unknown")
+            for maps, reason in ((present, "players present"), (unknown, "player count unknown")):
+                if maps:
+                    self.ctl.emit("maintenance_blocked", maps=maps, reason=reason)
             return False
         return True
 

@@ -236,11 +236,17 @@ async function act(action, target) {
       challenge = await post("/api/prepare-stop", { target });
       challenge.target = target;
       $("stop-maps").textContent = "Selected maps: " + challenge.maps.map(title).join(", ");
+      const online = state.maps.filter((m) => challenge.maps.includes(m.alias) && m.players > 0);
+      $("stop-players").textContent = online.length
+        ? "Players at the last count: " + online.map((m) => title(m.alias) + " " + m.players).join(", ")
+        : "";
+      $("force").checked = false;
+      forceLabel();
       $("expected").textContent = challenge.phrase;
       $("phrase").value = "";
       $("stop-confirm").disabled = true;
       $("confirm").showModal();
-      $("cancel").focus();
+      $("phrase").focus();
     } else {
       await post("/api/action", { action, target });
       state.busy = true;
@@ -256,8 +262,14 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("button[data-action]");
   if (b && !b.disabled) act(b.dataset.action, b.dataset.target);
 });
+const typed = () => $("phrase").value.trim().toUpperCase();
+const forceLabel = () => ($("stop-confirm").textContent = $("force").checked ? "Force stop" : "Confirm stop");
+$("force").onchange = forceLabel;
 $("phrase").addEventListener("input", () => {
-  $("stop-confirm").disabled = !challenge || $("phrase").value !== challenge.phrase;
+  $("stop-confirm").disabled = !challenge || typed() !== challenge.phrase;
+});
+$("phrase").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !$("stop-confirm").disabled) $("stop-confirm").click();
 });
 $("cancel").onclick = () => $("confirm").close();
 $("confirm").addEventListener("close", () => {
@@ -265,14 +277,15 @@ $("confirm").addEventListener("close", () => {
   $("phrase").value = "";
 });
 $("stop-confirm").onclick = async () => {
-  if (!challenge || sending || $("phrase").value !== challenge.phrase) return;
+  if (!challenge || sending || typed() !== challenge.phrase) return;
   const c = challenge;
+  const force = $("force").checked;
   challenge = null;
   $("confirm").close();
   sending = true;
   render();
   try {
-    await post("/api/action", { action: "stop", target: c.target, token: c.token, confirmation: c.phrase });
+    await post("/api/action", { action: "stop", target: c.target, token: c.token, confirmation: c.phrase, force });
     state.busy = true;
   } catch (e) {
     window.alert(e.message);

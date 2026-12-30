@@ -67,6 +67,10 @@ server {
 | Repeated login prompt | Wrong password; copy it again from `secrets/webui.key`. |
 | Buttons stay disabled | `enabled`, `health.enabled` or `players.enabled` is `false`, or a map state is unknown. |
 
-Stop requires a one-use challenge valid for 60 seconds and a typed confirmation naming the selection. A successful operation can mean that an asynchronous power command was accepted; the map status is independently monitored. The normal Pterodactyl console and scheduler remain available.
+Stop requires a one-use challenge valid for 60 seconds and a typed confirmation: `STOP` for one map or `STOP ALL` for all maps. The dialog names the selected maps.
+
+**Force** in the same dialog skips only the player check. Use it when nobody is really playing but the game still lists a player, or when the player count is unknown. Players who are online are disconnected without a warning; send a message first if needed. Saving is still required: if a save fails, nothing is stopped. The history shows it as a forced stop.
+
+ A successful operation can mean that an asynchronous power command was accepted; the map status is independently monitored. The normal Pterodactyl console and scheduler remain available.
 
 **Deployment caution:** restarting or stopping the controller using the standard Pterodactyl shutdown command may stop the game maps too. Plan a maintenance window, preserve existing configuration and keys, and test with isolated maps before deploying to production. Do not expose this experimental interface to the public internet.

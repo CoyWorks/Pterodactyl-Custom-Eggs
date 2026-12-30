@@ -118,6 +118,7 @@ Reported by the maintainer for v0.6.0-rc.1 on node1.
 | --- | --- | --- |
 | Update from 0.5.0 with `update prepare` and a running map | Files move to `config`, `secrets` and `data`; the map keeps running | PASS, 2026-12-30 |
 | `check` | Per map and between the maps; no unexpected FAIL | PASS, 2026-12-30: no problems found |
+| Stop with **Force** in the dashboard while a player is listed | The map is saved, then stops; the history shows a forced stop | NOT RUN |
 | Dashboard: cards, History and Status | Real values; two maps next to each other | NOT RUN |
 | Stop one map, then stop and start the controller normally | That map stays offline, the other one starts | PASS, 2026-12-30 |
 | Kill the controller during a save (**Kill** in the panel) and start it | `INTERRUPTED` in the console; nothing is repeated | PASS, 2026-12-30 |

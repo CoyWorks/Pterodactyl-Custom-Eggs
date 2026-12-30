@@ -25,6 +25,7 @@ class WebTests(unittest.TestCase):
         self.calls = []
         self.said = []
         self.sources = []
+        self.forced = []
         self.t = 0
         specs = {"island": {"id": "one"}, "fjordur": {"id": "two"}}
         self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False, update_available=None, reserved=lambda: self.ctl.manual_maintenance_pending,
@@ -35,7 +36,7 @@ class WebTests(unittest.TestCase):
                                    selected=lambda target: list(specs) if target == "all" else [target],
                                    sid=lambda name: specs[name]["id"], state=lambda name: "running" if name == "island" else "offline",
                                    say=lambda message: self.said.append(message),
-                                   run=lambda action, names, *, source: self.sources.append(source) or self.calls.append((action, names)) or True)
+                                   run=lambda action, names, *, source, force_players=False: self.sources.append(source) or self.forced.append(force_players) or self.calls.append((action, names)) or True)
         monitor = SimpleNamespace(lock=threading.Lock(), records={})
         self.web = WebConsole(self.ctl, monitor, pathlib.Path(self.tmp.name) / "guard", {}, clock=lambda: self.t)
 
@@ -58,6 +59,24 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.calls, [("stop", ["island", "fjordur"])])
         self.assertEqual(self.sources, ["web"])
         self.assertIn("Web console: stop requested for island, fjordur", self.said)
+
+    def test_force_is_explicit_and_needs_the_same_confirmation(self):
+        with self.assertRaises(ValueError):
+            self.web.submit("stop", "island", force=True)
+        c = self.web.prepare_stop("island")
+        self.assertEqual((c["phrase"], c["maps"]), ("STOP", ["island"]))
+        with self.assertRaises(ValueError):  # the token belongs to one selection
+            self.web.submit("stop", "fjordur", c["token"], c["phrase"])
+        for action, force in (("start", True), ("stop", 1), ("stop", "true")):
+            with self.subTest(action=action, force=force), self.assertRaises(ValueError):
+                self.web.submit(action, "island", force=force)
+        for force in (False, True):
+            c = self.web.prepare_stop("island")
+            self.web.submit("stop", "island", c["token"], c["phrase"], force=force)
+            self.wait()
+        self.assertEqual(self.forced, [False, True])
+        self.assertIn("Web console: forced stop requested for island", self.said)
+        self.assertEqual(event_text({"kind": "operation_completed", "action": "stop", "mode": "forced"})[0], "Forced stop request completed")
 
     def test_stop_refused_without_player_awareness(self):
         c = self.web.prepare_stop("all")
