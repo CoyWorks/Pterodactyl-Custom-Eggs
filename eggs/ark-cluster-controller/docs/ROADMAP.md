@@ -36,7 +36,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 
 ### Steps for 0.7
 
-1. Read and compare game settings across maps, without write access (#95).
+1. Read and compare game settings across maps, without write access (#95). Done.
 2. Change settings with a preview, a backup and a planned restart (#95).
 3. Reusable profiles per map (#61).
 4. Crash detection with guarded restart (#56), then transfer checks (#62) and the combined operation workflow (#55).

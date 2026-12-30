@@ -36,6 +36,7 @@ The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature inde
 - [Discord notifications](docs/DISCORD.md)
 - [Health monitoring](docs/HEALTH.md)
 - [Discovery and cluster check](docs/DISCOVERY.md)
+- [Game settings](docs/GAME_SETTINGS.md)
 - [Configuration and security](docs/CONFIGURATION.md)
 - [Console commands](docs/COMMANDS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md) and [upgrading older versions](docs/UPGRADING.md)

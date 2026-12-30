@@ -350,3 +350,65 @@ select:focus-visible {
 #stop-players:empty {
   display: none;
 }
+.filters input[type="search"] {
+  flex: 1 1 200px;
+  width: auto;
+  height: auto;
+}
+.tablebox {
+  overflow-x: auto;
+}
+#settings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+#settings-table th,
+#settings-table td {
+  padding: 9px 12px 9px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+#settings-table thead th {
+  border-top: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+#settings-table .group th {
+  padding-top: 22px;
+  border-top: 0;
+  font-weight: 600;
+}
+#settings-table td {
+  font-variant-numeric: tabular-nums;
+}
+#settings-table td small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+#settings-table .default,
+#settings-table .unset,
+#settings-table .standard {
+  color: var(--muted);
+}
+#settings-table .differs td.file,
+#settings-table .differs td.start {
+  font-weight: 600;
+}
+#settings-table td.conflict {
+  color: var(--danger);
+}
+#settings-table td,
+#settings-table thead th {
+  min-width: 56px;
+}
+#settings-table tbody th[scope] {
+  min-width: 120px;
+}
+#settings-table thead th {
+  white-space: nowrap;
+}

@@ -423,11 +423,119 @@ async function loadHistory(older) {
   $("history-more").hidden = !historyBefore;
   $("history-more").disabled = false;
 }
+let settings = null;
+async function loadSettings(refresh) {
+  const box = $("settings-messages");
+  box.replaceChildren(node("p", "Reading the settings…", "muted"));
+  $("settings-refresh").disabled = true;
+  try {
+    const r = await fetch("/api/settings" + (refresh ? "?refresh=1" : ""), {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!r.ok) throw Error();
+    settings = await r.json();
+    const chosen = $("settings-category").value;
+    const all = node("option", "All categories");
+    all.value = "";
+    const names = [...new Set(settings.rows.map((row) => row.category))];
+    $("settings-category").replaceChildren(all, ...names.map((name) => node("option", name)));
+    if (names.includes(chosen)) $("settings-category").value = chosen;
+    if (settings.maps.length < 2 && $("settings-view").value === "differs") $("settings-view").value = "changed";
+    drawSettings();
+  } catch {
+    settings = null;
+    $("settings-table").replaceChildren();
+    $("settings-count").textContent = "";
+    box.replaceChildren(node("p", "Could not read the settings. Try again.", "warning"));
+  }
+  $("settings-refresh").disabled = false;
+}
+const cellNotes = { default: "default", start: "start command", conflict: "set more than once", hidden: "hidden" };
+function drawSettings() {
+  if (!settings) return;
+  const box = $("settings-messages"),
+    table = $("settings-table"),
+    maps = settings.maps;
+  box.replaceChildren();
+  for (const [map, text] of Object.entries(settings.errors))
+    box.append(node("p", (map ? title(map) + ": " : "") + text, "warning"));
+  for (const [map, lines] of Object.entries(settings.warnings))
+    for (const line of lines) box.append(node("p", title(map) + ": " + line, "warning"));
+  if (settings.unread.length)
+    box.append(
+      node(
+        "p",
+        "Reading is off for: " +
+          settings.unread.map(title).join(", ") +
+          ". Turn it on in the console with map edit NAME game_settings=read.",
+        "muted",
+      ),
+    );
+  const view = $("settings-view").value,
+    category = $("settings-category").value,
+    words = $("settings-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = settings.rows.filter(
+    (row) =>
+      (view === "all" || row[view]) &&
+      (!category || row.category === category) &&
+      words.every((word) => (row.label + " " + row.name).toLowerCase().includes(word)),
+  );
+  table.replaceChildren();
+  if (rows.length) {
+    const head = node("tr");
+    head.append(node("th", "Setting"), ...maps.map((map) => node("th", title(map))), node("th", "Default"));
+    const top = node("thead");
+    top.append(head);
+    const body = node("tbody");
+    let group = null;
+    for (const row of rows) {
+      if (row.category !== group) {
+        group = row.category;
+        const line = node("tr", undefined, "group"),
+          cell = node("th", group);
+        cell.colSpan = maps.length + 2;
+        line.append(cell);
+        body.append(line);
+      }
+      const line = node("tr", undefined, row.differs ? "differs" : ""),
+        name = node("th", row.label);
+      name.scope = "row";
+      name.title = row.file + " [" + row.section + "] " + row.name;
+      line.append(name);
+      for (const map of maps) {
+        const c = row.cells[map],
+          cell = node(
+            "td",
+            c.source === "hidden" ? "Set" : c.value === null ? "Not set" : c.value === "" ? "Empty" : c.value,
+            c.source,
+          );
+        cell.dataset.map = title(map);
+        if (cellNotes[c.source]) cell.append(node("small", cellNotes[c.source]));
+        line.append(cell);
+      }
+      const standard = node("td", row.default ?? "—", "standard");
+      standard.dataset.map = "Default";
+      line.append(standard);
+      body.append(line);
+    }
+    table.append(top, body);
+  }
+  $("settings-count").textContent = !maps.length
+    ? ""
+    : rows.length
+      ? rows.length + " settings · read at " + time(settings.at)
+      : view === "differs"
+        ? "No differences between these maps · read at " + time(settings.at)
+        : "Nothing found for this choice.";
+}
 function show(page) {
-  for (const name of ["dashboard", "history-panel", "status-panel"]) $(name).hidden = name !== page;
+  for (const name of ["dashboard", "settings-panel", "history-panel", "status-panel"]) $(name).hidden = name !== page;
   $("pages").hidden = page !== "dashboard";
   clearTimeout(statusTimer);
   if (page === "status-panel") loadStatus();
+  if (page === "settings-panel") loadSettings();
   if (page === "history-panel") {
     const all = node("option", "All maps");
     all.value = "";
@@ -444,5 +552,8 @@ for (const b of document.querySelectorAll("[data-page]")) b.onclick = () => show
 for (const b of document.querySelectorAll(".back")) b.onclick = () => show("dashboard");
 $("history-map").onchange = $("history-problems").onchange = () => loadHistory();
 $("history-more").onclick = () => loadHistory(true);
+$("settings-refresh").onclick = () => loadSettings(true);
+for (const id of ["settings-view", "settings-category", "settings-search"])
+  $(id).addEventListener("input", drawSettings);
 render();
 poll();
