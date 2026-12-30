@@ -1,6 +1,6 @@
 # Discord integration
 
-Outbound webhook notifications only. No Discord bot, inbound game commands or player identities. Create a webhook in a private operations channel and put its complete HTTPS URL in a protected controller file `discord.ops.key` (mode 0600, one line). Never put URLs in configuration, GitHub or console logs.
+Outbound webhook notifications only. No Discord bot, inbound game commands or player identities. Create a webhook in a private operations channel and put its complete HTTPS URL in a protected controller file `secrets/discord.ops.key` (mode 0600, one line). Never put URLs in configuration, GitHub or console logs.
 
 Example `discord` section:
 
@@ -16,7 +16,7 @@ Example `discord` section:
 }
 ```
 
-Add other named destinations and corresponding `discord.NAME.key` files if desired. Event filters accept exact names, prefix wildcards or `*`. Enable health monitoring separately to receive health events. Run `config reload`, then `discord test`; inspect actual delivery to the intended channel. Requests are limited to official HTTPS Discord webhook URLs, without redirects or mentions. Delivery is asynchronous and best-effort with bounded retries/queue and deduplication. Delivery failure never changes game power or save decisions. On normal shutdown the notifier stops accepting new events, attempts queued notifications for up to five seconds, and logs remaining unconfirmed deliveries. A blocked socket or extended rate limit cannot hold the controller shutdown beyond this drain budget; an in-flight request may still complete or fail after the deadline. Pending messages are not durable and may be lost on shutdown or a forced container kill. `shutdown_failed` is an error event emitted before draining when game shutdown is incomplete; add it to existing destination filters (or use `*`). Requests include a versioned User-Agent; real `discord test` delivery must still be verified. No notifications are sent by default.
+Add other named destinations and corresponding `secrets/discord.NAME.key` files if desired. Event filters accept exact names, prefix wildcards or `*`. Enable health monitoring separately to receive health events. Run `config reload`, then `discord test`; inspect actual delivery to the intended channel. Requests are limited to official HTTPS Discord webhook URLs, without redirects or mentions. Delivery is asynchronous and best-effort with bounded retries/queue and deduplication. Delivery failure never changes game power or save decisions. On normal shutdown the notifier stops accepting new events, attempts queued notifications for up to five seconds, and logs remaining unconfirmed deliveries. A blocked socket or extended rate limit cannot hold the controller shutdown beyond this drain budget; an in-flight request may still complete or fail after the deadline. Pending messages are not durable and may be lost on shutdown or a forced container kill. `shutdown_failed` is an error event emitted before draining when game shutdown is incomplete; add it to existing destination filters (or use `*`). Requests include a versioned User-Agent; real `discord test` delivery must still be verified. No notifications are sent by default.
 
 ### Filtering, rate limits and rotation
 

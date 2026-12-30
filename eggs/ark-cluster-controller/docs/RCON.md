@@ -12,7 +12,7 @@ For each enabled map, configure rcon_host and rcon_port in controller.json. Use 
 - Use numeric private addresses if possible. DNS resolution can exceed the configured timeout; the first resolved private address is used.
 - rcon_timeout_seconds defaults to 60 and accepts 1–180 seconds for connection, auth and response together.
 - SaveWorld is the only supported save command in this ARK SE release. Existing configurations without endpoints or a corresponding secret cannot save/stop/restart running maps until configured. Start and status remain available.
-- On the controller container filesystem, restrict secret permissions to 0600 and ownership to the container user. Add rcon.*.key to .pteroignore; review host/third-party backup exclusions separately.
+- On the controller container filesystem, restrict secret permissions to 0600 and ownership to the container user. The installer adds `secrets/` to `.pteroignore`; review host/third-party backup exclusions separately.
 - Only fixed commands are sent: SaveWorld, ListPlayers and Broadcast. Broadcast accepts operator text after validation as a single line of at most 200 plain characters.
 - The Pterodactyl service account still needs start, stop and status access. The controller does not use a panel-console command for saves, although existing console permissions may still exist.
 

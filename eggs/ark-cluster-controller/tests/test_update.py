@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import paths
 from ark_maintenance import Scheduler
+from ark_paths import locate, make_folders
 from test_controller import CONFIG, FakeApi, module
 
 
@@ -19,7 +20,8 @@ class UpdateTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
-        self.marker = self.root / ".update-prepared"
+        make_folders(self.root)
+        self.marker = locate(self.root, ".update-prepared")
         self.now = 0
         self.api, self.logs, self.events = FakeApi(), [], []
         self.ctl = module.Controller(copy.deepcopy(CONFIG), self.api, rcon=self.api, log=self.logs.append,
@@ -94,7 +96,7 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def run_main(self, *commands, **config):
-        (self.root / "controller.json").write_text(json.dumps({**CONFIG, **config}))
+        locate(self.root, "controller.json").write_text(json.dumps({**CONFIG, **config}))
         original = module.Controller
         def controller(config, api, **options):
             self.started = original(config, api, rcon=self.api, sleep=lambda _: None, **options)
@@ -114,7 +116,7 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("UPDATE PREPARED", output)
         self.assertIn("No game servers stopped", output)
         self.assertTrue(self.marker.exists())
-        self.assertFalse((self.root / ".shutdown-incomplete").exists())
+        self.assertFalse(locate(self.root, ".shutdown-incomplete").exists())
         output = self.run_main("update prepare", "update cancel", "status all")
         self.assertIn("no maps started. Running maps: island", output)
         self.assertEqual(self.api.events, [])
@@ -131,6 +133,39 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.api.events, [])
         output = self.run_main("status all", autostart=False)  # an ordinary start adopts and starts nothing
         self.assertNotIn("Resumed", output)
+        self.assertEqual(self.api.events, [])
+
+    def test_rollback_moves_files_back_only_after_a_prepared_stop(self):
+        output = self.run_main("update prepare rollback", "update cancel", "shutdown")
+        self.assertNotIn("ROLLBACK READY", output)
+        self.assertTrue(locate(self.root, "controller.json").exists())
+        self.api.events.clear()
+        self.marker.touch()  # keep autostart out of the next run
+        self.api.states.update({sid: "running" for sid in self.api.states})
+        output = self.run_main("update prepare rollback", "shutdown")
+        self.assertIn("ROLLBACK READY", output)
+        self.assertEqual(self.api.events, [])  # maps untouched
+        self.assertTrue((self.root / "controller.json").exists())
+        self.assertTrue((self.root / ".update-prepared").exists())
+        (self.root / "api.key").write_text("k")
+        output = self.run_main("version")  # this version again
+        self.assertIn("Resumed after controller update", output)
+        self.assertFalse((self.root / "api.key").exists())
+
+    def test_failed_rollback_still_stops_the_controller(self):
+        def conflict(*_):
+            raise module.LayoutError("api.key already exists in the server root")
+        with patch.object(module, "restore", conflict):
+            output = self.run_main("update prepare rollback", "shutdown", "version")
+        self.assertIn("WARNING: rollback not prepared", output)
+        self.assertTrue(output.rstrip().endswith("Controller shutting down."))
+
+    def test_location_conflict_stops_before_anything_happens(self):
+        (self.root / "api.key").write_text("one")
+        locate(self.root, "api.key").write_text("two")
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main("version")
+        self.assertIn("FILE LOCATION ERROR", str(caught.exception))
         self.assertEqual(self.api.events, [])
 
     def test_console_broadcast_and_version(self):

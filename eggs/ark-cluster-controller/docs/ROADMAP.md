@@ -28,8 +28,8 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 | Step | Content | Issues |
 | --- | --- | --- |
 | 1 | Baseline of existing functionality and the Status page (done) | #81, start of #33 |
-| 2 | Preparing for new features: code and web files in `app/`, same start file | #83, #85 |
-| 3 | Configuration, secrets and data in their own folders, with a tested migration | #84 |
+| 2 | Preparing for new features: code and web files in `app/`, same start file (done) | #83, #85 |
+| 3 | Configuration, secrets and data in their own folders, with a tested migration (done) | #84 |
 | 4 | Desired map state and running operations survive a controller restart | #82 |
 | 5 | Lasting history of actions and alerts | #65 |
 | 6 | Recognize new maps and validate the cluster | #54, #59, rest of #33 |

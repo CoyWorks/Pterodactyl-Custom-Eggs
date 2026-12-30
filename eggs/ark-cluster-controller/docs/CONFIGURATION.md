@@ -1,10 +1,10 @@
 # Configuration and security
 
-The controller reads configuration and secret files next to `controller.py` at startup.
+The controller reads these files at startup. Configuration is in `config/`, keys are in `secrets/` and files that the controller maintains itself are in `data/`. Files of 0.5.0 and older in the server root are moved there automatically; see [Upgrading](UPGRADING.md#layout-change-in-060).
 
-- `controller.json`: instance configuration; use the provided example as a template.
-- `api.key`: one Client API token; store securely, never commit it.
-- `rcon.ALIAS.key`: per-map RCON password file; see [Direct RCON saves](RCON.md).
+- `config/controller.json`: instance configuration; use the provided example as a template.
+- `secrets/api.key`: one Client API token; store securely, never commit it.
+- `secrets/rcon.ALIAS.key`: per-map RCON password file; see [Direct RCON saves](RCON.md).
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Each map optionally has `enabled` (defaults to true for v0.1 configurations). Di
 
 Use the [console commands](COMMANDS.md) to edit the map roster or groups. New or newly enabled servers are checked via the Client API resource endpoint; this confirms resource access, not game readiness or write permissions. A failed check rejects the edit. Disabling/removing an existing map does not require it to be reachable. Before removing a map, remove it from any named groups.
 
-Console edits use atomic replacement and store the last active configuration in `controller.json.previous`. This backup is configuration only, not a world backup. Changes wait for any active cluster operation to finish. Run one controller process per configuration file; do not edit the file concurrently with console management. If the file changed on disk, console writes refuse to overwrite it until a valid `config reload`. Invalid reloads retain the running configuration. Restore the previous file manually if necessary, then reload. Reload does not start/stop maps or run autostart. Changing panel_url requires a controlled controller restart/reconfiguration, not live reload.
+Console edits use atomic replacement and store the last active configuration in `config/controller.json.previous`. This backup is configuration only, not a world backup. Changes wait for any active cluster operation to finish. Run one controller process per configuration file; do not edit the file concurrently with console management. If the file changed on disk, console writes refuse to overwrite it until a valid `config reload`. Invalid reloads retain the running configuration. Restore the previous file manually if necessary, then reload. Reload does not start/stop maps or run autostart. Changing panel_url requires a controlled controller restart/reconfiguration, not live reload.
 
 For ARK SE the required save command is `saveworld` (case insensitive). Missing RCON configuration, authentication errors or missing World Saved replies fail closed. There is no console fallback.
 

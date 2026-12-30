@@ -77,16 +77,21 @@ if [ -n "$changed" ]; then
 fi
 finished=1
 
-if [ ! -e controller.json ]; then
-    cp "$source_dir/controller.example.json" controller.json
+# Files of older versions stay in the server root; the controller moves them at its next start.
+if [ ! -e controller.json ] && [ ! -e config/controller.json ]; then
+    mkdir -p config
+    cp "$source_dir/controller.example.json" config/controller.json
+    chmod 755 config
 fi
-chmod 644 controller.json
+for file in controller.json config/controller.json; do
+    if [ -f "$file" ]; then chmod 644 "$file"; fi
+done
 
 touch .pteroignore
-for pattern in 'api.key' 'rcon.*.key' 'backup.key' 'discord.*.key' 'webui.key'; do
+for pattern in 'secrets/' 'api.key' 'rcon.*.key' 'backup.key' 'discord.*.key' 'webui.key'; do
     grep -Fxq "$pattern" .pteroignore || printf '%s\n' "$pattern" >> .pteroignore
 done
-for key in api.key backup.key webui.key rcon.*.key discord.*.key; do
+for key in api.key backup.key webui.key rcon.*.key discord.*.key secrets/*.key; do
     if [ -f "$key" ]; then chmod 600 "$key"; fi
 done
 

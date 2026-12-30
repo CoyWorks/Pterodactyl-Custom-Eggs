@@ -23,6 +23,7 @@ import urllib.parse
 
 from ark_integrations import CONTROLLER_VERSION, backup_settings, discord_settings
 from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
+from ark_paths import locate
 from ark_save_verification import verification_settings
 from ark_updates import update_check_enabled
 
@@ -35,13 +36,13 @@ STOP_UNPROTECTED = "Stop unavailable: player awareness is disabled (players.enab
 
 
 def load_settings(root):
-    path = pathlib.Path(root) / "webui.json"
+    path = locate(root, "webui.json")
     if not path.exists():
         return None
     raw = json.loads(path.read_text(encoding="utf-8"))
     allowed = {"enabled", "bind", "port", "origin", "allowed_clients"}
     if not isinstance(raw, dict) or set(raw) - allowed or type(raw.get("enabled", False)) is not bool:
-        raise ValueError("Invalid webui.json")
+        raise ValueError("Invalid config/webui.json")
     if not raw.get("enabled", False):
         return None
     bind = ipaddress.IPv4Address(raw.get("bind", "127.0.0.1"))
@@ -66,14 +67,14 @@ def load_settings(root):
     if url.scheme == "http" and (not bind.is_loopback or url.hostname != "127.0.0.1" or url.port != port
                                   or any(not x.is_loopback for x in clients)):
         raise ValueError("Non-loopback web access requires an HTTPS reverse proxy")
-    key = pathlib.Path(root) / "webui.key"
+    key = locate(root, "webui.key")
     if key.is_symlink() or not key.is_file():
-        raise ValueError("Create a private webui.key with a random password")
+        raise ValueError("Create a private secrets/webui.key with a random password")
     if key.stat().st_mode & 0o077 and os.name != "nt":
-        raise ValueError("webui.key must have mode 600 or 400")
+        raise ValueError("secrets/webui.key must have mode 600 or 400")
     password = key.read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", password):
-        raise ValueError("webui.key must contain exactly 64 characters 0-9 and a-f; delete the file and restart the controller to create a valid one")
+        raise ValueError("secrets/webui.key must contain exactly 64 characters 0-9 and a-f; delete the file and restart the controller to create a valid one")
     return {"bind": str(bind), "port": port, "origin": origin, "host": url.netloc,
             "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
 
@@ -553,9 +554,9 @@ def start_web(ctl, monitor, guard, root, scheduler=None):
     except (ValueError, OSError) as exc:
         # Never show decoding errors: they can contain bytes of the password.
         if isinstance(exc, UnicodeError):
-            detail = "webui.json or webui.key contains unreadable characters"
+            detail = "config/webui.json or secrets/webui.key contains unreadable characters"
         elif isinstance(exc, json.JSONDecodeError):
-            detail = f"webui.json is not valid JSON (line {exc.lineno})"
+            detail = f"config/webui.json is not valid JSON (line {exc.lineno})"
         elif isinstance(exc, OSError):
             detail = f"{exc.strerror or type(exc).__name__}; check the files and whether the port is free"
         else:
@@ -563,5 +564,5 @@ def start_web(ctl, monitor, guard, root, scheduler=None):
         ctl.say(f"Web console not started: {detail}")
         return None
     except Exception:
-        ctl.say("Web console not started: check webui.json, webui.key and listener configuration.")
+        ctl.say("Web console not started: check config/webui.json, secrets/webui.key and listener configuration.")
         return None

@@ -31,5 +31,10 @@ jobs:
           install new fresh; install new fresh; start fresh "$current"
           install old upgrade; start upgrade "$previous"
           install new upgrade; start upgrade "$current"; test ! -e upgrade/ark_web.py
+          # The controller moves user files at its start and back for a rollback.
+          run() { printf '%s\n' "$@" | docker run --rm -i --user 0 -v "$PWD/upgrade:/home/container" -w /home/container --entrypoint python3 ghcr.io/pterodactyl/yolks:python_3.12 -B controller.py; }
+          echo test | sudo tee upgrade/api.key >/dev/null
+          run shutdown; sudo test -f upgrade/config/controller.json -a -f upgrade/secrets/api.key -a ! -e upgrade/api.key
+          run 'update prepare rollback' shutdown; test -f upgrade/controller.json -a -f upgrade/api.key
           install old upgrade; start upgrade "$previous"
           install new upgrade; start upgrade "$current"

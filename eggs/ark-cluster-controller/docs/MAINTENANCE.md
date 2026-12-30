@@ -1,6 +1,6 @@
 # Player-aware scheduled maintenance (ARK SE)
 
-All new features are disabled unless explicitly enabled in `controller.json`. Enable direct RCON first, with private endpoints and per-map key files. Use `players all` to validate `ListPlayers` with both empty and populated servers, including Steam and Epic clients.
+All new features are disabled unless explicitly enabled in `config/controller.json`. Enable direct RCON first, with private endpoints and per-map key files. Use `players all` to validate `ListPlayers` with both empty and populated servers, including Steam and Epic clients.
 
 ## Player policy
 

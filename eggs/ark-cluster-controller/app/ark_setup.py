@@ -20,23 +20,18 @@ import urllib.parse
 
 from ark_integrations import webhook_url
 from ark_maintenance import count_players, player_settings
+from ark_paths import KEY_GLOBS, LayoutError, adopt, is_example, locate, make_folders
 from ark_save_verification import verification_settings
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above app/
 QUICKSTART = "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/main/eggs/ark-cluster-controller/docs/QUICKSTART.md"
-KEY_GLOBS = ("api.key", "backup.key", "webui.key", "rcon.*.key", "discord.*.key")
 DISCORD_EVENTS = ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*",
                   "restart_failed", "shutdown_failed", "save_verification_*", "update_available"]
 
 
-def is_example(config):
-    host = urllib.parse.urlsplit(config.get("panel_url", "")).hostname or ""
-    return host.endswith(".example.invalid")
-
-
 def web_enabled(root):
     try:
-        data = json.loads((pathlib.Path(root) / "webui.json").read_text(encoding="utf-8"))
+        data = json.loads(locate(root, "webui.json").read_text(encoding="utf-8"))
         return isinstance(data, dict) and data.get("enabled") is True
     except (OSError, ValueError):
         return False
@@ -44,14 +39,13 @@ def web_enabled(root):
 
 def protect_keys(root):
     """Files made in the panel are world-readable. Make every key file private."""
-    for pattern in KEY_GLOBS:
-        for path in pathlib.Path(root).glob(pattern):
-            try:
-                info = path.lstat()
-                if stat.S_ISREG(info.st_mode) and info.st_mode & 0o077:
-                    path.chmod(0o600)
-            except OSError:
-                pass  # check reports unreadable files
+    for path in (path for pattern in KEY_GLOBS for path in (pathlib.Path(root) / "secrets").glob(pattern)):
+        try:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_mode & 0o077:
+                path.chmod(0o600)
+        except OSError:
+            pass  # check reports unreadable files
 
 
 def expected_keys(config, root):
@@ -74,7 +68,7 @@ def empty(path):
 
 def ensure_web_key(root):
     """Create the dashboard password if the dashboard is enabled without one."""
-    path = pathlib.Path(root) / "webui.key"
+    path = locate(root, "webui.key")
     if path.is_symlink() or not web_enabled(root) or not empty(path):
         return False
     write_secret(path, secrets.token_hex(32))
@@ -108,25 +102,26 @@ def prepare_files(config, root, say):
     """Console command: create empty private key files to fill in under Files."""
     root = pathlib.Path(root)
     if is_example(config):
-        say("SETUP: first set panel_url and servers in controller.json (Files), then restart the controller and run setup again.")
+        say("SETUP: first set panel_url and servers in config/controller.json (Files), then restart the controller and run setup again.")
         say("With SSH access to the node, the guided setup does all of this: python3 ark_setup.py inside the container.")
         return
+    make_folders(root)
     todo = []
     for name, purpose in expected_keys(config, root):
-        path = root / name
+        path = locate(root, name)
         if path.is_symlink():
-            say(f"SETUP: {name} is a symbolic link; replace it with a regular file.")
+            say(f"SETUP: secrets/{name} is a symbolic link; replace it with a regular file.")
         elif empty(path):
             if not path.exists():
                 write_secret(path, "")
             todo.append((name, purpose))
     if ensure_web_key(root):
-        say("SETUP: created webui.key with a random dashboard password. Read it under Files; the username is admin. Restart the controller to use it.")
+        say("SETUP: created secrets/webui.key with a random dashboard password. Read it under Files; the username is admin. Restart the controller to use it.")
     protect_keys(root)
     if todo:
         say("SETUP: open these files under Files, paste the value on the first line and save:")
         for name, purpose in todo:
-            say(f"  {name}: {purpose}")
+            say(f"  secrets/{name}: {purpose}")
         say("Never paste keys into this console. Then run check.")
     else:
         say("SETUP: all key files are filled in. Run check to test them.")
@@ -183,7 +178,7 @@ def check_map(ctl, name, spec, probe):
             missing = empty(ctl.rcon.root / f"rcon.{name}.key")
         except OSError:
             missing = True
-        lines.append(("FAIL", f"{name}: rcon.{name}.key is missing or empty; run setup") if missing else
+        lines.append(("FAIL", f"{name}: secrets/rcon.{name}.key is missing or empty; run setup") if missing else
                      ("SKIP", f"{name}: RCON is tested only while the map is running"))
     else:
         try:
@@ -217,10 +212,10 @@ def run_check(ctl, root, say, *, probe, load_web=None):
     """Test the configuration without saves, power actions or changes."""
     root, config, report = pathlib.Path(root), ctl.config, Report(say)
     if is_example(config):
-        report.add([("FAIL", f"controller.json still contains the example panel and maps; see {QUICKSTART}")])
+        report.add([("FAIL", f"config/controller.json still contains the example panel and maps; see {QUICKSTART}")])
         return False
-    if empty(root / "api.key"):
-        report.add([("FAIL", "api.key is missing or empty; run setup")])
+    if empty(locate(root, "api.key")):
+        report.add([("FAIL", "secrets/api.key is missing or empty; run setup")])
     else:
         maps = [(name, spec) for name, spec in ctl.servers.items() if spec.get("enabled", True)]
         if not maps:
@@ -232,16 +227,16 @@ def run_check(ctl, root, say, *, probe, load_web=None):
     if config.get("discord", {}).get("enabled"):
         for name in config["discord"].get("destinations", {}):
             try:
-                webhook_url(root, name)
-                report.add([("OK", f"discord.{name}.key contains a webhook; run discord test to send a message")])
+                webhook_url(root / "secrets", name)
+                report.add([("OK", f"secrets/discord.{name}.key contains a webhook; run discord test to send a message")])
             except Exception:
-                report.add([("FAIL", f"discord.{name}.key is missing or is not a https://discord.com/api/webhooks/... address")])
+                report.add([("FAIL", f"secrets/discord.{name}.key is missing or is not a https://discord.com/api/webhooks/... address")])
     if config.get("backup", {}).get("enabled"):
         report.add([("SKIP", "backups are not tested here; run backup status")])
     protected, healthy = player_settings(config)["enabled"], config.get("health", {}).get("enabled", False)
     if not protected:
         report.add([("WARN", "players.enabled is false: a stop does not check for connected players")])
-    if (root / "webui.json").exists() and load_web:
+    if locate(root, "webui.json").exists() and load_web:
         try:
             enabled = load_web(root) is not None
             if enabled:
@@ -307,12 +302,13 @@ class Wizard:
 
     def run(self):
         self.say("ARK Cluster Controller setup. Nothing is saved until the end; press Ctrl+C to cancel.\n")
-        path = self.root / "controller.json"
+        adopt(self.root, self.say)
+        path = locate(self.root, "controller.json")
         original = path.read_bytes()
         try:
             current = self.core.ConfigStore.decode(original)
         except ValueError as exc:
-            self.say(f"Repair controller.json first: {exc}")
+            self.say(f"Repair config/controller.json first: {exc}")
             return False
         config = copy.deepcopy(current)
         if is_example(config):
@@ -331,30 +327,30 @@ class Wizard:
             self.say("Nothing was saved.")
             return False
         if path.read_bytes() != original:
-            self.say("controller.json was changed meanwhile. Nothing was saved; run the setup again.")
+            self.say("config/controller.json was changed meanwhile. Nothing was saved; run the setup again.")
             return False
         for name, value in files.items():
             if name.endswith(".key"):
-                write_secret(self.root / name, value)
+                write_secret(locate(self.root, name), value)
             else:
-                replace(self.root / name, (json.dumps(value, indent=2) + "\n").encode(), 0o644)
-        replace(self.root / "controller.json.previous", original, 0o600)
+                replace(locate(self.root, name), (json.dumps(value, indent=2) + "\n").encode(), 0o644)
+        replace(locate(self.root, "controller.json.previous"), original, 0o600)
         replace(path, (json.dumps(config, indent=2) + "\n").encode(), 0o644)
         protect_keys(self.root)
         created = ensure_web_key(self.root)
         self.say("Saved.\n")
         if created:
-            self.say("Dashboard login: username admin; the password is in webui.key.\n")
+            self.say("Dashboard login: username admin; the password is in secrets/webui.key.\n")
         self.finish(config)
         return True
 
     def panel(self, config, example, files, scratch):
-        existing = not empty(self.root / "api.key")
+        existing = not empty(locate(self.root, "api.key"))
         default = None if example else config["panel_url"]
         while True:
             url = self.ask("Panel address, for example https://panel.example.com", default).rstrip("/")
             key = self.hidden("Client API key of the dedicated account (hidden)", existing)
-            text = key or (self.root / "api.key").read_text(encoding="utf-8").strip()
+            text = key or (locate(self.root, "api.key")).read_text(encoding="utf-8").strip()
             (scratch / "api.key").write_text(text, encoding="utf-8")
             try:
                 self.api = self.core.ApiClient(url, scratch / "api.key")
@@ -407,12 +403,12 @@ class Wizard:
             alias = self.ask("  Short name", slug, unused)
         spec = config["servers"].get(alias, {"id": sid, "save_command": "saveworld", "enabled": True})
         host = spec.get("rcon_host") or next((x for x in item["addresses"] if self.core.RconClient.private_address(x)), None)
-        existing = not empty(self.root / f"rcon.{alias}.key")
+        existing = not empty(locate(self.root, f"rcon.{alias}.key"))
         while True:
             spec["rcon_host"] = self.ask("  RCON address (private)", host, self.private_host)
             spec["rcon_port"] = self.ask("  RCON port (TCP)", spec.get("rcon_port", 27020), self.port)
             password = self.hidden("  RCON password, the server admin password (hidden)", existing)
-            text = password or (self.root / f"rcon.{alias}.key").read_text(encoding="utf-8").strip()
+            text = password or (locate(self.root, f"rcon.{alias}.key")).read_text(encoding="utf-8").strip()
             (scratch / f"rcon.{alias}.key").write_text(text, encoding="utf-8")
             try:
                 if self.api.state(sid) != "running":
@@ -463,13 +459,13 @@ class Wizard:
 
     def finish(self, config):
         core = self.core
-        api = core.ApiClient(config["panel_url"], self.root / "api.key")
-        ctl = core.Controller(config, api, rcon=core.RconClient(self.root), log=self.say)
+        api = core.ApiClient(config["panel_url"], locate(self.root, "api.key"))
+        ctl = core.Controller(config, api, rcon=core.RconClient(self.root / "secrets"), log=self.say)
         from ark_web import load_settings
         run_check(ctl, self.root, self.say, probe=core.a2s_probe, load_web=load_settings)
         self.say("\nNext: restart the controller in the panel and run check in its console. "
                  + ("The controller is live: run update prepare before the restart, so the maps keep running." if config.get("enabled")
-                    else "It stays read-only until you set enabled to true in controller.json and run config reload."))
+                    else "It stays read-only until you set enabled to true in config/controller.json and run config reload."))
 
 
 def main():
@@ -477,6 +473,8 @@ def main():
         raise SystemExit("Run this in a terminal: docker exec -it CONTROLLER_UUID python3 ark_setup.py")
     try:
         raise SystemExit(0 if Wizard(ROOT).run() else 1)
+    except LayoutError as exc:
+        raise SystemExit(f"FILE LOCATION ERROR: {exc}. Nothing was saved.") from None
     except (KeyboardInterrupt, EOFError):
         raise SystemExit("\nCancelled. Nothing was saved.") from None
 

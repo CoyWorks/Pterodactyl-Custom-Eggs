@@ -4,7 +4,7 @@ File verification is an optional additional requirement for saves. Existing inst
 
 ## Configure each map
 
-Edit the map's entry in `controller.json` (not the top-level object):
+Edit the map's entry in `config/controller.json` (not the top-level object):
 
 ```json
 {
