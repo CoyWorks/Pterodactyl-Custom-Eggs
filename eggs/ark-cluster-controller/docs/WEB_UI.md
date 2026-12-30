@@ -67,7 +67,9 @@ server {
 | Repeated login prompt | Wrong password; copy it again from `secrets/webui.key`. |
 | Buttons stay disabled | `enabled`, `health.enabled` or `players.enabled` is `false`, or a map state is unknown. |
 
-Stop requires a one-use challenge valid for 60 seconds and a typed confirmation: `STOP` for one map or `STOP ALL` for all maps. The dialog names the selected maps.
+**Restart** works like Stop and then starts the same maps again. **Restart running** skips maps that are offline; the console command `restart all` also starts those. If a map does not come back, the dashboard says so and it shows "Should be online".
+
+Stop and Restart require a one-use challenge valid for 60 seconds and a typed confirmation: `STOP` or `RESTART` for one map, `STOP ALL` or `RESTART ALL` for all. The dialog names the selected maps.
 
 **Force** in the same dialog skips only the player check. Use it when nobody is really playing but the game still lists a player, or when the player count is unknown. Players who are online are disconnected without a warning; send a message first if needed. Saving is still required: if a save fails, nothing is stopped. The history shows it as a forced stop.
 

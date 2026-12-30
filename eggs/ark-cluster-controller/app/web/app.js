@@ -27,6 +27,7 @@ function eventText(e) {
 function date(value) {
   return value ? new Date(value).toLocaleString() : "Not verified yet";
 }
+const confirmed = ["stop", "restart"]; // these take maps offline
 const doing = { start: "Starting", stop: "Stopping", restart: "Restarting", save: "Saving", backup: "Backing up" };
 const healths = {
   "running-unverified": "Running",
@@ -145,6 +146,7 @@ function render() {
       a.append(
         button("start", m.alias, "Start"),
         button("save", m.alias, "Save", "primary"),
+        button("restart", m.alias, "Restart"),
         button("stop", m.alias, "Stop", "danger"),
       );
       card.append(a);
@@ -171,7 +173,7 @@ function render() {
     const known = maps.length && maps.every((m) => ["offline", "running"].includes(m.state));
     const possible =
       b.dataset.action === "start" ? maps.some((m) => m.state === "offline") : maps.some((m) => m.state === "running");
-    b.disabled = !(ready && known && possible && (b.dataset.action !== "stop" || state.stop_protected));
+    b.disabled = !(ready && known && possible && (!confirmed.includes(b.dataset.action) || state.stop_protected));
     b.title = !b.disabled
       ? ""
       : !connected
@@ -232,9 +234,16 @@ async function act(action, target) {
   sending = true;
   render();
   try {
-    if (action === "stop") {
-      challenge = await post("/api/prepare-stop", { target });
+    if (confirmed.includes(action)) {
+      challenge = await post("/api/prepare", { action, target });
       challenge.target = target;
+      challenge.action = action;
+      if (action === "restart")
+        challenge.maps = challenge.maps.filter((alias) =>
+          state.maps.some((m) => m.alias === alias && m.state === "running"),
+        );
+      $("confirm-title").textContent = action === "stop" ? "Confirm stop" : "Confirm restart";
+      $("restart-note").hidden = action !== "restart";
       $("stop-maps").textContent = "Selected maps: " + challenge.maps.map(title).join(", ");
       const online = state.maps.filter((m) => challenge.maps.includes(m.alias) && m.players > 0);
       $("stop-players").textContent = online.length
@@ -263,7 +272,9 @@ document.addEventListener("click", (e) => {
   if (b && !b.disabled) act(b.dataset.action, b.dataset.target);
 });
 const typed = () => $("phrase").value.trim().toUpperCase();
-const forceLabel = () => ($("stop-confirm").textContent = $("force").checked ? "Force stop" : "Confirm stop");
+const forceLabel = () =>
+  ($("stop-confirm").textContent =
+    ($("force").checked ? "Force " : "Confirm ") + (challenge ? challenge.action : "stop"));
 $("force").onchange = forceLabel;
 $("phrase").addEventListener("input", () => {
   $("stop-confirm").disabled = !challenge || typed() !== challenge.phrase;
@@ -285,7 +296,7 @@ $("stop-confirm").onclick = async () => {
   sending = true;
   render();
   try {
-    await post("/api/action", { action: "stop", target: c.target, token: c.token, confirmation: c.phrase, force });
+    await post("/api/action", { action: c.action, target: c.target, token: c.token, confirmation: c.phrase, force });
     state.busy = true;
   } catch (e) {
     window.alert(e.message);

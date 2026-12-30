@@ -50,7 +50,7 @@ class WebTests(unittest.TestCase):
     def test_stop_requires_confirmation(self):
         with self.assertRaises(ValueError):
             self.web.submit("stop", "all")
-        c = self.web.prepare_stop("all")
+        c = self.web.prepare("stop", "all")
         self.assertEqual(c["phrase"], "STOP ALL")
         self.web.submit("stop", "all", c["token"], c["phrase"])
         self.wait()
@@ -63,28 +63,50 @@ class WebTests(unittest.TestCase):
     def test_force_is_explicit_and_needs_the_same_confirmation(self):
         with self.assertRaises(ValueError):
             self.web.submit("stop", "island", force=True)
-        c = self.web.prepare_stop("island")
+        c = self.web.prepare("stop", "island")
         self.assertEqual((c["phrase"], c["maps"]), ("STOP", ["island"]))
         with self.assertRaises(ValueError):  # the token belongs to one selection
             self.web.submit("stop", "fjordur", c["token"], c["phrase"])
-        for action, force in (("start", True), ("stop", 1), ("stop", "true")):
+        for action, force in (("start", True), ("save", True), ("stop", 1), ("stop", "true")):
             with self.subTest(action=action, force=force), self.assertRaises(ValueError):
                 self.web.submit(action, "island", force=force)
         for force in (False, True):
-            c = self.web.prepare_stop("island")
+            c = self.web.prepare("stop", "island")
             self.web.submit("stop", "island", c["token"], c["phrase"], force=force)
             self.wait()
         self.assertEqual(self.forced, [False, True])
         self.assertIn("Web console: forced stop requested for island", self.said)
         self.assertEqual(event_text({"kind": "operation_completed", "action": "stop", "mode": "forced"})[0], "Forced stop request completed")
 
+    def test_restart_confirms_and_skips_offline_maps(self):
+        for action in ("start", "save", "backup", None):
+            with self.assertRaises(ValueError):
+                self.web.prepare(action, "all")
+        c = self.web.prepare("stop", "all")
+        with self.assertRaises(ValueError):  # a confirmation for stop is not one for restart
+            self.web.submit("restart", "all", c["token"], c["phrase"])
+        c = self.web.prepare("restart", "all")
+        self.assertEqual(c["phrase"], "RESTART ALL")
+        self.web.submit("restart", "all", c["token"], c["phrase"], force=True)
+        self.wait()
+        self.assertEqual((self.calls, self.forced), ([("restart", ["island"])], [True]))
+        c = self.web.prepare("restart", "fjordur")  # went offline after the page was loaded
+        self.web.submit("restart", "fjordur", c["token"], c["phrase"])
+        self.wait()
+        self.assertEqual(len(self.calls), 1)
+        self.ctl.state = lambda name: "stopping"
+        c = self.web.prepare("restart", "island")
+        self.web.submit("restart", "island", c["token"], c["phrase"])
+        self.wait()
+        self.assertEqual((len(self.calls), self.web.job["state"]), (1, "failed"))
+
     def test_stop_refused_without_player_awareness(self):
-        c = self.web.prepare_stop("all")
+        c = self.web.prepare("stop", "all")
         self.assertTrue(self.web.snapshot()["stop_protected"])
         self.ctl.config = {}  # player awareness defaults to disabled
         self.assertFalse(self.web.snapshot()["stop_protected"])
         with self.assertRaisesRegex(ValueError, "player awareness is disabled"):
-            self.web.prepare_stop("all")
+            self.web.prepare("stop", "all")
         with self.assertRaisesRegex(ValueError, "player awareness is disabled"):
             self.web.submit("stop", "all", c["token"], c["phrase"])
         # Disabled between acceptance and execution.
@@ -97,11 +119,11 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.calls, [("save", ["island"])])
 
     def test_expired_and_changed_roster(self):
-        c = self.web.prepare_stop("all")
+        c = self.web.prepare("stop", "all")
         self.t = 61
         with self.assertRaises(ValueError):
             self.web.submit("stop", "all", c["token"], c["phrase"])
-        c = self.web.prepare_stop("all")
+        c = self.web.prepare("stop", "all")
         self.ctl.servers["island"]["id"] = "new"
         with self.assertRaises(ValueError):
             self.web.submit("stop", "all", c["token"], c["phrase"])
@@ -114,7 +136,7 @@ class WebTests(unittest.TestCase):
         self.ctl.enabled = True
         self.ctl.manual_maintenance_pending = True
         with self.assertRaises(ValueError):
-            self.web.prepare_stop("all")
+            self.web.prepare("stop", "all")
 
     def test_broadcast(self):
         sent = []
@@ -178,7 +200,7 @@ class WebTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "update is pending"):
                 self.web.submit(action, "all")
         with self.assertRaisesRegex(ValueError, "update is pending"):
-            self.web.prepare_stop("all")
+            self.web.prepare("stop", "all")
         self.assertFalse(self.web.snapshot()["live"])
 
     def test_save_only_running(self):

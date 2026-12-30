@@ -31,6 +31,7 @@
           <div class="actions">
             <button data-action="start" data-target="all">Start all</button
             ><button data-action="save" data-target="all" class="primary">Save running</button
+            ><button data-action="restart" data-target="all">Restart running</button
             ><button data-action="stop" data-target="all" class="danger">Stop all</button>
           </div>
         </div>
@@ -88,14 +89,17 @@
       </section>
     </main>
     <dialog id="confirm">
-      <h2>Confirm stop</h2>
+      <h2 id="confirm-title">Confirm stop</h2>
       <p id="stop-maps"></p>
       <p id="stop-players"></p>
       <p>Every running map is saved first. If a save fails, nothing is stopped.</p>
+      <p id="restart-note" hidden>
+        The maps start again when all selected maps are offline. Maps that are offline now stay offline.
+      </p>
       <label class="check"
         ><input id="force" type="checkbox" /><span
-          >Force: also stop when players are online or the number of players is unknown. They are disconnected without a
-          warning.</span
+          >Force: also continue when players are online or the number of players is unknown. They are disconnected
+          without a warning.</span
         ></label
       >
       <label for="phrase">Type <strong id="expected"></strong> to continue.</label

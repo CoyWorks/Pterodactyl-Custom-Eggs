@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add **Restart** to the dashboard, for one map or for all running maps, with the same confirmation, player check and **Force** as Stop. Maps that are offline stay offline.
+- Keep console messages that are written at the same moment on separate lines.
+
 ## 0.6.0 — Memory, history and cluster insight
 
 - Add a read-only Status page to the dashboard: version, mode, pending maintenance, protection, connected services and upcoming schedules. It replaces the empty Settings page.

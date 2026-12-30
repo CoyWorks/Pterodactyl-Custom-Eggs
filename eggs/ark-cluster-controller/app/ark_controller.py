@@ -1421,9 +1421,15 @@ def check_setup(ctl):
     return run_check(ctl, ROOT, ctl.say, probe=a2s_probe, load_web=load_settings)
 
 
+def console_line(message):
+    """Write the text and its line end together, so parallel messages do not share a line."""
+    sys.stdout.write(f"{message}\n")
+    sys.stdout.flush()
+
+
 def main():
     try:
-        adopt(ROOT, lambda message: print(message, flush=True))
+        adopt(ROOT, console_line)
     except (LayoutError, OSError) as exc:
         detail = f"{type(exc).__name__}: could not move files to config, secrets and data" if isinstance(exc, OSError) else exc
         raise SystemExit(f"FILE LOCATION ERROR: {detail}. No map was touched. Correct this under Files and start the controller again.") from None
@@ -1435,7 +1441,7 @@ def main():
         raise SystemExit(f"NOT STARTED: the data folder is not writable ({type(exc).__name__}). No map was touched.") from None
     journal = None
     try:
-        journal = Journal(locate(ROOT, "controller.sqlite3"), say=lambda message: print(message, flush=True))
+        journal = Journal(locate(ROOT, "controller.sqlite3"), say=console_line)
         serve(journal)
     finally:
         if journal:
@@ -1454,7 +1460,7 @@ def serve(journal):
         # A readable reason instead of a traceback; no map has been touched.
         raise SystemExit(f"CONFIGURATION ERROR: {detail}. Correct the file under Files and start the controller again.") from None
     protect_keys(ROOT)
-    ctl = Controller(config, api, log=lambda message: print(message, flush=True), journal=journal)
+    ctl = Controller(config, api, log=console_line, journal=journal)
     store = ConfigStore(path, ctl, raw)
     notifier = DiscordNotifier(ctl, ROOT / "secrets")
     ctl.event_sink = notifier.publish
