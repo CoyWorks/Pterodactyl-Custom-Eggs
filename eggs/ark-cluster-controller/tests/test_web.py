@@ -1,3 +1,4 @@
+import base64
 import http.client
 import http.server
 import ipaddress
@@ -293,6 +294,39 @@ class WebTests(unittest.TestCase):
         state = self.web.snapshot()
         self.assertIn("Read-only", state["blocked"])
         self.assertIsNone(state["next"])
+
+    def test_pages_work_through_the_real_start(self):
+        """Every page is served by a console that was wired by start_web itself."""
+        root = pathlib.Path(self.tmp.name)
+        make_folders(root)
+        key = locate(root, "webui.key")
+        key.write_text("ab" * 32)
+        key.chmod(0o600)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        locate(root, "webui.json").write_text(json.dumps({"enabled": True, "bind": "127.0.0.1", "port": port, "origin": f"http://127.0.0.1:{port}",
+                                                          "allowed_clients": ["127.0.0.1"]}))
+        self.ctl.event_sink = None
+        self.ctl.config["servers"] = self.ctl.servers
+        result = {"at": 0, "maps": ["island"], "errors": {}, "rows": [], "warnings": {}, "missing": {}, "unread": []}
+        reader = SimpleNamespace(read=lambda *, refresh: result)
+        inventory = SimpleNamespace(view=lambda: {"at": None, "failing": False, "rows": [], "findings": [], "memory": {}})
+        web = start_web(self.ctl, SimpleNamespace(lock=threading.Lock(), records={}), root / "guard", root,
+                        SimpleNamespace(pending={}, failed=False), inventory, reader)
+        self.assertIsNotNone(web, self.said)
+        self.addCleanup(web.close)
+        login = "Basic " + base64.b64encode(b"admin:" + b"ab" * 32).decode()
+        pages = {}
+        for path in ("/", "/api/state", "/api/status", "/api/history", "/api/settings", "/api/settings?refresh=1"):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            connection.request("GET", path, headers={"Host": f"127.0.0.1:{port}", "Authorization": login})
+            response = connection.getresponse()
+            pages[path] = response.read()
+            self.assertEqual(response.status, 200, path)
+            connection.close()
+        self.assertEqual(json.loads(pages["/api/settings"])["maps"], ["island"])
+        self.assertNotIn("failed internally", "\n".join(self.said))
 
     def test_default_disabled(self):
         self.assertIsNone(load_settings(self.tmp.name))

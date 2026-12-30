@@ -677,13 +677,13 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings=None):
+def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
-        web.scheduler, web.inventory, web.settings_reader = scheduler, inventory, settings
+        web.scheduler, web.inventory, web.settings_reader = scheduler, inventory, settings_reader
         previous = ctl.event_sink
 
         def dispatch(event):
