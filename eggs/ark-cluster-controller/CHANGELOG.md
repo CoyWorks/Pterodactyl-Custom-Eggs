@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — Memory, history and cluster insight
 
 - Add a read-only Status page to the dashboard: version, mode, pending maintenance, protection, connected services and upcoming schedules. It replaces the empty Settings page.
 - Move the program to the `app` folder. `controller.py` and `ark_setup.py` stay in the server root as start files, so the startup command and the setup command do not change.

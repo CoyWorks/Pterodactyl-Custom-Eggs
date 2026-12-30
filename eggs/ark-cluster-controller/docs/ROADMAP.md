@@ -23,7 +23,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 | 0.9.x | 4 and 5 | Mods, game updates, players, schedules and roles |
 | 1.0.0 | 6 and 7 | Hibernation, offsite backups and full certification |
 
-### Steps for 0.6
+### Steps for 0.6 (complete)
 
 | Step | Content | Issues |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 | 3 | Configuration, secrets and data in their own folders, with a tested migration (done) | #84 |
 | 4 | Desired map state and running operations survive a controller restart (done) | #82 |
 | 5 | Lasting history of actions and alerts (done) | #65 |
-| 6 | Recognize new maps and validate the cluster (done) | #54, #59, rest of #33 |
+| 6 | Recognize new maps and validate the cluster (done) | #54, #59, rest of #33  |
 
 ### Steps for 0.7
 

@@ -103,7 +103,7 @@ Copy this table for each tested revision. Use the test IDs above and redact path
 | #3 | PA-01–05, Steam and Epic presence | REPORTED OK | no details recorded |
 | #29 | MF-01–03, announced forced maintenance | REPORTED OK | no details recorded |
 | #4 | SC-01–05, journal and restart behavior | REPORTED OK | no details recorded |
-| #23 | GS-01–03, egg stop persistence and final save gate | PARTIAL | 2026-12-30: placed object still present after a stop through the controller, which saves first. The game's own Stop without that save is not tested |
+| #23 | GS-01–03, egg stop persistence and final save gate | PASS | 2026-12-30: placed object still present after a stop through the controller and after the map's own Stop |
 | #5 | BK-01–06, verified restore drills | REPORTED OK | no details recorded |
 | #21 | BK-07, scoped near-retention performance and corruption | REPORTED OK | no details recorded |
 | #6 | DC-01–03, real channel and event routing | REPORTED OK | 2026-12-29: messages received in the real channel |
@@ -112,15 +112,17 @@ Copy this table for each tested revision. Use the test IDs above and redact path
 
 ### Release candidate 0.6.0
 
+Reported by the maintainer for v0.6.0-rc.1 on node1.
+
 | Test | Expected | Result |
 | --- | --- | --- |
-| Update from 0.5.0 with `update prepare` and a running map | Files move to `config`, `secrets` and `data`; the map keeps running | NOT RUN |
-| `check` | Per map and between the maps; no unexpected FAIL | NOT RUN |
+| Update from 0.5.0 with `update prepare` and a running map | Files move to `config`, `secrets` and `data`; the map keeps running | PASS, 2026-12-30 |
+| `check` | Per map and between the maps; no unexpected FAIL | PASS, 2026-12-30: no problems found |
 | Dashboard: cards, History and Status | Real values; two maps next to each other | NOT RUN |
-| Stop one map, then stop and start the controller normally | That map stays offline, the other one starts | NOT RUN |
-| Kill the controller during a save (**Kill** in the panel) and start it | `INTERRUPTED` in the console; nothing is repeated | NOT RUN |
+| Stop one map, then stop and start the controller normally | That map stays offline, the other one starts | PASS, 2026-12-30 |
+| Kill the controller during a save (**Kill** in the panel) and start it | `INTERRUPTED` in the console; nothing is repeated | PASS, 2026-12-30 |
 | Remove the account from one map for 30 minutes | `map_missing`, later `map_found`; no power action | NOT RUN |
-| `update prepare rollback` and 0.5.0 | Files are back; the map keeps running | NOT RUN |
-| #23: place an object, press Stop of the map itself, start it | Object is still there | NOT RUN |
+| `update prepare rollback` and 0.5.0 | Files are back; the map keeps running | NOT RUN on a real panel; the maintainer does not need it. Covered by CI with the published 0.5.0 files |
+| #23: place an object, press Stop of the map itself, start it | Object is still there | PASS, 2026-12-30 |
 
 A FAIL, missing platform, unavailable staging environment or NOT RUN remains an open acceptance item; report it explicitly. After testing, disable schedules, return the controller to read-only with autostart off, shut down disposable resources gracefully, revoke test credentials/webhooks and retain evidence and recovery copies according to the test owner's policy. Review production deployment separately; a live controller stop/reinstall may stop the game maps.
