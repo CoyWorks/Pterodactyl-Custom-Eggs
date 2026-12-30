@@ -59,3 +59,22 @@ Verify the scheduler and countdown in a staging environment before enabling it i
 ### Pending jobs and preview
 
 `schedule preview` resolves enabled map aliases and prints the time zone, next run, presence policy, countdown and backup policy without RCON or power requests. Cached presence expires after `max_sample_age_seconds` (default 15); a backwards wall-clock change also causes a new sample. A pending power operation is cancelled if a controller power intent changes on one of its own target maps, its map selection/specification changes or its player/backup policy changes. A disjoint map's power intent does not cancel it. Each sampled minute's due occurrences are journaled before any operation, then processed serially with fresh time. Older pending power operations reserve their targets; within a batch, configuration order determines precedence. A later overlapping start/stop/restart is skipped as a whole (no partial power action), with a recorded reason, even if the earlier job is deferred. Save/backup jobs do not reserve power targets; they run serially and may fail if their target state has changed. A minute never sampled because a previous operation or external lock occupied the controller is still not replayed. External panel actions remain outside the controller's lock.
+
+## Remembered state and interruptions
+
+The controller remembers in `data/controller.sqlite3` which maps should be online and which operations ran. The panel remains the authority on the real state.
+
+| Situation at a controller start | What happens |
+| --- | --- |
+| The controller was stopped normally and stopped the maps | Autostart starts them again |
+| A map was stopped by an operator or schedule | It stays offline; the console names it |
+| That map is running after all, because someone used the panel | It is adopted as online |
+| No information, such as after the first update | Autostart starts it, as before |
+| Autostart is off, blocked, or skipped after an update | Nothing starts; health reports a map that should be online |
+| An operation was cut off | It is reported as `INTERRUPTED` with the signals sent and the current state. Review it and give a new command if needed |
+
+An interrupted operation is never repeated, because a stop or restart could already have been carried out. `history` shows the last 20 operations. They are kept for 90 days. The scheduler keeps its own record of each due moment, which prevents a schedule from running twice.
+
+If the file cannot be used, autostart and schedules are refused and the console explains why. Saving, stopping and starting by hand continue to work. A disk that is full is the most likely cause. If the file is damaged: run `update prepare`, stop the controller, delete `data/controller.sqlite3` and start again. Maps then start as after a first installation.
+
+Only one controller process can use the same files.

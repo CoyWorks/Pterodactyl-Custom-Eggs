@@ -22,6 +22,7 @@ import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
+from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
@@ -351,7 +352,7 @@ def validate_config(data):
 
 
 class Controller:
-    def __init__(self, config, api, *, rcon=None, sleep=time.sleep, clock=time.monotonic, wall=time.time, log=print):
+    def __init__(self, config, api, *, rcon=None, sleep=time.sleep, clock=time.monotonic, wall=time.time, log=print, journal=None):
         self.config = validate_config(config)
         self.servers = config["servers"]
         self.enabled = config.get("enabled", False)
@@ -369,6 +370,8 @@ class Controller:
         self.manual_maintenance_pending = False
         self.update_available = None
         self.update_until = None
+        self.journal = journal if journal is not None else Journal(wall=wall, say=self.say)
+        self.operation = None  # (journal id, action, source) while the operation lock is held
         self.intent_lock = threading.Lock()
         self.intents = {}
         self.intent_version = 0
@@ -381,6 +384,28 @@ class Controller:
             sid = self.sid(name)
             self.intents[sid] = (desired, self.clock())
             self.intent_revisions[sid] = self.intent_version
+        _, action, source = self.operation or (None, None, None)
+        if desired == "online":
+            self.journal.remember(sid, "online")
+        elif action == "stop":
+            # A restart keeps its earlier wish: the offline part is only temporary.
+            self.remember_stop(sid, source)
+
+    def remember_stop(self, sid, source):
+        if source != "shutdown":
+            self.journal.remember(sid, "offline")
+        elif self.journal.desired().get(sid) != "offline":  # stopped on purpose earlier: keep that
+            self.journal.remember(sid, "resume")
+
+    def signal(self, name, signal):
+        operation = self.operation[0] if self.operation else None
+        self.journal.signal(operation, name, signal, "sending")
+        try:
+            self.api.power(self.sid(name), signal)
+        except Exception:
+            self.journal.signal(operation, name, signal, "unconfirmed")
+            raise
+        self.journal.signal(operation, name, signal, "accepted")
 
     def intent_snapshot(self):
         with self.intent_lock:
@@ -506,7 +531,7 @@ class Controller:
             self.record_intent(name, "online")
             self.say(f"{name}: already {current}")
         elif current == "offline":
-            self.api.power(self.sid(name), "start")
+            self.signal(name, "start")
             self.record_intent(name, "online")
             self.say(f"{name}: start accepted (use status to check readiness)")
         else:
@@ -537,7 +562,7 @@ class Controller:
             return
         if previous != "running" or current != "running":
             raise RuntimeError(f"State changed from {previous} to {current}; refusing unsafe stop")
-        self.api.power(self.sid(name), "stop")
+        self.signal(name, "stop")
         self.record_intent(name, "offline")
         self.say(f"{name}: graceful stop accepted")
         self.wait_offline(name)
@@ -601,7 +626,7 @@ class Controller:
             return self.run(cmd, names, force_players=force_players, source=source)
 
     def run(self, cmd, names, *, force_players=False, source="console"):
-        """Source is a fixed audit label: console, web, scheduler or autostart."""
+        """Source is a fixed audit label: console, web, scheduler, autostart or shutdown."""
         with self.lock:
             names = list(names)
             if cmd != "status" and self.update_pending():
@@ -610,12 +635,28 @@ class Controller:
             elif cmd != "status" and self.manual_maintenance_pending:
                 self.say("Action blocked: delayed maintenance pending; use maintenance cancel first.")
                 ok = False
+            elif cmd == "status":
+                ok = self._run(cmd, names)
+            elif source == "scheduler" and self.journal.failed:
+                self.say("Action blocked: scheduled actions need the operation journal.")
+                ok = False
             else:
-                ok = self._run(cmd, names, force_players=force_players, source=source)
+                ok = self.recorded(cmd, names, force_players=force_players, source=source)
             if cmd != "status":
                 self.emit("operation_completed" if ok else "operation_failed", action=cmd, maps=names, source=source,
                           reason=f"{cmd} {'completed (accepted where asynchronous)' if ok else 'failed or refused'}")
             return ok
+
+    def recorded(self, cmd, names, *, force_players, source):
+        operation = self.journal.begin(cmd, names, source)
+        self.operation = (operation, cmd, source)
+        ok = False
+        try:
+            ok = self._run(cmd, names, force_players=force_players, source=source)
+            return ok
+        finally:
+            self.operation = None
+            self.journal.finish(operation, "completed" if ok else "failed")
 
     def restart_failed(self, names, reason, source):
         """Restart intent is online; health must not hide an unfinished restart."""
@@ -1070,6 +1111,7 @@ class ConfigStore:
             for name, spec in candidate["servers"].items():
                 if spec.get("enabled", True) and previous.get(name) != spec:
                     self.ctl.intent_revisions[spec["id"]] = self.ctl.intent_version
+        self.ctl.journal.forget_others(enabled_ids)
         self.raw = raw
 
     def change(self, edit):
@@ -1201,7 +1243,7 @@ def shutdown_maps(ctl, guard):
             return
         guard.touch()
         try:
-            ok = ctl.run_target("stop", "all")
+            ok = ctl.run_target("stop", "all", source="shutdown")
         except Exception:
             ok = False
         if ok:
@@ -1221,22 +1263,78 @@ def leave_maps_running(ctl, marker):
             ctl.say("WARNING: could not record the update; autostart may start offline maps at the next start.")
 
 
-def resume_after_update(ctl, marker, *, wall=time.time):
-    """Once after a prepared update: adopt running maps instead of starting offline ones."""
+def update_marker_valid(marker, *, wall=time.time):
+    """True once after a prepared update; a stale marker means normal autostart."""
     try:
         age = wall() - marker.stat().st_mtime
         marker.unlink()
     except OSError:
         return False
-    if not -60 <= age <= UPDATE_MARKER_SECONDS:
-        return False  # stale, for example after a host outage: use normal autostart
+    return -60 <= age <= UPDATE_MARKER_SECONDS  # stale, for example after a host outage
+
+
+def report_interrupted(ctl, operations, states):
+    """Explain what a killed controller was doing. Nothing is ever repeated."""
+    for item in operations:
+        when = datetime.datetime.fromtimestamp(item["started"], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        ctl.say(f"INTERRUPTED: {item['action']} of {', '.join(item['maps'])} ({item['source']}, {when}) was cut off. It is not repeated.")
+        for name in item["maps"]:
+            sent = item["signals"].get(name, [])
+            ctl.say(f"  {name}: {' and '.join(sent) + ' signal sent' if sent else 'no power signal sent'}; now {states.get(name, 'unknown')}")
+            if name not in ctl.servers or not sent:
+                continue
+            if item["action"] == "restart":
+                ctl.journal.remember(ctl.sid(name), "online")
+            elif item["action"] == "stop" and states.get(name) in ("offline", "stopping"):
+                ctl.remember_stop(ctl.sid(name), item["source"])
+        ctl.emit("operation_interrupted", action=item["action"], maps=item["maps"], source=item["source"],
+                 reason="controller stopped during the operation; not repeated")
+
+
+def restore_maps(ctl, *, resumed, autostart, blocked):
+    """Compare remembered wishes with the panel, then start only maps that should be online."""
     names = ctl.selected("all")
-    _, states = ctl.parallel(ctl.state, names)
-    running = [name for name in names if states.get(name) in ("running", "starting")]
-    for name in running:
-        ctl.record_intent(name, "online")  # health must still notice a later outage
-    ctl.say(f"Resumed after controller update; no maps started. Running maps: {', '.join(running) or 'none'}.")
-    return True
+    interrupted = ctl.journal.interrupted()
+    _, states = ctl.parallel(ctl.state, names if ctl.enabled or interrupted else [])
+    report_interrupted(ctl, interrupted, states)
+    if not ctl.enabled or not names:
+        return
+    wanted = ctl.journal.desired()
+    start, kept = [], []
+    starting = autostart and not resumed and not blocked and not ctl.journal.failed
+    for name in names:
+        state, wish = states.get(name), wanted.get(ctl.sid(name))
+        active = state in ("running", "starting")
+        if starting:
+            # A map that someone started in the panel meanwhile is adopted as online.
+            (kept if wish == "offline" and not active else start).append(name)
+        elif active and (resumed or wish):
+            ctl.record_intent(name, "online")  # health must still notice a later outage
+        elif state == "offline" and wish == "online":
+            ctl.record_intent(name, "online")  # health reports the outage; nothing is started
+    for name in names:
+        if states.get(name) == "offline" and wanted.get(ctl.sid(name)) == "offline":
+            ctl.record_intent(name, "offline")
+    if resumed:
+        running = [name for name in names if states.get(name) in ("running", "starting")]
+        ctl.say(f"Resumed after controller update; no maps started. Running maps: {', '.join(running) or 'none'}.")
+    elif autostart and blocked:
+        ctl.say("AUTOSTART BLOCKED: previous shutdown was incomplete. Review status and explicitly run start all.")
+    elif autostart and ctl.journal.failed:
+        ctl.say("AUTOSTART BLOCKED: the operation journal is unavailable, so it is unknown which maps should stay offline. Use start TARGET.")
+    if kept:
+        ctl.say(f"Not started: {', '.join(kept)}. An operator or schedule stopped this earlier; use start to bring a map online.")
+    if start:
+        ctl.run("start", start, source="autostart")
+
+
+def show_history(ctl):
+    items = ctl.journal.recent()
+    if not items:
+        ctl.say("No operations recorded yet.")
+    for item in items:
+        when = datetime.datetime.fromtimestamp(item["started"], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        ctl.say(f"{when} | {item['action']} {', '.join(item['maps'])} | {item['source']} | {item['status']}")
 
 
 def optional_web(ctl, monitor, guard, scheduler=None):
@@ -1269,6 +1367,23 @@ def main():
     except (LayoutError, OSError) as exc:
         detail = f"{type(exc).__name__}: could not move files to config, secrets and data" if isinstance(exc, OSError) else exc
         raise SystemExit(f"FILE LOCATION ERROR: {detail}. No map was touched. Correct this under Files and start the controller again.") from None
+    try:
+        lock = InstanceLock(locate(ROOT, ".instance-lock"))
+    except AlreadyRunning as exc:
+        raise SystemExit(f"NOT STARTED: {exc}. No map was touched.") from None
+    except OSError as exc:
+        raise SystemExit(f"NOT STARTED: the data folder is not writable ({type(exc).__name__}). No map was touched.") from None
+    journal = None
+    try:
+        journal = Journal(locate(ROOT, "controller.sqlite3"), say=lambda message: print(message, flush=True))
+        serve(journal)
+    finally:
+        if journal:
+            journal.close()
+        lock.close()
+
+
+def serve(journal):
     path = locate(ROOT, "controller.json")
     try:
         raw = path.read_bytes()
@@ -1279,7 +1394,7 @@ def main():
         # A readable reason instead of a traceback; no map has been touched.
         raise SystemExit(f"CONFIGURATION ERROR: {detail}. Correct the file under Files and start the controller again.") from None
     protect_keys(ROOT)
-    ctl = Controller(config, api, log=lambda message: print(message, flush=True))
+    ctl = Controller(config, api, log=lambda message: print(message, flush=True), journal=journal)
     store = ConfigStore(path, ctl, raw)
     notifier = DiscordNotifier(ctl, ROOT / "secrets")
     ctl.event_sink = notifier.publish
@@ -1299,7 +1414,7 @@ def main():
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
-        ctl.say("      broadcast all|alias|group MESSAGE | version")
+        ctl.say("      broadcast all|alias|group MESSAGE | history | version")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
@@ -1314,13 +1429,8 @@ def main():
         ctl.say(f"SETUP NEEDED: this is the example configuration. Follow {QUICKSTART} or run setup for the next step.")
     else:
         ctl.run_target("status", "all")
-    # Adopt running maps after an update even with autostart off, so health monitors them.
-    resumed = ctl.enabled and resume_after_update(ctl, update_marker)
-    if ctl.enabled and not resumed and config.get("autostart", True):
-        if guard.exists():
-            ctl.say("AUTOSTART BLOCKED: previous shutdown was incomplete. Review status and explicitly run start all.")
-        elif ctl.selected("all"):
-            ctl.run_target("start", "all", source="autostart")
+    restore_maps(ctl, resumed=ctl.enabled and update_marker_valid(update_marker),
+                 autostart=config.get("autostart", True), blocked=guard.exists())
 
     updates = UpdateChecker(ctl)
     notifier.start()
@@ -1350,6 +1460,9 @@ def main():
                 continue
             if parts == ["check"]:
                 check_setup(ctl)
+                continue
+            if parts == ["history"]:
+                show_history(ctl)
                 continue
             if parts == ["help"]:
                 help_text()

@@ -54,7 +54,7 @@ Fix every line marked `FAIL` and run it again until you see `CHECK PASSED`.
 
 ## 5. Activate
 
-1. Decide whether the controller may start maps by itself. With `"autostart": true` it starts every offline map when the controller starts. Set it to `false` for manual control.
+1. Decide whether the controller may start maps by itself. With `"autostart": true` it starts offline maps when the controller starts, except maps you stopped earlier. Set it to `false` for manual control.
 2. Set `"enabled": true` in `config/controller.json` and type `config reload`.
 3. Try it on one map without players: `save MAP`, then `stop MAP`, then `start MAP`.
 

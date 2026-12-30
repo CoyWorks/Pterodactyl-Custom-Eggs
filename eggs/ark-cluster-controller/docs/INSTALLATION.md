@@ -42,7 +42,7 @@ Before enabling live control, follow [Direct RCON saves](RCON.md) to configure m
 1. Start the controller in read-only mode. Verify the console says READ-ONLY TEST and run `check`. Fix every `FAIL` line.
 2. Verify the target server's console save and graceful shutdown independently during a maintenance window. Check that the actual world save files are updated.
 3. Stop the controller while it is still in read-only mode. Edit `config/controller.json` and set `enabled: true`. If you want manual control only, set `autostart: false`.
-4. Start the controller. With autostart enabled it starts configured offline game servers; already running or starting servers are skipped. Use `status all` for current state.
+4. Start the controller. With autostart enabled it starts configured offline game servers, except those stopped on purpose earlier; already running or starting servers are skipped. Use `status all` for current state.
 5. On non-production servers, test `save all`, `stop all`, `start all`, `restart all`, and the top-level Panel Stop and Restart buttons. Verify Wings' stop timeout is long enough for the saves, optional backup, actual target shutdown and the up-to-five-second Discord drain.
 
 Do not enable on an active production cluster until these behaviors have been verified.

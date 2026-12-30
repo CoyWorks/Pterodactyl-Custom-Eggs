@@ -13,7 +13,7 @@
     web/                        # index.html, style.css, app.js
   config/                       # 0755: controller.json, controller.json.previous, webui.json
   secrets/                      # 0700: *.key, each 0600
-  data/                         # 0700: scheduler-state.json and markers; later history and operations
+  data/                         # 0700: controller.sqlite3 (operations and wanted state), scheduler-state.json, markers
   pre-install.*.bak/            # previous program version, without user files
 ```
 

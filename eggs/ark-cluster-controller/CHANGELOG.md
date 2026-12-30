@@ -6,6 +6,9 @@
 - Move the program to the `app` folder. `controller.py` and `ark_setup.py` stay in the server root as start files, so the startup command and the setup command do not change.
 - Move configuration to `config`, keys to `secrets` and data to `data`. The controller does this itself at its first start and refuses to choose between different versions of a file. `secrets` is excluded from panel backups.
 - Add `update prepare rollback` for going back to 0.5.0. See [Upgrading](docs/UPGRADING.md#going-back-to-050).
+- Remember operations and the wanted state of each map in `data/controller.sqlite3`. **Changed behavior:** autostart no longer starts a map that an operator or schedule stopped earlier; type `start` to bring it online. Maps that went down only because the controller stopped still start.
+- An operation that was cut off, for example by a node restart, is reported at the next start together with the current state of the maps. It is never repeated.
+- Add the `history` command. Refuse to start a second controller on the same files.
 - The dashboard page, style and script are ordinary files in `app/web`.
 - The installer replaces the program as a whole and restores the previous version if that fails. The previous version is kept in one `pre-install.*.bak` folder. Upgrading from 0.5.0 and going back are both supported.
 - The release tag now decides the version. The egg in the repository installs the newest stable release.
