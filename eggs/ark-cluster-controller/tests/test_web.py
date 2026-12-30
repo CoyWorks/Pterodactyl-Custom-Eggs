@@ -30,7 +30,7 @@ class WebTests(unittest.TestCase):
         self.ctl = SimpleNamespace(lock=threading.RLock(), enabled=True, manual_maintenance_pending=False, update_available=None, reserved=lambda: self.ctl.manual_maintenance_pending,
                                    servers=specs, config={"players": {"enabled": True}}, clock=lambda: 0,
                                    intent_snapshot=lambda: (0, {}),
-                                   journal=Journal(say=self.said.append),
+                                   journal=Journal(say=self.said.append), active=None, update_pending=lambda: False,
                                    save_verifier=SimpleNamespace(lock=threading.Lock(), records={}),
                                    selected=lambda target: list(specs) if target == "all" else [target],
                                    sid=lambda name: specs[name]["id"], state=lambda name: "running" if name == "island" else "offline",
@@ -220,6 +220,38 @@ class WebTests(unittest.TestCase):
         self.assertEqual([x["kind"] for x in stored], ["web_denied"] * RejectionLog.LINES)
         self.assertNotIn("10.0.0.1", json.dumps(stored))
         self.assertEqual(sent, [("web_denied", "repeated: invalid credentials")])
+
+    def test_map_details_are_shown_only_while_fresh(self):
+        spec = self.ctl.servers["island"]
+        self.ctl.config["health"] = {"enabled": True, "stale_after_seconds": 180}
+        self.web.inventory = SimpleNamespace(view=lambda: {"memory": {"island": 12288}})
+        record = {"spec": spec, "intent": None, "settings": {"enabled": True, "stale_after_seconds": 180}, "sample_time": 0, "panel_state": "running",
+                  "status": "ready", "players": 2, "players_at": "t", "metrics": {"cpu_absolute": 41.6, "memory_bytes": 5 * 1024 ** 3, "uptime": 7200000}}
+        self.web.monitor.records["island"] = record
+        row = self.web.snapshot()["maps"][0]
+        self.assertEqual([row[x] for x in ("players", "cpu", "memory", "memory_limit", "uptime")], [2, 42, 5120, 12288, 120])
+        record["metrics"] = {"cpu_absolute": None}
+        self.assertIsNone(self.web.snapshot()["maps"][0]["cpu"])
+        self.ctl.clock = lambda: 999
+        row = self.web.snapshot()["maps"][0]
+        self.assertEqual([row[x] for x in ("state", "players", "cpu", "uptime")], ["unknown", None, None, None])
+
+    def test_reason_operation_and_next_schedule(self):
+        self.assertIsNone(self.web.snapshot()["blocked"])
+        self.ctl.active = {"action": "stop", "maps": ["island"], "source": "scheduler", "started": 0}
+        self.assertEqual(self.web.snapshot()["active"], {"action": "stop", "maps": ["island"], "started": "1970-01-01T00:00:00+00:00"})
+        self.ctl.config["servers"] = self.ctl.servers
+        self.ctl.config["scheduler"] = {"enabled": True, "schedules": [
+            {"name": "nightly", "action": "restart", "target": "island", "time": "05:00", "timezone": "UTC", "days": [1, 2, 3, 4, 5, 6, 7]}]}
+        self.web.scheduler = SimpleNamespace(pending={}, failed=False)
+        state = self.web.snapshot()
+        self.assertEqual((state["next"]["action"], state["next"]["at"][-14:]), ("restart", "05:00:00+00:00"))
+        self.web.scheduler.pending["x"] = {"schedule": {"action": "stop", "target": "all"}}
+        self.assertEqual(self.web.snapshot()["next"], {"action": "stop", "target": "all", "at": None})
+        self.ctl.enabled = False
+        state = self.web.snapshot()
+        self.assertIn("Read-only", state["blocked"])
+        self.assertIsNone(state["next"])
 
     def test_default_disabled(self):
         self.assertIsNone(load_settings(self.tmp.name))

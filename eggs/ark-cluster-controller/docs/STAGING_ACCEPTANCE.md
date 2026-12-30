@@ -110,4 +110,17 @@ Copy this table for each tested revision. Use the test IDs above and redact path
 | Updating | UP-01–03, release install and update with running maps | REPORTED OK | 2026-12-29 22:37: rc.3 to rc.4 with Ragnarok running; map stayed up, autostart skipped, health ready at first poll |
 | #17 | DC-01, DC-04, real delivery plus HTTP header tests | REPORTED OK | 2026-12-29: messages received in the real channel; header tests are automated |
 
+### Release candidate 0.6.0
+
+| Test | Expected | Result |
+| --- | --- | --- |
+| Update from 0.5.0 with `update prepare` and a running map | Files move to `config`, `secrets` and `data`; the map keeps running | NOT RUN |
+| `check` | Per map and between the maps; no unexpected FAIL | NOT RUN |
+| Dashboard: cards, History and Status | Real values; two maps next to each other | NOT RUN |
+| Stop one map, then stop and start the controller normally | That map stays offline, the other one starts | NOT RUN |
+| Kill the controller during a save (**Kill** in the panel) and start it | `INTERRUPTED` in the console; nothing is repeated | NOT RUN |
+| Remove the account from one map for 30 minutes | `map_missing`, later `map_found`; no power action | NOT RUN |
+| `update prepare rollback` and 0.5.0 | Files are back; the map keeps running | NOT RUN |
+| #23: place an object, press Stop of the map itself, start it | Object is still there | NOT RUN |
+
 A FAIL, missing platform, unavailable staging environment or NOT RUN remains an open acceptance item; report it explicitly. After testing, disable schedules, return the controller to read-only with autostart off, shut down disposable resources gracefully, revoke test credentials/webhooks and retain evidence and recovery copies according to the test owner's policy. Review production deployment separately; a live controller stop/reinstall may stop the game maps.

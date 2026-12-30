@@ -68,3 +68,5 @@ This initial probe supports single-datagram Source-format A2S_INFO responses and
 References:
 - https://docs.pterodactyl.io/v1/api/client-server/get-resource-usage
 - https://developer.valvesoftware.com/wiki/Server_queries
+
+With `players.enabled` and RCON configured, health monitoring also counts players about once a minute per running map, for the dashboard. Names are not kept. A failed count is shown as unknown and has no influence on the health state.

@@ -27,6 +27,20 @@ function eventText(e) {
 function date(value) {
   return value ? new Date(value).toLocaleString() : "Not verified yet";
 }
+const doing = { start: "Starting", stop: "Stopping", restart: "Restarting", save: "Saving", backup: "Backing up" };
+const healths = {
+  "running-unverified": "Running",
+  starting: "Starting",
+  stopping: "Stopping",
+  unreachable: "Running, but the game does not respond",
+  degraded: "Running, but not as expected",
+};
+const gib = (mib) => (mib / 1024).toFixed(1);
+function duration(minutes) {
+  if (minutes < 60) return minutes + " min";
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? hours + " h " + (minutes % 60) + " min" : Math.floor(hours / 24) + " days";
+}
 function button(action, target, label, cls) {
   const b = node("button", label, cls);
   b.dataset.action = action;
@@ -37,22 +51,37 @@ function render() {
   const ready = connected && state && !state.busy && state.live && !sending;
   $("connection").textContent = !connected
     ? "Disconnected · Controls disabled"
-    : state.busy
-      ? "Operation in progress · Please wait"
-      : !state.live
-        ? "Read-only, or maintenance or update pending"
-        : sending
-          ? "Sending request…"
-          : "Connected · Controller ready";
+    : state.active
+      ? doing[state.active.action] +
+        " " +
+        state.active.maps.map(title).join(", ") +
+        " · since " +
+        time(state.active.started)
+      : state.busy
+        ? "Operation in progress · Please wait"
+        : !state.live
+          ? "Actions unavailable"
+          : sending
+            ? "Sending request…"
+            : "Connected · Controller ready";
+  $("next").textContent =
+    connected && state && state.next
+      ? "Next: " +
+        state.next.action +
+        " " +
+        (state.next.target === "all" ? "all maps" : title(state.next.target)) +
+        (state.next.at ? " · " + moment(state.next.at) : " · waiting")
+      : "";
   const notices = [];
+  if (connected && state && state.blocked) notices.push(state.blocked);
   if (connected && state && state.maps.length) {
     if (!state.health_enabled)
       notices.push(
-        "Health monitoring is disabled, so map states are unknown and the controls stay unavailable. Set health.enabled to true in controller.json.",
+        "Health monitoring is disabled, so map states are unknown and the controls stay unavailable. Set health.enabled to true in config/controller.json.",
       );
     if (!state.stop_protected)
       notices.push(
-        "Stop is unavailable because player awareness is disabled. Set players.enabled to true in controller.json, or use the controller console.",
+        "Stop is unavailable because player awareness is disabled. Set players.enabled to true in config/controller.json, or use the controller console.",
       );
   }
   $("notice").hidden = !notices.length;
@@ -77,8 +106,10 @@ function render() {
           : m.health === "ready"
             ? "Online"
             : m.state === "running"
-              ? "Running · " + m.health
-              : m.state;
+              ? (healths[m.health] ?? "Running · " + m.health)
+              : m.state === "unknown"
+                ? "State unknown"
+                : m.state[0].toUpperCase() + m.state.slice(1);
       card.append(
         node(
           "div",
@@ -91,6 +122,24 @@ function render() {
                 : ""),
         ),
       );
+      if (m.expected && m.enabled)
+        card.append(node("div", m.expected === "online" ? "Should be online" : "Needs attention", "alarm"));
+      const facts = node("dl", "", "facts");
+      for (const [label, value] of [
+        ["Players", m.players === null ? null : String(m.players)],
+        ["CPU", m.cpu === null ? null : m.cpu + "%"],
+        [
+          "Memory",
+          m.memory === null ? null : gib(m.memory) + (m.memory_limit ? " of " + gib(m.memory_limit) : "") + " GB",
+        ],
+        ["Running for", m.uptime === null ? null : duration(m.uptime)],
+      ]) {
+        const box = node("div", "");
+        box.append(node("dt", label), node("dd", value === null ? "—" : value));
+        if (label === "Players" && m.players_at) box.title = "Counted at " + time(m.players_at);
+        facts.append(box);
+      }
+      if (m.enabled && m.state !== "offline") card.append(facts);
       card.append(node("div", "Last verified save: " + date(m.last_save), "save"));
       const a = node("div", "", "actions");
       a.append(
@@ -123,6 +172,21 @@ function render() {
     const possible =
       b.dataset.action === "start" ? maps.some((m) => m.state === "offline") : maps.some((m) => m.state === "running");
     b.disabled = !(ready && known && possible && (b.dataset.action !== "stop" || state.stop_protected));
+    b.title = !b.disabled
+      ? ""
+      : !connected
+        ? "No connection with the controller"
+        : state.blocked
+          ? state.blocked
+          : !ready
+            ? "Another action is running"
+            : !known
+              ? "The state of the map is unknown or changing"
+              : !possible
+                ? b.dataset.action === "start"
+                  ? "Already online"
+                  : "Not online"
+                : "Player check is off";
   });
   const eventSig = JSON.stringify(state.events);
   if ($("events").dataset.signature !== eventSig) {
@@ -250,7 +314,7 @@ async function loadStatus() {
       list = $("schedules");
     box.replaceChildren();
     for (const group of data.groups) {
-      const card = node("article", undefined, "map");
+      const card = node("article", undefined, group.title === "Cluster" ? "map wide" : "map");
       card.append(node("h3", group.title));
       for (const row of group.rows) {
         const line = node("div", undefined, "row");

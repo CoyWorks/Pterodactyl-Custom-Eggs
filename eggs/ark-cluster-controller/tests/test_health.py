@@ -53,6 +53,27 @@ class HealthTests(unittest.TestCase):
     def kinds(self):
         return [event["kind"] for event in self.events]
 
+    def test_player_count_is_limited_and_never_blocks_health(self):
+        calls = []
+        def players(name, spec, *, timeout):
+            calls.append(name)
+            if len(calls) == 2:
+                raise RuntimeError("RCON failed")
+            return b"0. SECRETplayer, 76561198000000000"
+        self.api.list_players = players
+        self.poll()
+        self.assertNotIn("players", self.monitor.records["island"])  # player check is off
+        self.config["players"] = {"enabled": True}
+        self.spec.update(rcon_host="10.0.0.5", rcon_port=27020)
+        self.poll(5)
+        record = self.monitor.records["island"]
+        self.assertEqual((record["players"], len(calls)), (1, 1))
+        self.assertNotIn("SECRET", str(record))
+        self.poll(5)
+        self.assertEqual((self.monitor.records["island"]["players"], len(calls)), (1, 1))
+        self.assertEqual(self.poll(module.PLAYER_COUNT_SECONDS), "ready")
+        self.assertEqual((self.monitor.records["island"]["players"], len(calls)), (None, 2))
+
     def test_ready_requires_probe_and_reports_metrics(self):
         self.assertEqual(self.poll(), "ready")
         self.monitor.status()
