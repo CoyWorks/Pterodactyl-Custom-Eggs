@@ -121,6 +121,34 @@ class WebTests(unittest.TestCase):
         self.assertIsNone(start_web(self.ctl, None, None, root))
         self.assertIn("not valid JSON (line 1)", self.said[-1])
 
+    def test_status_page_is_complete_and_free_of_internal_details(self):
+        self.ctl.update_pending = lambda: False
+        self.ctl.config = {"panel_url": "https://SECRET.example", "servers": {
+            "island": {"id": "SECRETid", "rcon_host": "SECRET", "rcon_port": 1}, "center": {"id": "x", "enabled": False}},
+            "players": {"enabled": True}, "discord": {"enabled": True, "destinations": {"hiddenname": ["*"]}},
+            "scheduler": {"enabled": True, "schedules": [
+                {"name": "off", "action": "save", "target": "all", "time": "05:00", "timezone": "UTC", "days": [1], "enabled": False},
+                {"name": "daily", "action": "restart", "target": "island", "time": "05:00", "timezone": "Europe/Amsterdam",
+                 "days": [1, 2, 3, 4, 5, 6, 7]}]}}
+        page = self.web.status_page()
+        self.assertNotIn("SECRET", json.dumps(page))
+        self.assertNotIn("hiddenname", json.dumps(page))
+        rows = {row["label"]: row for group in page["groups"] for row in group["rows"]}
+        self.assertEqual(rows["Maps"]["value"], "1 enabled of 2")
+        self.assertEqual(rows["Player check before stop"]["level"], "success")
+        self.assertEqual(rows["Health monitoring"]["level"], "warning")
+        self.assertEqual([item["name"] for item in page["schedules"]], ["daily", "off"])
+        self.assertIsNone(page["schedules"][1]["next"])
+        self.assertTrue(page["schedules"][0]["next"].endswith("+00:00"))
+        self.web.scheduler = SimpleNamespace(pending={"a": 1}, failed=True)
+        self.ctl.enabled = False
+        page = self.web.status_page()
+        rows = {row["label"]: row["value"] for group in page["groups"] for row in group["rows"]}
+        self.assertIn("waiting", rows["Maintenance"])
+        self.assertIn("Read-only", rows["Mode"])
+        self.assertIn("Stopped", rows["Scheduler"])
+        self.assertIsNone(page["schedules"][0]["next"])
+
     def test_prepared_update_blocks_actions(self):
         self.ctl.reserved = lambda: True
         for action in ("start", "save"):
@@ -177,6 +205,7 @@ class WebTests(unittest.TestCase):
                 conn.close()
         auth = {"Host": "localhost", "Authorization": "Basic test"}
         self.assertEqual(request("GET", "/api/state", {"Host": "localhost"})[0], 401)
+        self.assertEqual(request("GET", "/api/status", {"Host": "localhost"})[0], 401)
         self.assertEqual(self.said, [])  # normal browser probe is not a failed login
         self.assertEqual(request("GET", "/api/state", {**auth, "Authorization": "Basic SECRET"})[0], 401)
         self.assertEqual(request("GET", "/api/state", {**auth, "Host": "evil"})[0], 403)
