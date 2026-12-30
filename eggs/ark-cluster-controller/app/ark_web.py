@@ -314,6 +314,7 @@ class WebConsole:
                     saves = dict(self.ctl.save_verifier.records)
                 rows = []
                 health = config.get("health", {})
+                memory = self.inventory.view()["memory"] if self.inventory else {}
                 _, intents = self.ctl.intent_snapshot()
                 for alias, spec in self.ctl.servers.items():
                     rec = records.get(alias, {})
@@ -323,7 +324,17 @@ class WebConsole:
                              and all(rec.get("settings", {}).get(k) == v for k, v in health.items())
                              and self.ctl.clock() - rec.get("sample_time", -1e20) <= health.get("stale_after_seconds", 180))
                     verified = save.get("verified_at") if save.get("spec") == spec else None
+                    active = fresh and rec.get("panel_state") in ("running", "starting")
+                    metrics = rec.get("metrics", {}) if active else {}
+                    limit = memory.get(alias)
                     rows.append({"alias": alias, "enabled": spec.get("enabled", True),
+                                 "cpu": round(metrics["cpu_absolute"]) if metrics.get("cpu_absolute") is not None else None,
+                                 "memory": round(metrics["memory_bytes"] / 1048576) if metrics.get("memory_bytes") is not None else None,
+                                 "memory_limit": limit,
+                                 "uptime": round(metrics["uptime"] / 60000) if metrics.get("uptime") is not None else None,
+                                 "players": rec.get("players") if active else None,
+                                 "players_at": rec.get("players_at") if active else None,
+                                 "expected": rec.get("expected") if fresh and rec.get("alarm") else None,
                                  "state": rec.get("panel_state", "unknown") if fresh else "unknown",
                                  "health": rec.get("status", "unknown") if fresh else "unknown",
                                  "last_save": dt.datetime.fromtimestamp(verified, dt.timezone.utc).isoformat() if verified is not None else None})
@@ -333,11 +344,42 @@ class WebConsole:
         finally:
             if available:
                 self.ctl.lock.release()
+        running = self.ctl.active
+        active = {"action": running["action"], "maps": running["maps"], "started": self.iso(running["started"])} if running else None
         with self.lock:
             busy = not available or bool(self.job and self.job["state"] == "running")
             return {"maps": list(self.cached_maps), **self.cached_flags, "live": bool(live), "busy": busy or self.closing,
+                    "active": active, "blocked": self.blocked(), "next": self.upcoming(),
                     "job": dict(self.job) if self.job else None, "events": list(self.events),
                     "version": "v" + CONTROLLER_VERSION, "update": self.ctl.update_available, "csrf": self.csrf}
+
+    def blocked(self):
+        """Why actions are unavailable, as a fixed text, or None."""
+        if not self.ctl.enabled:
+            return "Read-only mode: set enabled to true in config/controller.json and run config reload."
+        if self.ctl.update_pending():
+            return "A controller update is prepared. Type update cancel in the console to undo this."
+        if self.ctl.manual_maintenance_pending:
+            return "A forced maintenance countdown is running. Type maintenance cancel in the console to stop it."
+        return None
+
+    def upcoming(self):
+        """The first scheduled action, and whether one is waiting for players."""
+        try:
+            settings = schedule_settings(self.ctl.config)
+            if not settings["enabled"] or not self.ctl.enabled or not self.scheduler or self.scheduler.failed:
+                return None
+            for job in list(self.scheduler.pending.values()):
+                return {"action": job["schedule"]["action"], "target": job["schedule"]["target"], "at": None}
+            now = dt.datetime.now(dt.timezone.utc)
+            due = [(next_run(item, now), item) for item in settings["schedules"] if item.get("enabled", True)]
+            due = [(at, item) for at, item in due if at]
+            if not due:
+                return None
+            at, item = min(due, key=lambda pair: pair[0])
+            return {"action": item["action"], "target": item["target"], "at": at.astimezone(dt.timezone.utc).isoformat()}
+        except (ValueError, KeyError, RuntimeError):
+            return None
 
     def status_page(self):
         """Read-only overview. Never includes addresses, server IDs or key names."""

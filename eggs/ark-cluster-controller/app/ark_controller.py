@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, player_settings, schedule_settings, parse_delay
+from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, count_players, player_settings, schedule_settings, parse_delay
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
@@ -33,6 +33,8 @@ VERSION = CONTROLLER_VERSION
 UPDATE_WINDOW_SECONDS = 600
 UPDATE_MARKER_SECONDS = 3600
 START_ATTEMPTS = 4
+PLAYER_COUNT_SECONDS = 55  # at most about once a minute per map
+PLAYER_COUNT_TIMEOUT = 3
 START_RETRY_SECONDS = 5
 STATES = ("offline", "starting", "running", "stopping")
 RCON_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"))
@@ -379,6 +381,7 @@ class Controller:
         self.update_available = None
         self.update_until = None
         self.journal = journal if journal is not None else Journal(wall=wall, say=self.say)
+        self.active = None  # what is running now, for display
         self.operation = None  # (journal id, action, source) while the operation lock is held
         self.intent_lock = threading.Lock()
         self.intents = {}
@@ -662,12 +665,13 @@ class Controller:
     def recorded(self, cmd, names, *, force_players, source):
         operation = self.journal.begin(cmd, names, source)
         self.operation = (operation, cmd, source)
+        self.active = {"action": cmd, "maps": list(names), "source": source, "started": self.wall()}
         ok = False
         try:
             ok = self._run(cmd, names, force_players=force_players, source=source)
             return ok, operation
         finally:
-            self.operation = None
+            self.operation = self.active = None
             self.journal.finish(operation, "completed" if ok else "failed")
 
     def restart_failed(self, names, reason, source):
@@ -894,7 +898,7 @@ class HealthMonitor:
             intent = intents.get(spec["id"])
             if before.get("intent") == intent and now < before.get("next_poll", 0):
                 continue
-            sample = self.sample(spec, settings, before, intent)
+            sample = self.sample(name, spec, settings, before, intent)
             if self.stop_event.is_set():
                 return
             # Discard observations if a roster/power mutation took place in flight.
@@ -915,7 +919,21 @@ class HealthMonitor:
                 except Exception:
                     self.ctl.say("Health event delivery failed.")
 
-    def sample(self, spec, settings, before, intent):
+    def count(self, name, spec, before, out):
+        """Player count for display only. Every stop still asks the game again."""
+        if not player_settings(self.ctl.config)["enabled"] or not spec.get("rcon_host"):
+            return
+        last = before.get("players_time")
+        if last is not None and self.clock() - last < PLAYER_COUNT_SECONDS:
+            out.update({key: before.get(key) for key in ("players", "players_time", "players_at")})
+            return
+        try:
+            found = count_players(self.ctl.rcon.list_players(name, spec, timeout=PLAYER_COUNT_TIMEOUT))
+        except Exception:
+            found = None
+        out.update(players=found, players_time=self.clock(), players_at=self.now_iso())
+
+    def sample(self, name, spec, settings, before, intent):
         now = self.clock()
         desired, requested = intent or ("unknown", None)
         out = {"panel_state": "unknown", "expected": desired, "metrics": {}, "query": "not-checked",
@@ -976,6 +994,7 @@ class HealthMonitor:
                 return finish("degraded", "container startup exceeded grace period")
             return finish("starting", "panel reports starting")
         if not spec.get("query_host"):
+            self.count(name, spec, before, out)
             return finish("running-unverified", "game query not configured")
         try:
             self.probe(spec["query_host"], spec["query_port"], settings["query_timeout_seconds"])
@@ -986,6 +1005,7 @@ class HealthMonitor:
             return finish("unreachable", "container running, game query failed")
         out["query"] = "responsive"
         out["ever_ready"] = True
+        self.count(name, spec, before, out)
         return finish("ready", "game query responded")
 
     def record(self, name, spec, settings, before, intent, sample):

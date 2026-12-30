@@ -8,6 +8,7 @@
 - Add `update prepare rollback` for going back to 0.5.0. See [Upgrading](docs/UPGRADING.md#going-back-to-050).
 - Remember operations and the wanted state of each map in `data/controller.sqlite3`. **Changed behavior:** autostart no longer starts a map that an operator or schedule stopped earlier; type `start` to bring it online. Maps that went down only because the controller stopped still start.
 - An operation that was cut off, for example by a node restart, is reported at the next start together with the current state of the maps. It is never repeated.
+- The dashboard shows players, CPU, memory and running time per map, the action that is running, the next scheduled action and maps that should be online but are not. Unavailable buttons explain why when you point at them.
 - Recognize new ARK servers in the panel and report them once. `discover` lists them and `discover import ID NAME` adds one, disabled. Nothing is added automatically.
 - Compare the maps with each other: cluster ID, transfer folder, overlapping ports, duplicate RCON addresses and wrong save files. Results are in `check` and on the Status page. See [Discovery](docs/DISCOVERY.md).
 - `check` also reports an old world file of a running map and tests the backup bridge.
