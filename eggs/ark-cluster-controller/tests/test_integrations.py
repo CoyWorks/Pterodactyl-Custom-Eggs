@@ -13,6 +13,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
+import paths
 from test_controller import CONFIG, FakeApi, module
 from ark_integrations import BackupClient, DiscordNotifier, envelope, verify_envelope, spool_write, TransientMetadataError
 

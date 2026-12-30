@@ -21,19 +21,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Tag must match the controller version
-        run: |
-          expected=$(python build_egg.py --tag)
-          test "$TAG" = "$expected" || { echo "Tag $TAG does not match source; expected $expected"; exit 1; }
       - run: python -m unittest discover -s tests
       - run: python build_egg.py --check
-      - run: python build_egg.py --release dist
-      - run: python build_egg.py --notes > notes.md
+      # The tag decides the version. An invalid tag stops here.
+      - run: python build_egg.py --release dist --tag "$TAG"
+      - run: python build_egg.py --notes --tag "$TAG" > notes.md
       - name: Publish release files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python build_egg.py --version)
+          version=${TAG#ark-cluster-controller-}
           # A version with a hyphen, such as v0.5.0-rc.1, is a pre-release.
           case "$version" in *-*) set -- --prerelease ;; *) set -- ;; esac
           if gh release view "$TAG" >/dev/null 2>&1; then

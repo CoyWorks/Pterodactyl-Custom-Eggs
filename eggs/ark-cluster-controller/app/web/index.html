@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ARK Cluster Controller</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div>
+        <span class="brand">COYWORKS / ARK SE</span>
+        <h1>Cluster controller</h1>
+        <span id="version" class="muted"></span>
+      </div>
+      <button id="status" class="quiet">Status</button>
+    </header>
+    <main>
+      <div id="connection" role="status">Connecting…</div>
+      <p id="notice" class="warning" hidden></p>
+      <section id="dashboard">
+        <div class="sectionhead">
+          <h2>Cluster</h2>
+          <div class="actions">
+            <button data-action="start" data-target="all">Start all</button
+            ><button data-action="save" data-target="all" class="primary">Save running</button
+            ><button data-action="stop" data-target="all" class="danger">Stop all</button>
+          </div>
+        </div>
+        <div id="maps" class="maps"></div>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Message to players</h2>
+            <span class="muted">Shown in the game on running maps</span>
+          </div>
+          <div class="message">
+            <select id="message-target" aria-label="Maps"></select
+            ><input
+              id="message-text"
+              maxlength="200"
+              autocomplete="off"
+              placeholder="Maintenance tonight at 20:00"
+              aria-label="Message"
+            /><button id="message-send" class="primary" disabled>Send</button>
+          </div>
+        </section>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Activity</h2>
+            <span class="muted">Latest events</span>
+          </div>
+          <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
+        </section>
+      </section>
+      <section id="status-panel" hidden>
+        <div class="sectionhead">
+          <h2>Status</h2>
+          <button id="back">Back to dashboard</button>
+        </div>
+        <div id="status-groups" class="groups"><p class="muted">Loading…</p></div>
+        <section class="activity">
+          <h2>Schedules</h2>
+          <ol id="schedules"></ol>
+        </section>
+        <p class="muted">Settings are changed in controller.json. This page only shows them.</p>
+      </section>
+    </main>
+    <dialog id="confirm">
+      <h2>Confirm stop</h2>
+      <p id="stop-maps"></p>
+      <p>
+        Each running map must pass its normal player checks and save successfully before shutdown. This does not force
+        players offline.
+      </p>
+      <label for="phrase">Type <strong id="expected"></strong> to continue.</label
+      ><input id="phrase" autocomplete="off" spellcheck="false" />
+      <div class="actions end">
+        <button id="cancel" autofocus>Cancel</button
+        ><button id="stop-confirm" class="danger" disabled>Confirm stop</button>
+      </div>
+    </dialog>
+  </body>
+</html>

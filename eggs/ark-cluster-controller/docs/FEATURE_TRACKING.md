@@ -8,10 +8,10 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 
 | Issue | Feature | In 0.5.0 | Notes |
 | --- | --- | --- | --- |
-| [#81](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/81) | Phase 0 baseline, gaps and release acceptance audit | Done in 0.6.0 | This table |
-| [#83](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/83) | Runtime folder migration: installer and compatibility bootstrap | Missing | Flat files; installer already replaces files one by one and keeps backups |
+| [#81](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/81) | Phase 0 baseline, gaps and release acceptance audit | Done after 0.5.0 | This table |
+| [#83](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/83) | Runtime folder migration: installer and compatibility bootstrap | Done after 0.5.0 | Program in `app/`; the user files follow with #84 |
 | [#84](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/84) | Separate and protect controller configuration, secrets and persistent data | Partial | Key files are private (0600) and excluded from backups, but share the code folder |
-| [#85](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/85) | Split embedded web UI assets from controller Python | Missing | HTML, CSS and JavaScript are Python strings |
+| [#85](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/85) | Split embedded web UI assets from controller Python | Done after 0.5.0 | Ordinary files in `app/web/` |
 | [#82](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/82) | Persistent operation journal, locks and crash reconciliation | Partial | The scheduler has a journal; desired map state is lost at a restart, except after `update prepare` |
 | [#33](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/33) | Minimal local controller web interface | Partial | Start, Save, Stop, messages, activity and status; no resources or player counts |
 | [#65](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/65) | Health alerts and audit log | Partial | Events with their source go to the console, dashboard and Discord; the history is lost at a restart |

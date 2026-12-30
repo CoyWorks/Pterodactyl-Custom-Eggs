@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import paths
 import ark_setup
 from ark_setup import Wizard, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_web import load_settings
@@ -15,7 +16,7 @@ from test_controller import CONFIG as BASE, FakeApi, module
 
 CONFIG = {**copy.deepcopy(BASE), "panel_url": "https://panel.example.com"}
 HOOK = "https://discord.com/api/webhooks/123/SECRET-token"
-EXAMPLE = json.loads((pathlib.Path(ark_setup.__file__).parent / "controller.example.json").read_text())
+EXAMPLE = json.loads((paths.EGG / "controller.example.json").read_text())
 
 
 class PanelApi(FakeApi):

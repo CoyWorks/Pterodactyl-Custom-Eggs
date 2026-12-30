@@ -1,0 +1,308 @@
+"use strict";
+let state = null,
+  connected = false,
+  sending = false,
+  challenge = null,
+  signature = "";
+const $ = (id) => document.getElementById(id);
+const names = { island: "The Island", theisland: "The Island", ragnarok: "Ragnarok", fjordur: "Fjordur" };
+const title = (x) => names[x] || x;
+function node(tag, text, cls) {
+  const n = document.createElement(tag);
+  n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+function time(value) {
+  return value ? new Date(value).toLocaleTimeString() : "—";
+}
+function date(value) {
+  return value ? new Date(value).toLocaleString() : "Not verified yet";
+}
+function button(action, target, label, cls) {
+  const b = node("button", label, cls);
+  b.dataset.action = action;
+  b.dataset.target = target;
+  return b;
+}
+function render() {
+  const ready = connected && state && !state.busy && state.live && !sending;
+  $("connection").textContent = !connected
+    ? "Disconnected · Controls disabled"
+    : state.busy
+      ? "Operation in progress · Please wait"
+      : !state.live
+        ? "Read-only, or maintenance or update pending"
+        : sending
+          ? "Sending request…"
+          : "Connected · Controller ready";
+  const notices = [];
+  if (connected && state && state.maps.length) {
+    if (!state.health_enabled)
+      notices.push(
+        "Health monitoring is disabled, so map states are unknown and the controls stay unavailable. Set health.enabled to true in controller.json.",
+      );
+    if (!state.stop_protected)
+      notices.push(
+        "Stop is unavailable because player awareness is disabled. Set players.enabled to true in controller.json, or use the controller console.",
+      );
+  }
+  $("notice").hidden = !notices.length;
+  $("notice").textContent = notices.join(" ");
+  $("version").textContent = state ? state.version + (state.update ? " · Update available: " + state.update : "") : "";
+  $("version").className = state && state.update ? "warning" : "muted";
+  if (!state) {
+    document.querySelectorAll("[data-action]").forEach((b) => (b.disabled = true));
+    return;
+  }
+  const next = JSON.stringify(state.maps);
+  if (next !== signature) {
+    signature = next;
+    $("maps").replaceChildren();
+    for (const m of state.maps) {
+      const card = node("article", "", "map");
+      card.append(node("h3", title(m.alias)));
+      let status = !m.enabled
+        ? "Disabled"
+        : m.state === "offline"
+          ? "Offline"
+          : m.health === "ready"
+            ? "Online"
+            : m.state === "running"
+              ? "Running · " + m.health
+              : m.state;
+      card.append(
+        node(
+          "div",
+          status,
+          "status " +
+            (m.enabled && m.state === "running" && m.health === "ready"
+              ? "ready"
+              : m.state !== "offline" && m.enabled
+                ? "warning"
+                : ""),
+        ),
+      );
+      card.append(node("div", "Last verified save: " + date(m.last_save), "save"));
+      const a = node("div", "", "actions");
+      a.append(
+        button("start", m.alias, "Start"),
+        button("save", m.alias, "Save", "primary"),
+        button("stop", m.alias, "Stop", "danger"),
+      );
+      card.append(a);
+      $("maps").append(card);
+    }
+    const list = $("message-target"),
+      chosen = list.value;
+    list.replaceChildren();
+    for (const [value, label] of [
+      ["all", "All maps"],
+      ...state.maps.filter((m) => m.enabled).map((m) => [m.alias, title(m.alias)]),
+    ]) {
+      const o = node("option", label);
+      o.value = value;
+      list.append(o);
+    }
+    if ([...list.options].some((o) => o.value === chosen)) list.value = chosen;
+  }
+  $("message-send").disabled = !(ready && $("message-text").value.trim());
+  const active = state.maps.filter((m) => m.enabled);
+  document.querySelectorAll("[data-action]").forEach((b) => {
+    const target = b.dataset.target;
+    const maps = target === "all" ? active : active.filter((m) => m.alias === target);
+    const known = maps.length && maps.every((m) => ["offline", "running"].includes(m.state));
+    const possible =
+      b.dataset.action === "start" ? maps.some((m) => m.state === "offline") : maps.some((m) => m.state === "running");
+    b.disabled = !(ready && known && possible && (b.dataset.action !== "stop" || state.stop_protected));
+  });
+  const eventSig = JSON.stringify(state.events);
+  if ($("events").dataset.signature !== eventSig) {
+    $("events").dataset.signature = eventSig;
+    $("events").replaceChildren();
+    for (const e of [...state.events].reverse()) {
+      const li = node("li", "");
+      li.append(node("time", time(e.at)));
+      li.append(node("span", (e.targets.length ? e.targets.map(title).join(", ") + " · " : "") + e.message, e.level));
+      $("events").append(li);
+    }
+  }
+}
+async function poll() {
+  try {
+    const r = await fetch("/api/state", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw Error();
+    state = await r.json();
+    connected = true;
+  } catch {
+    connected = false;
+  }
+  render();
+  setTimeout(poll, 2500);
+}
+async function post(route, payload) {
+  const r = await fetch(route, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf },
+    body: JSON.stringify(payload),
+  });
+  const result = await r.json();
+  if (!r.ok) throw Error(result.error || "Request refused");
+  return result;
+}
+async function act(action, target) {
+  if (sending || !connected || !state || state.busy || !state.live) return;
+  sending = true;
+  render();
+  try {
+    if (action === "stop") {
+      challenge = await post("/api/prepare-stop", { target });
+      challenge.target = target;
+      $("stop-maps").textContent = "Selected maps: " + challenge.maps.map(title).join(", ");
+      $("expected").textContent = challenge.phrase;
+      $("phrase").value = "";
+      $("stop-confirm").disabled = true;
+      $("confirm").showModal();
+      $("cancel").focus();
+    } else {
+      await post("/api/action", { action, target });
+      state.busy = true;
+    }
+  } catch (e) {
+    window.alert(e.message);
+  } finally {
+    sending = false;
+    render();
+  }
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-action]");
+  if (b && !b.disabled) act(b.dataset.action, b.dataset.target);
+});
+$("phrase").addEventListener("input", () => {
+  $("stop-confirm").disabled = !challenge || $("phrase").value !== challenge.phrase;
+});
+$("cancel").onclick = () => $("confirm").close();
+$("confirm").addEventListener("close", () => {
+  challenge = null;
+  $("phrase").value = "";
+});
+$("stop-confirm").onclick = async () => {
+  if (!challenge || sending || $("phrase").value !== challenge.phrase) return;
+  const c = challenge;
+  challenge = null;
+  $("confirm").close();
+  sending = true;
+  render();
+  try {
+    await post("/api/action", { action: "stop", target: c.target, token: c.token, confirmation: c.phrase });
+    state.busy = true;
+  } catch (e) {
+    window.alert(e.message);
+  } finally {
+    sending = false;
+    render();
+  }
+};
+$("message-text").addEventListener("input", render);
+$("message-send").onclick = async () => {
+  const message = $("message-text").value.trim();
+  if (!message || sending || !connected || !state || state.busy || !state.live) return;
+  sending = true;
+  render();
+  try {
+    await post("/api/broadcast", { target: $("message-target").value, message });
+    $("message-text").value = "";
+    state.busy = true;
+  } catch (e) {
+    window.alert(e.message);
+  } finally {
+    sending = false;
+    render();
+  }
+};
+let statusTimer;
+async function loadStatus() {
+  clearTimeout(statusTimer);
+  if ($("status-panel").hidden) return;
+  try {
+    const r = await fetch("/api/status", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw 0;
+    const data = await r.json(),
+      box = $("status-groups"),
+      list = $("schedules");
+    box.replaceChildren();
+    for (const group of data.groups) {
+      const card = node("article", undefined, "map");
+      card.append(node("h3", group.title));
+      for (const row of group.rows) {
+        const line = node("div", undefined, "row");
+        line.append(node("span", row.label, "muted"), node("span", row.value, row.level));
+        card.append(line);
+      }
+      if (group.title === "Controller") {
+        const line = node("div", undefined, "row");
+        line.append(node("span", "Running since", "muted"), node("span", new Date(data.started).toLocaleString()));
+        card.append(line);
+      }
+      box.append(card);
+    }
+    list.replaceChildren();
+    if (!data.schedules.length) list.append(node("li", "No schedules configured.", "muted"));
+    for (const item of data.schedules) {
+      const li = node("li");
+      li.append(
+        node(
+          "time",
+          item.next
+            ? new Date(item.next).toLocaleString([], {
+                weekday: "short",
+                day: "numeric",
+                month: "short",
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "Off",
+        ),
+        node(
+          "span",
+          item.action[0].toUpperCase() +
+            item.action.slice(1) +
+            " " +
+            (item.target === "all" ? "all maps" : title(item.target)) +
+            " · " +
+            item.name,
+          item.next ? "" : "muted",
+        ),
+      );
+      list.append(li);
+    }
+  } catch (_) {
+    $("status-groups").replaceChildren(node("p", "Status is not available. Trying again…", "warning"));
+  } finally {
+    statusTimer = setTimeout(loadStatus, 10000);
+  }
+}
+$("status").onclick = () => {
+  $("dashboard").hidden = true;
+  $("status-panel").hidden = false;
+  $("status").hidden = true;
+  loadStatus();
+};
+$("back").onclick = () => {
+  $("dashboard").hidden = false;
+  $("status-panel").hidden = true;
+  $("status").hidden = false;
+  clearTimeout(statusTimer);
+};
+render();
+poll();

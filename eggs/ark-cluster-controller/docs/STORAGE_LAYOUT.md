@@ -1,18 +1,30 @@
-# Runtime file placement and migration design for v1.0
+# Runtime file placement and migration
 
-**Status: design proposal only. No files have been moved.** This document describes the existing v0.5.0 on-disk contract and a staged upgrade path. Pterodactyl remains the source of server and file access.
+**Status:** step 1 is built: the program is in `app/`. Step 2, separate folders for configuration, secrets and data (#84), is a design proposal; those files have not moved.
 
-## Current behavior (verified in source)
+## Current layout
 
-- `build_egg.py` bundles eight flat modules: `controller.py`, `ark_maintenance.py`, `ark_integrations.py`, `ark_save_verification.py`, `ark_setup.py`, `ark_updates.py`, `ark_web.py`, `ark_web_assets.py`; the egg runs `python3 -u /home/container/controller.py`.
-- `install.sh` copies/backs up flat module files into `/mnt/server`, keeps `controller.json` in the same root, and backs changed modules up as `*.pre-install.*.bak`. The current `MODULES` manifest and staging logic assume simple basenames: moving directories blindly breaks installation.
-- `controller.py` uses `ROOT = Path(__file__).resolve().parent`; it reads `controller.json`, `api.key`, `scheduler-state.json` and per-map `rcon.ALIAS.key` from that root.
-- `ark_setup.py` handles `webui.key`, `webui.json`, `controller.json.previous`, `backup.key` and `discord.*.key` in that root. `ark_web.py` uses the same root to load UI settings and credentials.
-- `ark_web_assets.py` contains embedded HTML/CSS/JavaScript strings; there is no separate runtime `web/` directory.
-- `.pteroignore` currently excludes root secret key patterns. `.gitignore` excludes root secrets, config and scheduler state. Neither makes a secret magically secure against every backup/file access method.
-- Host-side backup tools and the authenticated bridge are **separate from the controller egg** and have their own configuration and permissions. Do not mix host files into the Pterodactyl runtime.
+```text
+/home/container/
+  controller.py                 # start file; the startup command is unchanged
+  ark_setup.py                  # start file of the guided setup
+  app/                          # program, replaced as a whole by the installer
+    ark_*.py
+    web/                        # index.html, style.css, app.js
+  controller.json, webui.json, *.key, scheduler-state.json
+  pre-install.*.bak/            # previous program version
+```
 
-## Proposed runtime layout
+- `build_egg.py` lists every shipped file in `MODULES`; a test fails when a file in `app/` is missing from it.
+- `install.sh` stages the complete version, swaps `app/`, then replaces the start files and moves modules of 0.5 and older to the backup folder. If a step fails, it restores the previous version.
+- The program reads all user files from the server root, the folder above `app/`.
+- The dashboard reads its three files once at start. Requests only choose from that fixed list and never open a file.
+- Modules keep their `ark_` names, because the host-side backup bridge installs `ark_integrations.py` separately. Split them into subpackages only when a feature needs it.
+- Host-side backup tools and the bridge are separate from the controller egg. Do not mix host files into the Pterodactyl runtime.
+
+## Proposed final layout
+
+The subfolders inside `app/` are an outline, not a requirement.
 
 ```text
 /home/container/                  # Pterodactyl server root, still visible under Files
@@ -54,31 +66,6 @@
 ```
 
 **Important:** The actual paths may change after design review. Runtime secrets remain **separate from public web static assets**. The controller's web UI is served through its existing authenticated HTTP interface (and an HTTPS reverse proxy); moving web assets does not mean making `secrets/` web-accessible.
-
-## Source repository layout (not necessarily identical to runtime)
-
-```text
-eggs/ark-cluster-controller/
-  controller.py                  # compatibility bootstrap
-  ark_*.py                       # legacy modules during migration; progressively removed
-  src/ark_cluster_controller/
-    core/
-    providers/
-    cluster/
-    backups/
-    mods/
-    web/
-      static/
-  packaging/
-    install.sh
-    build_egg.py
-  examples/
-  docs/
-  tests/
-  backup/                         # existing host bridge/tools, remain independent
-```
-
-A package namespace avoids broad, fragile `sys.path` tricks. Design source-to-runtime mapping in a manifest rather than relying on basename-only `MODULES`. Preserve the existing egg's startup path until a planned versioned migration.
 
 ## Migration protocol
 

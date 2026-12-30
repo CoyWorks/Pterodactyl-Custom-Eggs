@@ -13,7 +13,7 @@ Status: **proposed roadmap**, not an implementation claim. Baseline: **v0.5.0 st
 
 ## Releases
 
-Each phase group is one minor version. It ships in small steps: every finished set of issues becomes a patch release, so 0.6.1, 0.6.2 and so on. A step must be usable and safe on its own. [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/milestones) show the current status and the acceptance gate of each version.
+Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/milestones), which show the current status and the acceptance gate of each version. Finished issues are merged to `main` one set at a time; each set must be usable and safe on its own. The maintainer publishes a release candidate whenever an update is ready to be tested, and the stable version when the milestone is complete.
 
 | Version | Phases | Outcome |
 | --- | --- | --- |
@@ -25,14 +25,14 @@ Each phase group is one minor version. It ships in small steps: every finished s
 
 ### Steps for 0.6
 
-| Release | Content | Issues |
+| Step | Content | Issues |
 | --- | --- | --- |
-| 0.6.0 | Baseline of existing functionality and the Status page | #81, start of #33 |
-| 0.6.1 | Preparing for new features: code and web files in `app/`, same start file | #83, #85 |
-| 0.6.2 | Configuration, secrets and data in their own folders, with a tested migration | #84 |
-| 0.6.3 | Desired map state and running operations survive a controller restart | #82 |
-| 0.6.4 | Lasting history of actions and alerts | #65 |
-| 0.6.5 | Recognize new maps and validate the cluster | #54, #59, rest of #33 |
+| 1 | Baseline of existing functionality and the Status page (done) | #81, start of #33 |
+| 2 | Preparing for new features: code and web files in `app/`, same start file | #83, #85 |
+| 3 | Configuration, secrets and data in their own folders, with a tested migration | #84 |
+| 4 | Desired map state and running operations survive a controller restart | #82 |
+| 5 | Lasting history of actions and alerts | #65 |
+| 6 | Recognize new maps and validate the cluster | #54, #59, rest of #33 |
 
 ### Steps for 0.7
 

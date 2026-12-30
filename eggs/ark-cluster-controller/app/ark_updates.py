@@ -11,7 +11,7 @@ REPOSITORY = "CoyWorks/Pterodactyl-Custom-Eggs"
 # Release tags name the egg, because the repository can host several eggs.
 TAG_PREFIX = "ark-cluster-controller-"
 BUNDLE = "ark-cluster-controller.tar.gz"
-VERSION = re.compile(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-rc\.(\d{1,6}))?")
+VERSION = re.compile(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-(?:rc\.(\d{1,6})|(dev)))?")
 FIRST_CHECK_SECONDS = 30
 INTERVAL_SECONDS = 24 * 3600
 MAX_BYTES = 4 * 1024 * 1024
@@ -25,12 +25,12 @@ def update_check_enabled(config):
 
 
 def version_key(text):
-    """Sortable version, or None. A release candidate sorts before its release."""
+    """Sortable version, or None. Order: development build, release candidate, release."""
     match = VERSION.fullmatch(text) if isinstance(text, str) else None
     if not match:
         return None
-    candidate = match[4]
-    return (*map(int, match.group(1, 2, 3)), candidate is None, int(candidate or 0))
+    candidate, development = match.group(4, 5)
+    return (*map(int, match.group(1, 2, 3)), not (candidate or development), -1 if development else int(candidate or 0))
 
 
 def newest_release(releases, current):

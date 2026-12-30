@@ -7,6 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import paths
 from test_controller import CONFIG, FakeApi, module
 
 

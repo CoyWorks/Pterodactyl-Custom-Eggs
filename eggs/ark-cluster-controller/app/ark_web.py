@@ -25,7 +25,11 @@ from ark_integrations import CONTROLLER_VERSION, backup_settings, discord_settin
 from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
 from ark_save_verification import verification_settings
 from ark_updates import update_check_enabled
-from ark_web_assets import HTML, CSS, JS
+
+# Read once at start. Requests only select an entry here and never open a file.
+ASSETS = {route: ((pathlib.Path(__file__).with_name("web") / name).read_text(encoding="utf-8"), kind + "; charset=utf-8")
+          for route, name, kind in (("/", "index.html", "text/html"), ("/style.css", "style.css", "text/css"),
+                                    ("/app.js", "app.js", "application/javascript"))}
 
 STOP_UNPROTECTED = "Stop unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
 
@@ -474,10 +478,8 @@ class WebConsole:
             def do_GET(self):
                 if not self.authorized():
                     return
-                assets = {"/": (HTML, "text/html; charset=utf-8"), "/style.css": (CSS, "text/css; charset=utf-8"),
-                          "/app.js": (JS, "application/javascript; charset=utf-8")}
-                if self.path in assets:
-                    self.send(200, *assets[self.path])
+                if self.path in ASSETS:
+                    self.send(200, *ASSETS[self.path])
                 elif self.path == "/api/state":
                     self.send(200, console.snapshot())
                 elif self.path == "/api/status":

@@ -12,8 +12,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import paths
 from ark_web import BoundedServer, RejectionLog, WebConsole, event_text, load_settings, start_web
-from build_egg import HERE
 
 
 class WebTests(unittest.TestCase):
@@ -175,8 +175,8 @@ class WebTests(unittest.TestCase):
                     "save_verification_": ("failed", "timeout")}
         ignored = {"health_state_changed", "health_alert_suppressed"}  # visible in map status
         kinds = {"operation_failed", "operation_completed"}
-        for name in ("controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py"):
-            source = (HERE / name).read_text(encoding="utf-8")
+        for name in ("ark_controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py"):
+            source = (paths.APP / name).read_text(encoding="utf-8")
             for kind, dynamic in re.findall(r'\bemit\(\s*"([a-z_]+)"(\s*\+)?', source):
                 kinds |= {kind + suffix for suffix in prefixes[kind]} if dynamic else {kind}
         self.assertGreater(len(kinds), 20)
@@ -206,6 +206,12 @@ class WebTests(unittest.TestCase):
         auth = {"Host": "localhost", "Authorization": "Basic test"}
         self.assertEqual(request("GET", "/api/state", {"Host": "localhost"})[0], 401)
         self.assertEqual(request("GET", "/api/status", {"Host": "localhost"})[0], 401)
+        self.assertEqual(request("GET", "/app.js", {"Host": "localhost"})[0], 401)
+        login = {"Host": "localhost", "Authorization": "Basic test"}
+        for path in ("/", "/style.css", "/app.js"):
+            self.assertEqual(request("GET", path, login)[0], 200, path)
+        for path in ("/index.html", "/web/app.js", "/../controller.json", "/%2e%2e/api.key", "/api.key", "/app/ark_web.py", "/app.js?x"):
+            self.assertEqual(request("GET", path, login)[0], 404, path)
         self.assertEqual(self.said, [])  # normal browser probe is not a failed login
         self.assertEqual(request("GET", "/api/state", {**auth, "Authorization": "Basic SECRET"})[0], 401)
         self.assertEqual(request("GET", "/api/state", {**auth, "Host": "evil"})[0], 403)

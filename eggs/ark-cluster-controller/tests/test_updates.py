@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import paths
 import ark_updates
 from ark_updates import BUNDLE, TAG_PREFIX, UpdateChecker, newest_release, version_key
 
@@ -34,9 +35,9 @@ class UpdateCheckTests(unittest.TestCase):
         return UpdateChecker(self.ctl, current=current, opener=Opener(data))
 
     def test_version_order(self):
-        order = ["0.5.0-rc.2", "0.5.0-rc.10", "0.5.0", "0.5.1-rc.1", "0.9.0", "0.10.0", "1.0.0"]
+        order = ["0.5.0-dev", "0.5.0-rc.2", "0.5.0-rc.10", "0.5.0", "0.5.1-rc.1", "0.9.0", "0.10.0", "1.0.0"]
         self.assertEqual(sorted(reversed(order), key=version_key), order)
-        for bad in ("0.5", "v0.5.0-dev", "main", "0.5.0-rc.1x", None, "0.5.0\n"):
+        for bad in ("0.5", "v0.5.0-dev.1", "main", "0.5.0-rc.1x", None, "0.5.0\n"):
             self.assertIsNone(version_key(bad))
         self.assertIsNotNone(version_key(ark_updates.CONTROLLER_VERSION))  # the check must work for this build
 

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import paths
 from ark_maintenance import Scheduler
 from test_controller import CONFIG, FakeApi, module
 

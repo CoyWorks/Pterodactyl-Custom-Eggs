@@ -3,6 +3,7 @@ import socket
 import threading
 import unittest
 
+import paths
 from test_controller import CONFIG, FakeApi, module
 
 

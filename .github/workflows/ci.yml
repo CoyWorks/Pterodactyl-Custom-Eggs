@@ -17,12 +17,19 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s eggs/ark-cluster-controller/tests -v
       - run: python eggs/ark-cluster-controller/build_egg.py --check
-      - name: Install twice with the real installer image
+      - name: Fresh install, upgrade from 0.5.0 and rollback with the real installer image
         run: |
           python eggs/ark-cluster-controller/build_egg.py --release dist
-          mkdir -p bundle target
-          tar -xzf dist/ark-cluster-controller.tar.gz -C bundle
-          for run in first second; do
-            docker run --rm -v "$PWD/bundle:/bundle:ro" -v "$PWD/target:/mnt/server" --entrypoint ash ghcr.io/pterodactyl/installers:alpine /bundle/install.sh /mnt/server
-          done
-          docker run --rm -v "$PWD/target:/home/container:ro" -w /home/container --entrypoint python3 ghcr.io/pterodactyl/yolks:python_3.12 -B -c 'import controller, ark_web; print(controller.VERSION)'
+          mkdir -p new old fresh upgrade
+          tar -xzf dist/ark-cluster-controller.tar.gz -C new
+          curl -fsSL --retry 3 https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases/download/ark-cluster-controller-v0.5.0/ark-cluster-controller.tar.gz | tar -xz -C old
+          install() { docker run --rm -v "$PWD/$1:/bundle:ro" -v "$PWD/$2:/mnt/server" --entrypoint ash ghcr.io/pterodactyl/installers:alpine /bundle/install.sh /mnt/server; }
+          # Without a configured panel the controller must stop with a readable message, not a traceback.
+          start() { docker run --rm -v "$PWD/$1:/home/container:ro" -w /home/container --entrypoint python3 ghcr.io/pterodactyl/yolks:python_3.12 -B -c "$2"; }
+          current='import controller, ark_controller, ark_web; print(ark_controller.VERSION, ark_controller.ROOT)'
+          previous='import controller, ark_web; print(controller.VERSION); assert controller.VERSION == "0.5.0"'
+          install new fresh; install new fresh; start fresh "$current"
+          install old upgrade; start upgrade "$previous"
+          install new upgrade; start upgrade "$current"; test ! -e upgrade/ark_web.py
+          install old upgrade; start upgrade "$previous"
+          install new upgrade; start upgrade "$current"

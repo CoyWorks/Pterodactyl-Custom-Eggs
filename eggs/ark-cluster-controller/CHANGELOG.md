@@ -1,8 +1,13 @@
 # Changelog
 
-## 0.6.0
+## Unreleased
 
 - Add a read-only Status page to the dashboard: version, mode, pending maintenance, protection, connected services and upcoming schedules. It replaces the empty Settings page.
+- Move the program to the `app` folder. `controller.py` and `ark_setup.py` stay in the server root as start files, so the startup command and the setup command do not change. Configuration, keys and data stay where they are.
+- The dashboard page, style and script are ordinary files in `app/web`.
+- The installer replaces the program as a whole and restores the previous version if that fails. The previous version is kept in one `pre-install.*.bak` folder. Upgrading from 0.5.0 and going back are both supported.
+- The release tag now decides the version. The egg in the repository installs the newest stable release.
+- For users of the backup bridge: `ark_integrations.py` is now in `app`. An installed bridge keeps working.
 - Reorganize the plans for 0.6 to 1.0 into small releases, with a baseline of what 0.5.0 already offers.
 
 ## 0.5.0 — First stable release with guided setup and dashboard
