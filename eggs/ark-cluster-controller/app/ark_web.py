@@ -83,8 +83,8 @@ class RejectionLog:
     """Bounded audit lines: fixed reasons and the peer address, never request contents."""
     LINES, WINDOW = 5, 60
 
-    def __init__(self, say, *, clock=time.monotonic):
-        self.say, self.clock = say, clock
+    def __init__(self, say, *, clock=time.monotonic, record=lambda reason, repeated: None):
+        self.say, self.clock, self.record = say, clock, record
         self.lock = threading.Lock()
         self.windows = {}
 
@@ -99,8 +99,10 @@ class RejectionLog:
         if count < self.LINES:
             extra = f" ({suppressed} similar rejections suppressed earlier)" if suppressed else ""
             self.say(f"Web request rejected: {reason}; client {address}{extra}")
+            self.record(reason, False)
         elif count == self.LINES:
             self.say(f"Web request rejected: {reason}; further lines suppressed for up to {self.WINDOW}s")
+            self.record(reason, True)
 
 
 MAX_CONNECTIONS = 16
@@ -190,6 +192,7 @@ def event_text(payload):
         "health_recovered": ("Health recovered", "success"),
         "shutdown_failed": ("Shutdown incomplete", "error"),
         "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
+        "web_denied": ("Dashboard access refused", "warning"),
         "restart_failed": ("Restart unfinished; maps may still be offline", "error"),
         "maintenance_countdown": ("Forced maintenance countdown started", "warning"),
         "maintenance_cancelled": ("Forced maintenance cancelled", "warning"),
@@ -211,6 +214,18 @@ def event_text(payload):
     return messages.get(kind)
 
 
+# Shown on the History page only; too frequent or too technical for the live feed.
+HISTORY_TEXTS = {
+    "controller_started": ("Controller started", "info"),
+    "controller_stopped": ("Controller stopped", "info"),
+    "config_changed": ("Configuration changed or reloaded", "info"),
+    "health_state_changed": ("Map state changed", "info"),
+    "health_alert_suppressed": ("Health alert closed: map stopped or disabled", "info"),
+}
+SOURCES = ("console", "web", "scheduler", "autostart", "shutdown")
+HISTORY_PAGE = 50
+
+
 class WebConsole:
     def __init__(self, ctl, monitor, guard, settings, *, clock=time.monotonic):
         self.ctl, self.monitor, self.guard, self.settings = ctl, monitor, guard, settings
@@ -226,11 +241,48 @@ class WebConsole:
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
-        self.rejected = RejectionLog(ctl.say)
+        self.rejected = RejectionLog(ctl.say, record=self.denied)
+        for item in reversed(ctl.journal.events(100)):  # continue the feed of before a restart
+            self.publish({**item, "at": self.iso(item["at"])})
 
-    def note(self, message, level="info", targets=()):
+    @staticmethod
+    def iso(value):
+        return dt.datetime.fromtimestamp(value, dt.timezone.utc).isoformat()
+
+    def denied(self, reason, repeated):
+        """Record refused access. Only repeated attempts become a notification."""
+        event = {"kind": "web_denied", "reason": reason}
+        if repeated:
+            self.ctl.emit("web_denied", reason=f"repeated: {reason}")
+        else:
+            self.ctl.journal.event(event, "warning")
+            self.publish(event)
+
+    def history(self, query):
+        """One page of stored events as fixed texts; the console shows more detail."""
+        options = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=3) if query else {}
+        if set(options) - {"before", "map", "problems"} or any(len(value) != 1 for value in options.values()):
+            raise ValueError("Invalid request")
+        before, name = options.get("before", [None])[0], options.get("map", [None])[0]
+        if before is not None and not re.fullmatch(r"[1-9][0-9]{0,15}", before):
+            raise ValueError("Invalid request")
+        if name is not None and not re.fullmatch(r"[a-z0-9_-]{1,64}", name) or options.get("problems", ["1"]) != ["1"]:
+            raise ValueError("Invalid request")
+        items = self.ctl.journal.events(HISTORY_PAGE + 1, before=int(before) if before else None, name=name, problems="problems" in options)
+        rows = []
+        for item in items[:HISTORY_PAGE]:
+            text = event_text(item) or HISTORY_TEXTS.get(item["kind"])
+            if item["kind"] == "health_state_changed":
+                old, new = (x if re.fullmatch(r"[a-z-]{1,30}", x) else "unknown" for x in (item.get("previous", "unknown"), item.get("status", "unknown")))
+                text = (f"Map state: {old} → {new}", "info")
+            if text:
+                rows.append({"at": self.iso(item["at"]), "message": text[0], "level": text[1], "targets": item["maps"],
+                             "source": item.get("source") if item.get("source") in SOURCES else None})
+        return {"events": rows, "before": items[HISTORY_PAGE - 1]["id"] if len(items) > HISTORY_PAGE else None}
+
+    def note(self, message, level="info", targets=(), at=None):
         with self.lock:
-            self.events.append({"at": dt.datetime.now(dt.timezone.utc).isoformat(), "message": message,
+            self.events.append({"at": at or dt.datetime.now(dt.timezone.utc).isoformat(), "message": message,
                                 "level": level, "targets": list(targets)})
 
     def publish(self, event):
@@ -241,7 +293,7 @@ class WebConsole:
         if not isinstance(targets, (list, tuple)):
             targets = []
         targets = [x for x in targets if isinstance(x, str) and re.fullmatch(r"[a-z0-9_-]{1,64}", x)]
-        self.note(*rendered, targets=targets)
+        self.note(*rendered, targets=targets, at=event.get("at"))
 
     def snapshot(self):
         available = self.ctl.lock.acquire(blocking=False)
@@ -488,6 +540,11 @@ class WebConsole:
                     self.send(200, console.snapshot())
                 elif self.path == "/api/status":
                     self.send(200, console.status_page())
+                elif self.path.partition("?")[0] == "/api/history":
+                    try:
+                        self.send(200, console.history(self.path.partition("?")[2]))
+                    except ValueError:
+                        self.send(400, {"error": "Invalid request"})
                 else:
                     self.send(404, {"error": "Not found"})
 

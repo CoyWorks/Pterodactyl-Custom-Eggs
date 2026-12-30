@@ -26,7 +26,7 @@ from ark_save_verification import verification_settings
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above app/
 QUICKSTART = "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/main/eggs/ark-cluster-controller/docs/QUICKSTART.md"
 DISCORD_EVENTS = ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*",
-                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available"]
+                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied"]
 
 
 def web_enabled(root):

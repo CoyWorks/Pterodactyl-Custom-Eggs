@@ -16,6 +16,14 @@ function node(tag, text, cls) {
 function time(value) {
   return value ? new Date(value).toLocaleTimeString() : "—";
 }
+function moment(value) {
+  return new Date(value).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+const sources = { console: "console", web: "dashboard", scheduler: "schedule", autostart: "autostart" };
+function eventText(e) {
+  const targets = e.targets.length ? e.targets.map(title).join(", ") + " · " : "";
+  return node("span", targets + e.message + (sources[e.source] ? " · by " + sources[e.source] : ""), e.level);
+}
 function date(value) {
   return value ? new Date(value).toLocaleString() : "Not verified yet";
 }
@@ -123,7 +131,7 @@ function render() {
     for (const e of [...state.events].reverse()) {
       const li = node("li", "");
       li.append(node("time", time(e.at)));
-      li.append(node("span", (e.targets.length ? e.targets.map(title).join(", ") + " · " : "") + e.message, e.level));
+      li.append(eventText(e));
       $("events").append(li);
     }
   }
@@ -292,17 +300,61 @@ async function loadStatus() {
     statusTimer = setTimeout(loadStatus, 10000);
   }
 }
-$("status").onclick = () => {
-  $("dashboard").hidden = true;
-  $("status-panel").hidden = false;
-  $("status").hidden = true;
-  loadStatus();
-};
-$("back").onclick = () => {
-  $("dashboard").hidden = false;
-  $("status-panel").hidden = true;
-  $("status").hidden = false;
+let historyBefore = null,
+  historyRequest = 0;
+async function loadHistory(older) {
+  const request = ++historyRequest;
+  const query = new URLSearchParams();
+  if (older && historyBefore) query.set("before", historyBefore);
+  if ($("history-map").value) query.set("map", $("history-map").value);
+  if ($("history-problems").checked) query.set("problems", "1");
+  const list = $("history-events");
+  $("history-more").disabled = true;
+  try {
+    const r = await fetch("/api/history" + (query.size ? "?" + query : ""), {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw Error();
+    const data = await r.json();
+    if (request !== historyRequest) return; // a newer choice was made meanwhile
+    if (!older) list.replaceChildren();
+    for (const e of data.events) {
+      const li = node("li");
+      li.append(node("time", moment(e.at)));
+      li.append(eventText(e));
+      list.append(li);
+    }
+    historyBefore = data.before;
+    if (!list.children.length) list.append(node("li", "Nothing recorded for this choice.", "muted"));
+  } catch {
+    if (request !== historyRequest) return;
+    if (!older) list.replaceChildren(node("li", "Could not load the history. Try again.", "warning"));
+  }
+  $("history-more").hidden = !historyBefore;
+  $("history-more").disabled = false;
+}
+function show(page) {
+  for (const name of ["dashboard", "history-panel", "status-panel"]) $(name).hidden = name !== page;
+  $("pages").hidden = page !== "dashboard";
   clearTimeout(statusTimer);
-};
+  if (page === "status-panel") loadStatus();
+  if (page === "history-panel") {
+    const all = node("option", "All maps");
+    all.value = "";
+    const maps = (state ? state.maps : []).map((m) => {
+      const option = node("option", title(m.alias));
+      option.value = m.alias;
+      return option;
+    });
+    $("history-map").replaceChildren(all, ...maps);
+    loadHistory();
+  }
+}
+for (const b of document.querySelectorAll("[data-page]")) b.onclick = () => show(b.dataset.page + "-panel");
+for (const b of document.querySelectorAll(".back")) b.onclick = () => show("dashboard");
+$("history-map").onchange = $("history-problems").onchange = () => loadHistory();
+$("history-more").onclick = () => loadHistory(true);
 render();
 poll();
