@@ -20,7 +20,7 @@ import uuid
 import zlib
 
 # Install this file alongside the controller's ark_integrations.py.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "app"))  # in the repository; on a host it is next to this file
 from ark_integrations import RejectRedirect, envelope, local_secret, spool_write, verify_envelope, USER_AGENT
 
 ID = re.compile(r"[0-9a-f]{32}")

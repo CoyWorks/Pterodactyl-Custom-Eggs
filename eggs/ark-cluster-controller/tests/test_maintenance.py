@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 
+import paths
 from test_controller import CONFIG, FakeApi, module
 from ark_maintenance import Scheduler, announcement_text, count_players, next_run, parse_delay
 

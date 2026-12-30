@@ -13,7 +13,7 @@ New here? Follow the one-page [quick start](QUICKSTART.md). This page explains t
 1. Download `egg-ark-cluster-controller.json` from the [releases page](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases); choose a release named **ARK Cluster Controller**. The egg downloads the matching release bundle from GitHub during installation and verifies its SHA-256 checksum, so the node needs outgoing HTTPS access to GitHub.
 2. In Admin → Nests, create or select a suitable service nest, then Import Egg.
 3. Create a server using **ARK Cluster Controller**. Suggested starting resources: 128 MiB memory, 10–25% CPU, 256 MiB disk, no databases or additional allocations. Pterodactyl requires a primary allocation; use an unused internal dummy port. No public game port or firewall forwarding is necessary.
-4. Keep Start Server when Installed off until you configure it. The installer writes the controller modules, creates a disabled `controller.json` example if absent, and excludes `api.key` from ordinary Pterodactyl backups via `.pteroignore`.
+4. Keep Start Server when Installed off until you configure it. The installer writes the program, creates a disabled `controller.json` example if absent, and excludes `api.key` from ordinary Pterodactyl backups via `.pteroignore`.
 5. Edit `controller.json` with your own panel HTTPS origin, aliases and eight-character server identifiers. Leave `enabled: false`.
 
 ## Dedicated Client API account
@@ -55,7 +55,7 @@ This procedure keeps the game maps running:
 
 1. Under **Startup**, set **Controller version** to the release you want, for example `v0.5.0`. To roll back, choose an older release that has downloadable bundles (v0.5.0-rc.1 or later).
 2. Run `update prepare` in the controller console and wait for `UPDATE PREPARED`.
-3. Within 10 minutes, click **Settings → Reinstall Server**. Configuration, keys and scheduler state are kept. Changed modules are saved as `*.pre-install.*.bak`.
+3. Within 10 minutes, click **Settings → Reinstall Server**. Configuration, keys and scheduler state are kept. The previous version is saved in a `pre-install.*.bak` folder, which you may delete once the new version works.
 4. Start the controller and check `Controller version` in the first console line. If it still shows the old version, open the installation log: a failed download or checksum leaves the installed files unchanged.
 
 While an update is prepared, all other actions are blocked, including schedules, delayed maintenance and the web dashboard. Schedules that become due are skipped, not repeated. The preparation ends after 10 minutes or with `update cancel`; stopping the controller then stops the maps again as usual.

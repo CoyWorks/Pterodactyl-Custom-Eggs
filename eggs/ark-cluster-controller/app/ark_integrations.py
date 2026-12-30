@@ -16,7 +16,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
-CONTROLLER_VERSION = "0.6.0"
+# The release build replaces this with the version of the release tag.
+CONTROLLER_VERSION = "0.6.0-dev"
 USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
 DISCORD_DRAIN_SECONDS = 5
 

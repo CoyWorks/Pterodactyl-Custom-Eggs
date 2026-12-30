@@ -1,14 +1,11 @@
 import copy
-import importlib.util
 import pathlib
 import tempfile
 import unittest
 from unittest.mock import patch
 
-PATH = pathlib.Path(__file__).resolve().parents[1] / "controller.py"
-spec = importlib.util.spec_from_file_location("controller", PATH)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+import paths
+import ark_controller as module
 
 CONFIG = {
     "enabled": True,
