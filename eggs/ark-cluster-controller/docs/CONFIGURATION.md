@@ -11,6 +11,8 @@ The controller reads these files at startup. Configuration is in `config/`, keys
 | panel_url | Required | HTTPS panel origin, no embedded credentials, query or path. |
 | enabled | false | Gates game mutations. Status and local roster editing are available in test mode. |
 | autostart | true | Start managed offline servers when the controller starts in live mode, unless a prior incomplete shutdown blocked it. A map that an operator or schedule stopped earlier stays offline; see [Remembered state](MAINTENANCE.md#remembered-state-and-interruptions). |
+| update_check | true | Check GitHub once a day for a newer version. |
+| discovery | true | Compare the panel with the configured maps every 15 minutes and report new servers and cluster problems; read-only. See [Discovery](DISCOVERY.md). |
 | save_wait_seconds | 15 | 1–120 seconds after all SaveWorld confirmation replies, before sending stop signals. |
 | rcon_timeout_seconds | 60 | 1–180 seconds for one authenticated SaveWorld TCP session. |
 | stop_timeout_seconds | 180 | 15–900 seconds to confirm a target server is offline. |
