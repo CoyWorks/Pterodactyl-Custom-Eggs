@@ -1,6 +1,8 @@
-# Allowed players
+# Players
 
-One list of players in the controller, for all maps. Open **Players** in the dashboard.
+Open **Players** in the dashboard. This page keeps one list of allowed players for all maps, and shows where players have their survivors.
+
+## One list for all maps
 
 ARK reads a file on every map: `ShooterGame/Binaries/Linux/PlayersExclusiveJoinList.txt`, with one ID per line. The controller keeps the main list with a name and a note, and writes only the IDs to the maps.
 
@@ -22,6 +24,19 @@ ARK reads a file on every map: `ShooterGame/Binaries/Linux/PlayersExclusiveJoinL
 - The previous file is kept next to it as `PlayersExclusiveJoinList.txt.before-controller`. If the list cannot be written, the map still starts with its old list, and you get a message.
 - **Stop sync** leaves the file on the map as it is.
 - Names, notes and IDs are personal data. They are in `config/player-list.json` and not in events, history or Discord. **Who is online?** asks the maps at that moment and stores nothing. The console command `whitelist` prints the list in the console of the panel.
+
+## Survivors and visits
+
+**Where are the survivors?** looks at the names of the save files on every map and shows who has a survivor where. It needs **File > Read** and reads no contents. ARK writes the file when it saves, so a new survivor can take a while to appear.
+
+Somebody with a survivor on more than one map probably joined a map directly instead of travelling through an obelisk. When they travel later, the incoming survivor normally replaces the one that is already there.
+
+Two options, both off by default. They need `players.enabled` and health monitoring:
+
+- **Remember who played where** stores the name, ID, last visit and total time per map, for 90 days. The times are estimates from a count about once a minute. Turning it off deletes everything that was remembered.
+- **Tell a player in the game** sends a private message when somebody joins a map where they have no survivor, while they do have one on another map: "You already have a survivor on Ragnarok…". At most once a day per map. The message arrives after joining, so it cannot prevent anything.
+
+Tell your players when you turn on remembering. This is personal data; it stays in `data/controller.sqlite3` and is not sent anywhere.
 
 ## Console
 

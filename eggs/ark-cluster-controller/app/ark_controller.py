@@ -21,10 +21,12 @@ import urllib.parse
 import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, count_players, player_settings, schedule_settings, parse_delay
+from ark_activity import Activity
 from ark_backups import BackupMethod, PanelBackups, switch
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
+from ark_mods import Mods, mod_check_enabled, mod_ids
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_player_list import PlayerList
 from ark_profiles import Profiles
@@ -115,6 +117,7 @@ class ApiClient:
                                "node": item.get("node"), "ip": primary.get("ip"), "port": primary.get("port"),
                                "memory": memory if type(memory) is int and memory > 0 else None,
                                "suspended": bool(item.get("is_suspended")), "installing": bool(item.get("is_installing")),
+                               "mods": mod_ids("".join(re.findall(r"[?]GameModIds=([0-9,]+)", item.get("invocation") or "", re.IGNORECASE)[:1])),
                                "backup_limit": (item.get("feature_limits") or {}).get("backups"),
                                "transferring": bool(item.get("is_transferring")), "facts": startup_facts(item.get("invocation")),
                                "overrides": startup_overrides(item.get("invocation")), "exclusive": exclusive_join(item.get("invocation")),
@@ -250,6 +253,12 @@ class RconClient:
         when = f"{seconds} second{'s' if seconds != 1 else ''}" if rest or not minutes else f"{minutes} minute{'s' if minutes != 1 else ''}"
         command = f"Broadcast Server maintenance in {when}.".encode("ascii")
         self._request(name, spec, command, timeout=timeout, allow_empty=True)
+
+    def chat_to(self, name, spec, player, message, *, timeout=5):
+        """A message for one player, by Steam or Epic ID."""
+        if not re.fullmatch(r"\d{17,19}", player):
+            raise ValueError("Invalid player ID")
+        self._request(name, spec, f'ServerChatTo "{player}" '.encode("ascii") + announcement_text(message).encode("ascii"), timeout=timeout, allow_empty=True)
 
     def announce(self, name, spec, message, *, timeout=5):
         # Validated again here: this is the only caller-supplied text sent over RCON.
@@ -408,6 +417,7 @@ def validate_config(data):
     backup_settings(data)
     discord_settings(data)
     update_check_enabled(data)
+    mod_check_enabled(data)
     discovery_enabled(data)
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
@@ -906,6 +916,7 @@ class HealthMonitor:
         self.lock = threading.Lock()
         self.poll_lock = threading.Lock()
         self.after_poll = None  # set by crash recovery
+        self.on_players = None  # set by player activity
         self.stop_event = threading.Event()
         self.thread = None
 
@@ -997,9 +1008,15 @@ class HealthMonitor:
             out.update({key: before.get(key) for key in ("players", "players_time", "players_at")})
             return
         try:
-            found = count_players(self.ctl.rcon.list_players(name, spec, timeout=PLAYER_COUNT_TIMEOUT))
+            reply = self.ctl.rcon.list_players(name, spec, timeout=PLAYER_COUNT_TIMEOUT)
+            found = count_players(reply)
         except Exception:
-            found = None
+            reply = found = None
+        if reply and self.on_players:
+            try:
+                self.on_players(name, reply)
+            except Exception as exc:
+                self.ctl.say(f"{name}: player activity not stored ({type(exc).__name__}).")
         out.update(players=found, players_time=self.clock(), players_at=self.now_iso())
 
     def sample(self, name, spec, settings, before, intent):
@@ -1553,6 +1570,7 @@ def serve(journal):
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
         ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID")
+        ctl.say("      mods (mods per map and updates on Steam)")
         ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
         ctl.say("      recovery (maps that crashed and their automatic start)")
@@ -1588,8 +1606,10 @@ def serve(journal):
     profiles = Profiles(ctl, settings, editor, locate(ROOT, "settings-profiles.json"), atomic_write)
     whitelist = PlayerList(ctl, editor, locate(ROOT, "player-list.json"), atomic_write)
     web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
+    activity, mods = Activity(ctl, monitor), Mods(ctl, settings, monitor)
+    mods.start()
     if web:
-        web.store = store
+        web.store, web.activity, web.mods = store, activity, mods
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1620,6 +1640,9 @@ def serve(journal):
                 continue
             if parts == ["check"]:
                 check_setup(ctl)
+                continue
+            if parts == ["mods"]:
+                mods.show()
                 continue
             if parts[0] == "whitelist":
                 whitelist.command(parts[1:])
@@ -1748,6 +1771,7 @@ def serve(journal):
         except (ValueError, RuntimeError, OSError) as exc:
             ctl.say(f"ERROR: {exc}")
     updates.close()
+    mods.close()
     inventory.close()
     if web:
         web.close()

@@ -890,7 +890,143 @@ function action(label, run) {
   b.onclick = run;
   return b;
 }
+function hours(seconds) {
+  return seconds < 3600 ? Math.round(seconds / 60) + " min" : (seconds / 3600).toFixed(1) + " h";
+}
+function drawSeen(activity) {
+  $("players-track").disabled = $("players-hint").disabled = !activity;
+  $("seen-rows").replaceChildren();
+  if (!activity) return;
+  $("players-track").checked = activity.track;
+  $("players-hint").checked = activity.hint;
+  $("players-hint").disabled = !activity.track;
+  if (!activity.track) return;
+  $("seen-rows").append(node("h3", "Visits"));
+  if (!activity.seen.length) $("seen-rows").append(node("p", "Nobody seen yet.", "muted"));
+  for (const p of activity.seen.slice(0, 50))
+    $("seen-rows").append(
+      line(p.name || p.id, [
+        (p.online ? "Online on " : "Last seen on ") + title(p.map) + (p.online ? "" : " · " + moment(p.last)),
+        "Played " + hours(p.seconds) + " in total",
+        p.id,
+      ]),
+    );
+}
+const remember = () =>
+  changePlayers("remember", {
+    track: $("players-track").checked,
+    hint: $("players-track").checked && $("players-hint").checked,
+  });
+$("players-track").onchange = () => {
+  if (!$("players-track").checked && !confirm("Delete all remembered visits?")) $("players-track").checked = true;
+  else remember();
+};
+$("players-hint").onchange = remember;
+$("survivors-read").onclick = async () => {
+  const box = $("survivor-rows");
+  $("survivors-read").disabled = true;
+  box.replaceChildren(node("p", "Looking at the maps…", "muted"));
+  try {
+    const answer = await post("/api/players/survivors", {});
+    box.replaceChildren(
+      ...answer.players.map((p) => {
+        const known = playerNames[p.id] || p.name;
+        return line(known || p.id, [
+          p.maps.map((m) => title(m.map) + (m.at ? " (saved " + moment(m.at) + ")" : "")).join(", "),
+          p.maps.length > 1
+            ? "Has a survivor on more than one map. Travelling with one normally replaces the other."
+            : null,
+          known ? p.id : null,
+        ]);
+      }),
+    );
+    box.prepend(node("h3", "Survivors"));
+    if (!answer.players.length) box.append(node("p", "No survivors found.", "muted"));
+    if (answer.unread.length)
+      box.append(
+        node("p", "Could not read " + answer.unread.map(title).join(", ") + ". This needs File > Read.", "warning"),
+      );
+  } catch (e) {
+    box.replaceChildren(node("p", e.message, "warning"));
+  }
+  $("survivors-read").disabled = false;
+};
+async function loadMods(refresh) {
+  const box = $("mods-messages");
+  box.replaceChildren(node("p", "Reading…", "muted"));
+  $("mods-refresh").disabled = true;
+  try {
+    const r = await fetch("/api/mods" + (refresh ? "?refresh=1" : ""), {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!r.ok) throw Error();
+    const view = await r.json();
+    box.replaceChildren();
+    if (view.error) box.append(node("p", view.error, "warning"));
+    if (view.order_differs)
+      box.append(
+        node(
+          "p",
+          "All maps have the same mods, but not in the same order. The order decides which mod wins.",
+          "warning",
+        ),
+      );
+    if (view.unread.length)
+      box.append(
+        node(
+          "p",
+          "Unknown for " +
+            view.unread.map(title).join(", ") +
+            ". Turn on reading with map edit NAME game_settings=read.",
+          "muted",
+        ),
+      );
+    $("mods-watch").checked = view.watch;
+    $("mods-rows").replaceChildren(
+      ...view.rows.map((m) => {
+        const item = line(m.title || "Mod " + m.id, [
+          m.missing.length ? "On " + m.maps.map(title).join(", ") : "On all maps",
+          m.updated
+            ? "Updated " + new Date(m.updated).toLocaleDateString()
+            : m.gone
+              ? "Not found on Steam: removed or private"
+              : null,
+          m.id,
+        ]);
+        const text = item.firstChild;
+        if (m.missing.length) text.append(node("small", "Not on " + m.missing.map(title).join(", "), "warning"));
+        if (m.outdated.length)
+          text.append(
+            node(
+              "small",
+              "Updated after " + m.outdated.map(title).join(", ") + " started; restart to use it",
+              "warning",
+            ),
+          );
+        return item;
+      }),
+    );
+    if (!view.rows.length && !view.error) $("mods-rows").append(node("p", "No mods found.", "muted"));
+  } catch {
+    box.replaceChildren(node("p", "Could not read the mods. Try again.", "warning"));
+  }
+  $("mods-refresh").disabled = false;
+}
+$("mods-refresh").onclick = () => loadMods(true);
+$("mods-watch").onchange = async () => {
+  try {
+    await post("/api/mods/watch", { on: $("mods-watch").checked });
+  } catch (e) {
+    $("mods-watch").checked = !$("mods-watch").checked;
+    alert(e.message);
+  }
+};
+let playerNames = {};
 function drawPlayers(view) {
+  playerNames = Object.fromEntries(view.players.map((p) => [p.id, p.name]));
+  drawSeen(view.activity);
   $("player-rows").replaceChildren(
     ...view.players.map((p) =>
       line(
@@ -1312,15 +1448,25 @@ function drawSettings() {
         : "Nothing found for this choice.";
 }
 function show(page) {
-  for (const name of ["dashboard", "backups-panel", "players-panel", "settings-panel", "history-panel", "status-panel"])
+  for (const name of [
+    "dashboard",
+    "mods-panel",
+    "backups-panel",
+    "players-panel",
+    "settings-panel",
+    "history-panel",
+    "status-panel",
+  ])
     $(name).hidden = name !== page;
   $("pages").hidden = page !== "dashboard";
   clearTimeout(statusTimer);
   if (page === "status-panel") loadStatus();
   if (page === "settings-panel") loadSettings();
   if (page === "backups-panel") loadBackups();
+  if (page === "mods-panel") loadMods();
   if (page === "players-panel") {
     $("online-rows").replaceChildren();
+    $("survivor-rows").replaceChildren();
     loadPlayers();
   }
   if (page === "history-panel") {

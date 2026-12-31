@@ -27,6 +27,7 @@ from ark_maintenance import announcement_text, next_run, player_settings, schedu
 from ark_paths import locate
 from ark_save_verification import verification_settings
 from ark_backups import switch
+from ark_mods import mod_check_enabled
 from ark_recovery import restart_mode
 from ark_settings import SECRET
 from ark_settings_edit import SAFE_NAME, reference
@@ -218,6 +219,8 @@ def event_text(payload):
         "shutdown_failed": ("Shutdown incomplete", "error"),
         "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
         "map_discovered": ("New ARK server found in the panel; see Status", "info"),
+        "mod_updated": ("A mod was updated on Steam; restart these maps to use it", "info"),
+        "join_hint_sent": ("Player told about a survivor on another map", "info"),
         "player_list_written": ("Player list updated", "success"),
         "player_list_failed": ("Player list not updated; see the console", "error"),
         "player_list_conflict": ("Player list was changed outside the controller; see Players", "warning"),
@@ -275,7 +278,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.store = self.restore_plan = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.store = self.restore_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -542,6 +545,21 @@ class WebConsole:
             return self.plan_profile(data["name"], data["maps"])
         return None
 
+    def store_change(self, edit):
+        try:
+            self.store.change(edit)
+        except (RuntimeError, OSError) as exc:
+            raise ValueError(str(exc) if type(exc) is RuntimeError else "The configuration could not be stored") from None
+
+    def mod_page(self, *, refresh=False):
+        if not self.mods:
+            return {"rows": [], "maps": [], "unread": [], "error": None, "watch": False}
+        try:
+            view = self.mods.view(refresh=refresh)
+        except Exception as exc:
+            return {"rows": [], "maps": [], "unread": [], "watch": False, "error": f"The mods could not be read ({type(exc).__name__}); try again"}
+        return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config)}
+
     def backup_page(self):
         settings = backup_settings(self.ctl.config)
         if not settings["enabled"] or settings["method"] != "panel":
@@ -619,7 +637,11 @@ class WebConsole:
         if not self.whitelist:
             return {"players": [], "maps": [], "error": None}
         try:
-            return {**self.whitelist.view(refresh=refresh), "error": None}
+            seen = None
+            if self.activity:
+                seen = self.activity.view()
+                seen["seen"] = [{**item, "last": self.iso(item["last"])} for item in seen["seen"]]
+            return {**self.whitelist.view(refresh=refresh), "activity": seen, "error": None}
         except ValueError as exc:
             return {"players": [], "maps": [], "error": str(exc)}
 
@@ -631,6 +653,14 @@ class WebConsole:
                    "/api/players/resolve": (("map", "mode"), lambda: self.whitelist.resolve(data["map"], data["mode"]))}
         if self.whitelist and path == "/api/players/online" and not data:
             return self.whitelist.online()
+        if self.activity and path == "/api/players/survivors" and not data:
+            return self.activity.survivors()
+        if self.activity and self.store and path == "/api/players/remember" and set(data) == {"track", "hint"} and all(type(x) is bool for x in data.values()):
+            self.changeable(files=False)
+            self.store_change(lambda config: config.setdefault("players", {}).update(track=data["track"], join_hint=data["track"] and data["hint"]))
+            if not data["track"]:
+                self.activity.forget()
+            return {"accepted": True}
         if not self.whitelist or path not in actions or set(data) != set(actions[path][0]):
             return None
         self.changeable()
@@ -829,6 +859,8 @@ class WebConsole:
                     self.send(200, console.status_page())
                 elif self.path in ("/api/settings", "/api/settings?refresh=1"):
                     self.send(200, console.game_settings(refresh=self.path.endswith("=1")))
+                elif self.path in ("/api/mods", "/api/mods?refresh=1"):
+                    self.send(200, console.mod_page(refresh=self.path.endswith("=1")))
                 elif self.path == "/api/backups":
                     self.send(200, console.backup_page())
                 elif self.path in ("/api/players", "/api/players?refresh=1"):
@@ -872,6 +904,10 @@ class WebConsole:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
                     elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
                         self.send(200, console.plan_undo(data["ids"]))
+                    elif self.path == "/api/mods/watch" and set(data) == {"on"} and type(data["on"]) is bool and console.store:
+                        console.changeable(files=False)
+                        console.store_change(lambda config: config.update(mod_check=data["on"]))
+                        self.send(200, {"accepted": True})
                     elif self.path.startswith("/api/backups/") and (answer := console.backup_post(self.path, data)) is not None:
                         self.send(200, answer)
                     elif self.path.startswith("/api/players/") and (answer := console.player_post(self.path, data)) is not None:

@@ -114,6 +114,7 @@
         "cluster_*",
         "setting_*",
         "player_list_*",
+        "mod_updated",
         "save_verified",
         "save_verification_*"
       ]

@@ -351,7 +351,7 @@ class WebTests(unittest.TestCase):
         self.addCleanup(web.close)
         login = "Basic " + base64.b64encode(b"admin:" + b"ab" * 32).decode()
         pages = {}
-        for path in ("/", "/api/state", "/api/status", "/api/history", "/api/settings", "/api/settings?refresh=1", "/api/profiles", "/api/players", "/api/players?refresh=1"):
+        for path in ("/", "/api/state", "/api/status", "/api/history", "/api/settings", "/api/settings?refresh=1", "/api/profiles", "/api/players", "/api/players?refresh=1", "/api/mods", "/api/backups"):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             connection.request("GET", path, headers={"Host": f"127.0.0.1:{port}", "Authorization": login})
             response = connection.getresponse()
