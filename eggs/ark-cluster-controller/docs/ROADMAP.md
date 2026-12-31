@@ -38,7 +38,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 
 1. Read and compare game settings across maps, without write access (#95). Done.
 2. Change settings with a preview, a checked copy and a planned restart (#95). Done.
-3. Reusable profiles per map (#61).
+3. Reusable profiles (#61). Done.
 4. Crash detection with a limited automatic start (#56). Done.
 5. Countdown for stop and restart in the dashboard (#55). Done.
 6. Transfer checks (#62).

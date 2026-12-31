@@ -190,19 +190,19 @@ class Journal:
     def change_rows(self, where, values=()):
         return [dict(zip(self.CHANGE, row)) for row in self.rows(f"SELECT {', '.join(self.CHANGE)} FROM changes WHERE {where}", values)]
 
-    def add_change(self, server, name, value):
+    def add_change(self, server, name, value, created=None):
         with self.lock:
             self.execute("UPDATE changes SET status = 'replaced', finished = ? WHERE server = ? AND name = ? AND status = 'waiting'",
                          (self.wall(), server, name))
             cursor = self.execute("INSERT INTO changes (created, server, name, value, status) VALUES (?, ?, ?, ?, 'waiting')",
-                                  (self.wall(), server, name, value))
+                                  (self.wall() if created is None else created, server, name, value))
             self.execute("DELETE FROM changes WHERE status NOT IN ('waiting', 'writing') AND created < ?", (self.wall() - KEEP_SECONDS,))
             return cursor.lastrowid if cursor else None
 
     def waiting_changes(self, server):
         return self.change_rows("server = ? AND status IN ('waiting', 'writing') ORDER BY id", (server,))
 
-    def recent_changes(self, limit=30):
+    def recent_changes(self, limit=300):
         return self.change_rows("1 ORDER BY status IN ('waiting', 'writing') DESC, id DESC LIMIT ?", (limit,))
 
     def start_changes(self, ids, before, after):

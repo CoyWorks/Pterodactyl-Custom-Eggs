@@ -10,7 +10,7 @@ import math
 import re
 import threading
 
-from ark_settings import FILES, FOLDER, KNOWN_NAMES, MAX_BYTES, SECRET, SHOWN_SECTIONS, USER, failure, read_mode
+from ark_settings import FILES, FOLDER, KNOWN_NAMES, MAX_BYTES, SECRET, SHOWN_SECTIONS, USER, canonical, failure, read_mode
 from ark_settings_catalog import CATALOG, REPEATED
 
 # Changing these here would cut the connection between the controller, the panel and the map.
@@ -112,6 +112,20 @@ def clean_value(name, value):
     if not math.isfinite(number) or number > MAX_NUMBER:
         raise ValueError("This number is too large")
     return str(int(value)) if entry["kind"] == "int" else f"{number:.6f}".rstrip("0").rstrip(".")
+
+
+def same_value(name, first, second):
+    """Whether two values mean the same for ARK; None is ARK's default."""
+    entry = entry_of(name)
+    kind = None if entry["kind"] == "extra" else entry["kind"]
+    first, second = (entry.get("default") if value is None else value for value in (first, second))
+    return first is second or first is not None and second is not None and canonical(first, kind) == canonical(second, kind)
+
+
+def several(names):
+    """What to call a group of changes in one event."""
+    names = {entry_of(name)["name"] for name in names}
+    return names.pop() if len(names) == 1 else f"{len(names)} settings"
 
 
 def open_text(raw):
@@ -230,53 +244,103 @@ class SettingsEditor:
     def writable(self):
         return [name for name, spec in self.ctl.config["servers"].items() if spec.get("enabled", True) and read_mode(spec) == "write"]
 
-    def preview(self, name, value, maps):
-        """What would change per map. Reads the files, writes nothing."""
-        value = clean_value(name, value)
+    def check_maps(self, maps):
         allowed = self.writable()
         if not isinstance(maps, list) or not maps or len(set(map(str, maps))) != len(maps) or any(item not in allowed for item in maps):
             raise ValueError("Select maps for which changing settings is turned on")
-        entry = entry_of(name)
+
+    def preview_many(self, values, maps):
+        """What a set of values would change per map. Reads the files, writes nothing."""
+        self.check_maps(maps)
         try:
             overrides = {item["identifier"]: item.get("overrides", {}) for item in self.ctl.api.servers()}
         except Exception:
             raise ValueError("The panel did not answer; try again") from None
         rows = []
         for alias in maps:
-            sid, row = self.ctl.sid(alias), {"map": alias, "file": entry["file"], "before": None, "after": None, "when": None, "error": None}
+            sid = self.ctl.sid(alias)
+            row = {"map": alias, "when": None, "error": None, "changes": [], "skipped": [], "same": 0}
+            rows.append(row)
             try:
-                if entry["kind"] != "extra" and entry["name"].lower() in overrides.get(sid, {}):
-                    raise Rejected("this setting is in the start command, which overrides the file; change it under Startup in the panel")
-                text, encode = open_text(self.original(sid, entry["file"], self.present(sid)))
-                updated, row["before"], row["after"] = change(text, name, value)
-                encode(updated)
-                if updated == text:
-                    row["error"] = "already has this value"
+                present, texts = self.present(sid), {}
+                for name, value in values.items():
+                    entry = entry_of(name)
+                    file = entry["file"]
+                    if file not in texts:
+                        texts[file] = open_text(self.original(sid, file, present))
+                    text, encode = texts[file]
+                    try:
+                        value = clean_value(name, value)
+                        given = overrides.get(sid, {}) if entry["kind"] != "extra" else {}
+                        if entry["name"].lower() in given:
+                            if same_value(name, given[entry["name"].lower()], value):
+                                row["same"] += 1
+                                continue
+                            raise Rejected("this setting is in the start command, which overrides the file; change it under Startup in the panel")
+                        updated, before, after = change(text, name, value)
+                        encode(updated)
+                    except UnicodeEncodeError:
+                        row["skipped"].append({"name": entry["name"], "reason": "the file cannot contain these characters"})
+                    except (Rejected, ValueError) as exc:
+                        row["skipped"].append({"name": entry["name"], "reason": str(exc)})
+                    else:
+                        old = before.partition("=")[2].strip().strip('"') if before else None
+                        if updated == text or len(values) > 1 and same_value(name, old, value):
+                            row["same"] += 1
+                            continue
+                        texts[file] = updated, encode
+                        row["changes"].append({"name": entry["name"], "ref": name, "value": value, "before": before, "after": after})
                 row["when"] = "now" if self.ctl.state(alias) == "offline" else "start"
             except NotApplied as exc:
-                row["error"] = str(exc)
-            except UnicodeEncodeError:
-                row["error"] = "the file cannot contain these characters"
+                row.update(error=str(exc), changes=[])
             except Exception as exc:
-                row["error"] = failure(exc)
-            rows.append(row)
+                row.update(error=failure(exc), changes=[])
+        return rows
+
+    def preview(self, name, value, maps):
+        """What one new value would change per map."""
+        value = clean_value(name, value)
+        entry = entry_of(name)
+        rows = []
+        for row in self.preview_many({name: value}, maps):
+            item = row["changes"][0] if row["changes"] else {"before": None, "after": None}
+            error = row["error"] or (row["skipped"][0]["reason"] if row["skipped"] else "already has this value" if row["same"] else None)
+            rows.append({"map": row["map"], "file": entry["file"], "before": item["before"], "after": item["after"], "when": row["when"], "error": error})
         return {"name": name if entry["kind"] == "extra" else entry["name"], "value": value, "maps": rows}
 
+    @staticmethod
+    def ready(rows):
+        """The part of a preview that can be recorded: [(map, {name: value})]"""
+        return [(row["map"], {item["ref"]: item["value"] for item in row["changes"]}) for row in rows if row["changes"] and not row["error"]]
+
     def queue(self, name, value, maps, source):
-        """Record the change; maps that are offline are handled immediately in the background."""
-        value = clean_value(name, value)
+        return self.queue_many([(alias, {name: value}) for alias in maps], source)
+
+    def queue_many(self, items, source):
+        """Record the changes; maps that are offline are handled immediately in the background."""
+        items = [(alias, {name: clean_value(name, value) for name, value in values.items()}) for alias, values in items]
         if not self.ctl.enabled or self.ctl.reserved():
             raise ValueError("Controller is read-only or maintenance or an update is pending")
-        allowed = self.writable()
-        if not maps or any(alias not in allowed for alias in maps):
-            raise ValueError("Select maps for which changing settings is turned on")
-        for alias in maps:
-            if self.journal.add_change(self.ctl.sid(alias), name if extra(name) else entry_of(name)["name"], value) is None:
-                raise ValueError("The change could not be recorded; see the console")
-        self.ctl.emit("setting_queued", maps=list(maps), setting=entry_of(name)["name"], source=source)
-        thread = threading.Thread(target=self.apply_offline, args=(list(maps),), name="ark-settings", daemon=True)
+        maps = [alias for alias, _ in items]
+        self.check_maps(maps)
+        created = self.ctl.wall()  # one time for what belongs together
+        for alias, values in items:
+            for name, value in values.items():
+                if self.journal.add_change(self.ctl.sid(alias), name if extra(name) else entry_of(name)["name"], value, created) is None:
+                    raise ValueError("The change could not be recorded; see the console")
+        self.ctl.emit("setting_queued", maps=maps, setting=several([name for _, values in items for name in values]), source=source)
+        thread = threading.Thread(target=self.apply_offline, args=(maps,), name="ark-settings", daemon=True)
         thread.start()
         return thread
+
+    def undo_values(self, ids):
+        """(map, values) that put back what a group of applied changes replaced."""
+        if not isinstance(ids, list) or not ids or any(type(number) is not int for number in ids):
+            raise ValueError("Invalid request")
+        found = [item for item in self.changes() if item["id"] in ids and item["status"] == "applied"]
+        if len(found) != len(set(ids)) or len({item["map"] for item in found}) != 1:
+            raise ValueError("These changes cannot be undone together")
+        return found[0]["map"], {item["ref"]: item["previous"] for item in found}
 
     def cancel(self, number):
         if type(number) is not int or not self.journal.cancel_change(number):
@@ -418,7 +482,8 @@ class SettingsEditor:
             self.journal.finish_change(item["id"], "applied", previous=previous.get(item["id"]))
             shown = "ARK's default" if item["value"] is None else item["value"]
             self.ctl.say(f"{alias}: {entry_of(item['name'])['name']} is now {shown}.")
-            self.ctl.emit("setting_applied", map=alias, setting=entry_of(item["name"])["name"])
+        if changes:
+            self.ctl.emit("setting_applied", map=alias, setting=several([item["name"] for item in changes]))
 
     def accept(self, alias):
         """The operator checked the file after an uncertain write."""

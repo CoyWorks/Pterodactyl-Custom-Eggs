@@ -164,6 +164,9 @@ class UpdateTests(unittest.TestCase):
     def test_recovery_command_is_connected(self):
         self.assertIn("Crash detection needs health monitoring", self.run_main("recovery"))
 
+    def test_profiles_are_connected(self):
+        self.assertIn("No profiles yet", self.run_main("profiles"))
+
     def test_settings_commands_are_connected(self):
         output = self.run_main("settings changes", "settings cancel 5", "settings nowhere")
         for part in ("No changes yet.", "This change is not waiting any more", "Use settings, settings MAP, settings set"):
