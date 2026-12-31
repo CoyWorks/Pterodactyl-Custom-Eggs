@@ -10,6 +10,8 @@ A backup contains the world folder of one map: the world, survivors and tribes. 
 2. Give the API account on each map: **Backup > Create**, **Read** and **Download**. Also give **Delete** if the controller may lock backups or clean up old ones, and **Restore** if it may restore them.
 3. Select **Turn on backups** on the page, or type `backup enable`. Then type `check`.
 
+**Coming from the bridge?** The page then shows **Switch to Pterodactyl backups**. This also changes `save_verification` from `bridge` to `pterodactyl`, which needs **File > Read** on each map, and turns off `coordinated_restart`, because the panel cannot include the shared CrossARK folder. Backups of the bridge stay on the node.
+
 **What these permissions mean:** somebody who steals the API key can download worlds with *Download*, remove unlocked backups with *Delete*, and replace or empty the files of the map with *Restore*. Give *Delete* and *Restore* only if you want to use them here; restoring in the panel works without them.
 
 By default backups are stored on the node itself. **When the disk of the node fails, they are gone too.** Pterodactyl can store backups in S3 storage instead, which is a setting of the panel (`APP_BACKUP_DRIVER=s3`). The controller works with both.

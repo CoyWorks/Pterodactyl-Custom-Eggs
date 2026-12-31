@@ -725,10 +725,13 @@ async function backupAction(run) {
   setTimeout(loadBackups, 1000);
 }
 function drawBackups(page) {
-  $("backups-off").hidden = page.on || !!page.bridge;
+  $("backups-off").hidden = page.on;
   $("backups-all").hidden = $("backups-rules").hidden = !page.on;
-  if (page.bridge)
-    $("backups-message").textContent = "Backups use the bridge on the node. Use backup status in the console.";
+  if (page.bridge) {
+    $("backups-why").textContent =
+      "Backups use the bridge on the node; see backup status in the console. You can switch to the backups of Pterodactyl. Checking saves then goes through the panel too. The shared CrossARK folder is no longer included, also not at a coordinated restart. Backups of the bridge stay on the node.";
+    $("backups-enable").textContent = "Switch to Pterodactyl backups";
+  }
   const box = $("backups-maps"),
     unfolded = [...box.querySelectorAll("details[open]")].map((d) => d.dataset.map);
   box.replaceChildren();

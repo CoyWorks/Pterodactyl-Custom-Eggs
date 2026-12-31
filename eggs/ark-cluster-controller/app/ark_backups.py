@@ -386,7 +386,12 @@ def switch(store, **wanted):
         if "enable" in wanted:
             section["enabled"] = wanted["enable"]
             if wanted["enable"]:
+                # The bridge can no longer check saves or archive the shared folder; the panel checks saves too.
+                for spec in config["servers"].values():
+                    if spec.get("save_verification", {}).get("method") == "bridge":
+                        spec["save_verification"]["method"] = "pterodactyl"
                 section["method"] = "panel"
+                section["coordinated_restart"] = False
                 section["timeout_seconds"] = max(600, section.get("timeout_seconds", 0))  # large worlds take minutes
             else:
                 section["policy"] = "off"

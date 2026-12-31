@@ -11,7 +11,7 @@ import unittest
 import uuid
 
 import paths  # noqa: F401
-from ark_backups import WORLDS, check_rows, doomed, ignored_files
+from ark_backups import WORLDS, check_rows, doomed, ignored_files, switch
 from ark_integrations import backup_settings
 from ark_web import WebConsole, event_text
 from test_controller import CONFIG, FakeApi, module
@@ -391,6 +391,23 @@ class ArchiveTests(BackupCase):
         for checksum in ("", "md5:x", "sha1:zz"):
             with self.subTest(checksum), self.assertRaisesRegex(RuntimeError, "no checksum" if checksum else "checksum"):
                 self.read(archive(WORLD), checksum or ":")
+
+
+class SwitchTests(unittest.TestCase):
+    def test_switching_from_the_bridge_leaves_a_valid_configuration(self):
+        config = copy.deepcopy(CONFIG)
+        config["backup"] = {"enabled": True, "policy": "required", "coordinated_restart": True}
+        for spec in config["servers"].values():
+            spec["save_verification"] = {"enabled": True, "method": "bridge", "file": "ShooterGame/Saved/SavedArks/Map.ark"}
+        module.validate_config(config)
+
+        class Store:
+            def change(self, edit):
+                edit(config)
+                module.validate_config(config)
+        switch(Store(), enable=True)
+        self.assertEqual({spec["save_verification"]["method"] for spec in config["servers"].values()}, {"pterodactyl"})
+        self.assertEqual((config["backup"]["method"], config["backup"]["policy"], config["backup"]["coordinated_restart"]), ("panel", "required", False))
 
 
 if __name__ == "__main__":
