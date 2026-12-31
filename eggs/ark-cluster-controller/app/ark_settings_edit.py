@@ -10,14 +10,16 @@ import math
 import re
 import threading
 
-from ark_settings import FOLDER, KNOWN_NAMES, MAX_BYTES, SECRET, USER, failure, read_mode
-from ark_settings_catalog import CATALOG
+from ark_settings import FILES, FOLDER, KNOWN_NAMES, MAX_BYTES, SECRET, SHOWN_SECTIONS, USER, failure, read_mode
+from ark_settings_catalog import CATALOG, REPEATED
 
 # Changing these here would cut the connection between the controller, the panel and the map.
 CONNECTION = {"rconenabled", "rconport", "port", "queryport", "multihome"}
 TEXTS = {"sessionname": 100, "message": 500}
 COPY = ".before-controller"
 MAX_NUMBER = 1_000_000_000
+SAFE_NAME = re.compile(r"[A-Za-z0-9_]{1,80}(?:\[\d{1,3}\])?")
+NUMBER = re.compile(r"-?\d{1,10}(?:\.\d{1,9})?")
 
 
 class NotApplied(RuntimeError):
@@ -32,7 +34,39 @@ class Uncertain(RuntimeError):
     """The contents of the file are unknown; the map must not start."""
 
 
+def extra(name):
+    """FILE|SECTION|NAME of a setting outside the catalog, or None."""
+    file, bar, rest = name.partition("|")
+    section, second, key = rest.rpartition("|")
+    if not (bar and second and file in FILES and section.strip() and key.strip()) or len(name) > 300 or not name.isprintable():
+        return None
+    return {"file": file, "section": section, "name": key, "kind": "extra"}
+
+
+def value_kind(values):
+    """What an existing setting outside the catalog holds: bool, number or None (leave it to the file)."""
+    values = [value.strip().strip('"') for value in values]
+    if values and all(value.lower() in ("true", "false") for value in values):
+        return "bool"
+    return "float" if values and all(NUMBER.fullmatch(value) for value in values) else None
+
+
+def reference(row):
+    """(name for a change, kind) of a row on the Settings page; (None, kind) when it cannot be changed here."""
+    if (row["file"], row["section"].lower(), row["name"].lower()) in CATALOG:
+        return row["name"] if editable(row["name"]) else None, row["kind"]
+    cells = [cell for cell in row["cells"].values() if cell["source"] != "unset"]
+    kind = value_kind([cell["value"] or "" for cell in cells]) if all(cell["source"] == "file" for cell in cells) else None
+    name = f"{row['file']}|{row['section']}|{row['name']}"
+    return name if kind and editable(name) else None, kind
+
+
 def editable(name):
+    item = extra(name)
+    if item:
+        key = item["name"].lower()
+        misplaced = key in KNOWN_NAMES and (item["file"], item["section"].lower()) in SHOWN_SECTIONS
+        return not (misplaced or key in CONNECTION or key in REPEATED or SECRET.search(key))
     name = name.lower()
     if name not in KNOWN_NAMES or name in CONNECTION or SECRET.search(name):
         return False
@@ -40,6 +74,9 @@ def editable(name):
 
 
 def entry_of(name):
+    item = extra(name)
+    if item:
+        return item
     file, section = KNOWN_NAMES[name.lower()][0]
     return CATALOG[file, section, name.lower()]
 
@@ -50,10 +87,17 @@ def clean_value(name, value):
         raise ValueError("This setting cannot be changed here")
     entry = entry_of(name)
     if value is None:
+        if entry["kind"] == "extra":
+            raise ValueError("The default of this setting is unknown; remove the line in the file itself")
         return None
     if not isinstance(value, str):
         raise ValueError("Invalid value")
     value = value.strip()
+    if entry["kind"] == "extra":
+        kind = value_kind([value])
+        if not kind or kind == "float" and abs(float(value)) > MAX_NUMBER:
+            raise ValueError("Use True, False or a number")
+        return value.capitalize() if kind == "bool" else value
     if entry["kind"] == "bool":
         if value.lower() not in ("true", "false"):
             raise ValueError("Use True or False")
@@ -127,6 +171,19 @@ def edit(text, section, name, value):
     return "".join(lines), None, new
 
 
+def change(text, name, value):
+    """edit() for one setting. Outside the catalog only an existing line of the same kind is changed."""
+    entry = entry_of(name)
+    updated, old, new = edit(text, entry["section"], entry["name"], value)
+    if entry["kind"] == "extra":
+        if old is None:
+            raise Rejected("this setting is not in the file of this map; add it there first")
+        kind = value_kind([old.partition("=")[2]])
+        if kind != value_kind([value]):
+            raise Rejected("this setting uses " + {"bool": "True or False", "float": "a number"}.get(kind, "a value that can only be changed in the file"))
+    return updated, old, new
+
+
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -157,9 +214,8 @@ class SettingsEditor:
         text, encode = open_text(raw)
         rejected, previous = {}, {}
         for item in changes:
-            entry = entry_of(item["name"])
             try:
-                updated, old, _ = edit(text, entry["section"], entry["name"], item["value"])
+                updated, old, _ = change(text, item["name"], item["value"])
                 encode(updated)
             except UnicodeEncodeError:
                 rejected[item["id"]] = "the file cannot contain these characters"
@@ -189,10 +245,10 @@ class SettingsEditor:
         for alias in maps:
             sid, row = self.ctl.sid(alias), {"map": alias, "file": entry["file"], "before": None, "after": None, "when": None, "error": None}
             try:
-                if entry["name"].lower() in overrides.get(sid, {}):
+                if entry["kind"] != "extra" and entry["name"].lower() in overrides.get(sid, {}):
                     raise Rejected("this setting is in the start command, which overrides the file; change it under Startup in the panel")
                 text, encode = open_text(self.original(sid, entry["file"], self.present(sid)))
-                updated, row["before"], row["after"] = edit(text, entry["section"], entry["name"], value)
+                updated, row["before"], row["after"] = change(text, name, value)
                 encode(updated)
                 if updated == text:
                     row["error"] = "already has this value"
@@ -204,7 +260,7 @@ class SettingsEditor:
             except Exception as exc:
                 row["error"] = failure(exc)
             rows.append(row)
-        return {"name": entry["name"], "value": value, "maps": rows}
+        return {"name": name if entry["kind"] == "extra" else entry["name"], "value": value, "maps": rows}
 
     def queue(self, name, value, maps, source):
         """Record the change; maps that are offline are handled immediately in the background."""
@@ -215,7 +271,7 @@ class SettingsEditor:
         if not maps or any(alias not in allowed for alias in maps):
             raise ValueError("Select maps for which changing settings is turned on")
         for alias in maps:
-            if self.journal.add_change(self.ctl.sid(alias), entry_of(name)["name"], value) is None:
+            if self.journal.add_change(self.ctl.sid(alias), name if extra(name) else entry_of(name)["name"], value) is None:
                 raise ValueError("The change could not be recorded; see the console")
         self.ctl.emit("setting_queued", maps=list(maps), setting=entry_of(name)["name"], source=source)
         thread = threading.Thread(target=self.apply_offline, args=(list(maps),), name="ark-settings", daemon=True)
@@ -228,7 +284,8 @@ class SettingsEditor:
 
     def changes(self):
         names = {spec["id"]: alias for alias, spec in self.ctl.config["servers"].items()}
-        return [{**{key: item[key] for key in ("id", "name", "value", "previous", "status", "reason", "created", "finished")}, "map": names[item["server"]]}
+        return [{**{key: item[key] for key in ("id", "value", "previous", "status", "reason", "created", "finished")},
+                 "name": entry_of(item["name"])["name"], "ref": item["name"], "map": names[item["server"]]}
                 for item in self.journal.recent_changes() if item["server"] in names]
 
     # --- Applying ---
@@ -271,14 +328,14 @@ class SettingsEditor:
                     self.uncertain(alias, changes[0], "a change to the settings file is not confirmed", file)
                 reason = str(exc) if isinstance(exc, NotApplied) else failure(exc, writing=True)
                 self.ctl.say(f"{alias}: settings not changed: {reason}. The file is unchanged and the change stays waiting.")
-                self.ctl.emit("setting_failed", map=alias, setting=changes[0]["name"], reason=reason)
+                self.ctl.emit("setting_failed", map=alias, setting=entry_of(changes[0]["name"])["name"], reason=reason)
         with self.reader.lock:
             self.reader.cached = None
 
     def uncertain(self, alias, item, reason, file=USER):
         self.ctl.say(f"{alias}: NOT STARTED: {reason}. Check {FOLDER}/{file} under Files; the copy from before the change is {file}{COPY}. "
                      f"When the file is right, type settings accept {alias} and start the map.")
-        self.ctl.emit("setting_uncertain", map=alias, setting=item["name"], reason="contents of the settings file are not confirmed")
+        self.ctl.emit("setting_uncertain", map=alias, setting=entry_of(item["name"])["name"], reason="contents of the settings file are not confirmed")
         raise Uncertain(reason)
 
     def apply_file(self, alias, sid, file, changes):
@@ -295,8 +352,8 @@ class SettingsEditor:
         for item in changes:
             if item["id"] in rejected:
                 self.journal.finish_change(item["id"], "failed", reason=rejected[item["id"]])
-                self.ctl.say(f"{alias}: {item['name']} not changed: {rejected[item['id']]}.")
-                self.ctl.emit("setting_failed", map=alias, setting=item["name"], reason=rejected[item["id"]])
+                self.ctl.say(f"{alias}: {entry_of(item['name'])['name']} not changed: {rejected[item['id']]}.")
+                self.ctl.emit("setting_failed", map=alias, setting=entry_of(item["name"])["name"], reason=rejected[item["id"]])
         changes = [item for item in changes if item["id"] not in rejected]
         if not changes:
             return None
@@ -360,8 +417,8 @@ class SettingsEditor:
         for item in changes:
             self.journal.finish_change(item["id"], "applied", previous=previous.get(item["id"]))
             shown = "ARK's default" if item["value"] is None else item["value"]
-            self.ctl.say(f"{alias}: {item['name']} is now {shown}.")
-            self.ctl.emit("setting_applied", map=alias, setting=item["name"])
+            self.ctl.say(f"{alias}: {entry_of(item['name'])['name']} is now {shown}.")
+            self.ctl.emit("setting_applied", map=alias, setting=entry_of(item["name"])["name"])
 
     def accept(self, alias):
         """The operator checked the file after an uncertain write."""
@@ -374,10 +431,19 @@ class SettingsEditor:
 
     # --- Console ---
 
+    def find(self, name):
+        """A short name of an existing setting outside the catalog becomes its full reference."""
+        if editable(name) or name.lower() in KNOWN_NAMES or SECRET.search(name):
+            return name
+        found = [ref for row in self.reader.read()["rows"] if row["name"].lower() == name.lower() for ref in [reference(row)[0]] if ref]
+        if len(found) > 1:
+            raise ValueError("This name is in more than one section; use one of: " + ", ".join(found))
+        return found[0] if found else name
+
     def command(self, parts):
         """settings set|changes|cancel|accept; returns False for other options."""
         if parts[:1] == ["set"] and len(parts) >= 4:
-            target, name, value = parts[1], parts[2], " ".join(parts[3:])
+            target, name, value = parts[1], self.find(parts[2]), " ".join(parts[3:])
             maps = self.writable() if target == "all" else [target]
             plan = self.preview(name, None if value.lower() == "default" else value, maps)
             ready = [row["map"] for row in plan["maps"] if not row["error"]]

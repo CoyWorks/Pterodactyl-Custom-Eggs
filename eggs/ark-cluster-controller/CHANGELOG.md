@@ -4,7 +4,7 @@
 
 - Add **Restart** to the dashboard, for one map or for all running maps, with the same confirmation, player check and **Force** as Stop. Maps that are offline stay offline.
 - Add a **Settings** page and the `settings` command: compare the game settings of all maps, see what differs from ARK's defaults, and find settings that are doubled or in the wrong file. Off until you allow it per map. See [Game settings](docs/GAME_SETTINGS.md).
-- Change game settings from the Settings page or with `settings set`, for one or more maps, with a preview, a checked copy of the original and undo. Files are written only while a map is offline; for a running map the change waits for the next start by the controller. Needs `game_settings=write` per map and an extra permission.
+- Change game settings from the Settings page or with `settings set`, for one or more maps, with a preview, a checked copy of the original and undo. Files are written only while a map is offline; for a running map the change waits for the next start by the controller. Needs `game_settings=write` per map and an extra permission. Settings of mods and stats can be changed when they are already in the file.
 - Keep console messages that are written at the same moment on separate lines.
 
 ## 0.6.0 — Memory, history and cluster insight

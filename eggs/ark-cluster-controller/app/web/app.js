@@ -492,7 +492,7 @@ function drawChanges() {
       };
       li.append(b);
     } else if (c.status === "applied" && settings.writable.includes(c.map)) {
-      const row = settings.rows.find((r) => r.name === c.name && r.editable);
+      const row = settings.rows.find((r) => r.editable && r.ref === c.ref);
       if (row) {
         const b = node("button", "Undo");
         b.onclick = () => openEdit(row, [c.map], c.previous);
@@ -519,10 +519,12 @@ function openEdit(row, maps, value) {
   const isBool = row.kind === "bool";
   $("edit-bool").hidden = !isBool;
   $("edit-value").hidden = isBool;
-  $("edit-value").inputMode = row.kind === "text" ? "text" : "decimal";
+  $("edit-value").inputMode = row.kind === "text" || row.ref.includes("|") ? "text" : "decimal";
   const start = value !== undefined && value !== null ? value : known ? known.value : (row.default ?? "");
   if (isBool) $("edit-bool").value = String(start).toLowerCase() === "true" ? "True" : "False";
   else $("edit-value").value = start;
+  // Without a known default, removing the line is left to the file itself.
+  $("edit-default").parentElement.hidden = row.ref.includes("|");
   $("edit-default").checked = value === null;
   $("edit-default-text").textContent =
     "Use ARK's default" + (row.default === null ? "" : " (" + row.default + ")") + " and remove the line from the file";
@@ -565,7 +567,7 @@ $("edit-check").onclick = async () => {
   $("edit-check").disabled = true;
   box.append(node("p", "Reading the files…", "muted"));
   try {
-    const result = await post("/api/settings/preview", { name: editing.name, value, maps });
+    const result = await post("/api/settings/preview", { name: editing.ref, value, maps });
     box.replaceChildren();
     for (const row of result.maps) {
       const item = node("div", undefined, "planned");
@@ -667,7 +669,13 @@ function drawSettings() {
         const c = row.cells[map],
           cell = node(
             "td",
-            c.source === "hidden" ? "Set" : c.value === null ? "Not set" : c.value === "" ? "Empty" : c.value,
+            c.source === "hidden"
+              ? (c.value ?? "Set")
+              : c.value === null
+                ? "Not set"
+                : c.value === ""
+                  ? "Empty"
+                  : c.value,
             c.source,
           );
         cell.dataset.map = title(map);

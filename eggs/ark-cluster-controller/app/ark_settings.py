@@ -67,8 +67,9 @@ def parse(text):
 
 
 def protected(file, section, name, value):
-    """Hide passwords everywhere. In sections of mods show only on/off and ordinary numbers."""
-    return bool(SECRET.search(name)) or (file, section.lower()) not in SHOWN_SECTIONS and not PLAIN.fullmatch(value)
+    """Hide passwords everywhere. In other sections show only on/off, ordinary numbers and ARK's own lists."""
+    return bool(SECRET.search(name)) or ((file, section.lower()) not in SHOWN_SECTIONS and name.lower() not in REPEATED
+                                         and not PLAIN.fullmatch(value))
 
 
 def internal(file, section):
@@ -157,7 +158,7 @@ class MapSettings:
         if not values or values == [""] and (not entry or entry["kind"] != "text" or SECRET.search(name)):
             return {"value": entry["default"] if entry else None, "source": "default" if entry and entry["default"] is not None else "unset"}
         if HIDDEN in values:
-            return {"value": None, "source": "hidden"}
+            return {"value": f"{len(values)} line{'s' if len(values) > 1 else ''}" if name in REPEATED else None, "source": "hidden"}
         if len(values) > 1 and name in REPEATED:
             return {"value": f"{len(values)} lines", "source": "file", "compare": tuple(sorted(values))}
         if len(values) > 1 and len({canonical(value, entry and entry["kind"]) for value in values}) > 1:
@@ -214,7 +215,7 @@ def compare(maps):
                 cell["value"] = tidy(cell["value"], entry["kind"])
             cells[alias] = cell
         rows.append({"file": entry["file"], "section": entry["section"], "name": entry["name"], "category": entry["category"],
-                     "label": entry.get("label") or label(entry["name"]) + (f" ({entry['section']})" if entry["category"].startswith("Mods") else ""), "default": tidy(entry["default"], entry["kind"]), "cells": cells, "kind": entry["kind"],
+                     "label": entry.get("label") or label(entry["name"]) + (f" ({entry['section']})" if (entry["file"], entry["section"].lower()) not in SHOWN_SECTIONS else ""), "default": tidy(entry["default"], entry["kind"]), "cells": cells, "kind": entry["kind"],
                      "differs": len(seen) > 1, "changed": changed})
     order = list(dict.fromkeys(row["category"] for row in rows))
     return sorted(rows, key=lambda row: order.index(row["category"]))
