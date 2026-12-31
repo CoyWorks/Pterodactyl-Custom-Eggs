@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 
-SCHEMA = 5
+SCHEMA = 6
 KEEP_SECONDS = 90 * 86400
 KEEP_OPERATIONS = 5000
 KEEP_EVENTS = 20000
@@ -74,6 +74,12 @@ class Journal:
             self.db.executescript("""BEGIN;
                 CREATE TABLE backup_checks (uuid TEXT PRIMARY KEY, at REAL NOT NULL, ok INTEGER NOT NULL, facts TEXT NOT NULL);
                 PRAGMA user_version=5;
+                COMMIT;""")
+        if version < 6:
+            self.db.executescript("""BEGIN;
+                CREATE TABLE visits (player TEXT NOT NULL, server TEXT NOT NULL, name TEXT NOT NULL, first REAL NOT NULL, last REAL NOT NULL,
+                    seconds REAL NOT NULL, PRIMARY KEY (player, server));
+                PRAGMA user_version=6;
                 COMMIT;""")
 
     def fail(self, exc):
@@ -176,6 +182,27 @@ class Journal:
                 break
             found.append(started)
         return found
+
+    def visit(self, player, name, server, gap):
+        """Remember a player who is online now. True when this is the start of a visit to this map."""
+        with self.lock:
+            now = self.wall()
+            known = self.rows("SELECT last FROM visits WHERE player = ? AND server = ?", (player, server))
+            if not known:
+                self.execute("INSERT INTO visits (player, server, name, first, last, seconds) VALUES (?, ?, ?, ?, ?, 0)", (player, server, name, now, now))
+                return True
+            passed = now - known[0][0]
+            self.execute("UPDATE visits SET name = ?, last = ?, seconds = seconds + ? WHERE player = ? AND server = ?",
+                         (name, now, passed if 0 < passed <= gap else 0, player, server))
+            return passed > gap
+
+    def visits(self):
+        return [dict(zip(("player", "server", "name", "last", "seconds"), row)) for row in
+                self.rows("SELECT player, server, name, last, seconds FROM visits ORDER BY last DESC", ())]
+
+    def forget_visits(self, before):
+        """Remove old visits, or all of them with None."""
+        self.execute("DELETE FROM visits WHERE last < ?", (float("inf") if before is None else before,))
 
     def backup_checked(self, uuid, ok, facts):
         self.execute("INSERT OR REPLACE INTO backup_checks (uuid, at, ok, facts) VALUES (?, ?, ?, ?)", (uuid, self.wall(), int(ok), json.dumps(facts)))

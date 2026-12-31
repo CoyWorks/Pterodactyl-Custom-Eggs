@@ -16,6 +16,7 @@
       </div>
       <nav id="pages" class="actions">
         <button data-page="backups" class="quiet">Backups</button>
+        <button data-page="mods" class="quiet">Mods</button>
         <button data-page="players" class="quiet">Players</button>
         <button data-page="settings" class="quiet">Settings</button>
         <button data-page="history" class="quiet">History</button>
@@ -65,6 +66,23 @@
           </div>
           <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
         </section>
+      </section>
+      <section id="mods-panel" hidden>
+        <div class="sectionhead">
+          <h2>Mods</h2>
+          <div class="actions">
+            <button id="mods-refresh">Read again</button><button class="back">Back to dashboard</button>
+          </div>
+        </div>
+        <div id="mods-messages"></div>
+        <section class="activity"><div id="mods-rows"></div></section>
+        <label class="check"
+          ><input id="mods-watch" type="checkbox" /><span
+            >Tell me when a mod is updated on Steam and a running map still uses the old version (checked every 6
+            hours)</span
+          ></label
+        >
+        <p class="muted">Names and dates come from the Steam Workshop. Nothing is installed or changed here.</p>
       </section>
       <section id="backups-panel" hidden>
         <div class="sectionhead">
@@ -122,6 +140,24 @@
         <section class="activity">
           <h2>Maps</h2>
           <div id="player-maps"></div>
+        </section>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Survivors and visits</h2>
+            <button id="survivors-read">Where are the survivors?</button>
+          </div>
+          <div id="survivor-rows"></div>
+          <div id="seen-rows"></div>
+          <label class="check"
+            ><input id="players-track" type="checkbox" /><span
+              >Remember who played where, for 90 days. Turning this off deletes what was remembered.</span
+            ></label
+          >
+          <label class="check"
+            ><input id="players-hint" type="checkbox" /><span
+              >Tell a player in the game when they join a map without a survivor but have one on another map.</span
+            ></label
+          >
         </section>
         <p class="muted">
           Maps get only the IDs, and use the list only when "Only listed players" is on. A change works after the map

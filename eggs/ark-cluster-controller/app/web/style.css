@@ -550,3 +550,23 @@ select:focus-visible {
 #backups-off {
   margin-bottom: 20px;
 }
+.entry small.warning {
+  color: #f5c46b;
+}
+#survivor-rows h3,
+#seen-rows h3 {
+  margin: 20px 0 8px;
+}
+@media (max-width: 600px) {
+  header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
+  }
+  #pages {
+    gap: 6px;
+  }
+  #pages button {
+    padding: 8px 12px;
+  }
+}

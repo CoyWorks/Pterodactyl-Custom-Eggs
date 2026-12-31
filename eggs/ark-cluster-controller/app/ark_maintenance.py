@@ -17,7 +17,7 @@ DISRUPTIVE = ("stop", "restart")
 POWER_ACTIONS = ("start", *DISRUPTIVE)
 PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
                    "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10, "max_sample_age_seconds": 15,
-                   "warnings_seconds": [300, 60, 10], "manual_force_delay_seconds": 300}
+                   "warnings_seconds": [300, 60, 10], "manual_force_delay_seconds": 300, "track": False, "join_hint": False}
 
 
 def player_settings(config):
@@ -25,7 +25,7 @@ def player_settings(config):
     if not isinstance(raw, dict) or set(raw) - set(PLAYER_DEFAULTS):
         raise ValueError("Invalid players configuration")
     value = {**PLAYER_DEFAULTS, **raw}
-    for key in ("enabled", "force_after_deadline"):
+    for key in ("enabled", "force_after_deadline", "track", "join_hint"):
         if type(value[key]) is not bool:
             raise ValueError(f"players.{key} must be boolean")
     if value["policy"] not in ("defer", "skip"):
@@ -33,6 +33,8 @@ def player_settings(config):
     for key, low, high in (("max_defer_seconds", 0, 86400), ("timeout_seconds", 1, 30), ("probe_interval_seconds", 1, 60), ("max_sample_age_seconds", 1, 60), ("manual_force_delay_seconds", 1, 3600)):
         if type(value[key]) is not int or not low <= value[key] <= high:
             raise ValueError(f"Invalid players.{key}")
+    if value["track"] and not value["enabled"] or value["join_hint"] and not value["track"]:
+        raise ValueError("players.track needs players.enabled, and players.join_hint needs players.track")
     warnings = value["warnings_seconds"]
     if (not isinstance(warnings, list) or len(warnings) > 10 or
             any(type(n) is not int or not 1 <= n <= 3600 for n in warnings) or len(set(warnings)) != len(warnings)):

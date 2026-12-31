@@ -26,6 +26,16 @@ def parse(raw):
     return ids, sum(not ID.fullmatch(line) for line in lines)
 
 
+def parse_online(reply):
+    """[(ID, name)] of the recognized lines in an answer to ListPlayers."""
+    found = []
+    for line in reply.decode("utf-8", "replace").splitlines() if isinstance(reply, bytes) else ():
+        match = ONLINE.fullmatch(line)
+        if match:
+            found.append((match[2], " ".join("".join(char for char in match[1] if char.isprintable()).split())[:40]))
+    return found
+
+
 def clean(value, limit, label):
     text = " ".join(value.split()) if isinstance(value, str) else None
     if text is None or len(text) > limit or not text.isprintable():
