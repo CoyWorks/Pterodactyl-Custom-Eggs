@@ -26,6 +26,7 @@ from ark_inventory import discovery_enabled
 from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
 from ark_paths import locate
 from ark_save_verification import verification_settings
+from ark_recovery import restart_mode
 from ark_settings import SECRET
 from ark_settings_edit import SAFE_NAME, reference
 from ark_updates import update_check_enabled
@@ -212,6 +213,10 @@ def event_text(payload):
         "shutdown_failed": ("Shutdown incomplete", "error"),
         "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
         "map_discovered": ("New ARK server found in the panel; see Status", "info"),
+        "map_crashed": ("Map went down without being stopped", "error"),
+        "map_crash_restarted": ("Map crashed and was started again by the panel", "warning"),
+        "map_stopped_outside": ("Map was stopped outside this controller", "info"),
+        "map_restart_stopped": ("Map is not started automatically; it needs your attention", "error"),
         "map_missing": ("Map is no longer visible in the panel", "warning"),
         "map_found": ("Map is visible in the panel again", "success"),
         "cluster_problem": ("Problem between maps found; see Status", "error"),
@@ -246,7 +251,7 @@ HISTORY_TEXTS = {
     "health_state_changed": ("Map state changed", "info"),
     "health_alert_suppressed": ("Health alert closed: map stopped or disabled", "info"),
 }
-SOURCES = ("console", "web", "scheduler", "autostart", "shutdown")
+SOURCES = ("console", "web", "scheduler", "autostart", "recovery", "shutdown")
 HISTORY_PAGE = 50
 
 
@@ -261,7 +266,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -352,6 +357,7 @@ class WebConsole:
                                  "uptime": round(metrics["uptime"] / 60000) if metrics.get("uptime") is not None else None,
                                  "players": rec.get("players") if active else None,
                                  "players_at": rec.get("players_at") if active else None,
+                                 "note": self.recovery.note(alias) if self.recovery and fresh else None,
                                  "expected": rec.get("expected") if fresh and rec.get("alarm") else None,
                                  "state": rec.get("panel_state", "unknown") if fresh else "unknown",
                                  "health": rec.get("status", "unknown") if fresh else "unknown",
@@ -406,6 +412,7 @@ class WebConsole:
         health = config.get("health", {}).get("enabled", False)
         maps = [spec for spec in config["servers"].values() if spec.get("enabled", True)]
         verified = sum(verification_settings(spec)["enabled"] for spec in maps)
+        restarts = sum(restart_mode(spec) == "on" for spec in maps)
         scheduler = self.scheduler
         pending = dict(scheduler.pending) if scheduler else {}
 
@@ -433,6 +440,7 @@ class WebConsole:
                 row("Player check before stop", "Off: Stop is unavailable here", "warning"),
                 row("Health monitoring", "On", "success") if health else
                 row("Health monitoring", "Off: map buttons are unavailable here", "warning"),
+                row("Start again after a crash", f"{restarts} of {len(maps)} maps" if restarts else "Off", "success" if restarts else "info"),
                 row("Save file verification", f"{verified} of {len(maps)} maps", "success" if maps and verified == len(maps) else "info"),
                 row("Start maps with controller", "On" if config.get("autostart", True) else "Off"),
                 row("Operation journal", "Unavailable: see the console", "warning") if self.ctl.journal.failed else
@@ -725,13 +733,13 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None, editor=None):
+def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None, editor=None, recovery=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
-        web.scheduler, web.inventory, web.settings_reader, web.editor = scheduler, inventory, settings_reader, editor
+        web.scheduler, web.inventory, web.settings_reader, web.editor, web.recovery = scheduler, inventory, settings_reader, editor, recovery
         previous = ctl.event_sink
 
         def dispatch(event):

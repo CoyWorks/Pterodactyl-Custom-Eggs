@@ -25,6 +25,7 @@ from ark_integrations import BackupClient, DiscordNotifier, event_severity, back
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_paths import LayoutError, adopt, is_example, locate, restore
+from ark_recovery import CrashRecovery, restart_mode
 from ark_settings import SettingsReader, read_mode, startup_overrides
 from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
@@ -137,6 +138,12 @@ class ApiClient:
 
     def state(self, server_id, *, timeout=15):
         return self.resources(server_id, timeout=timeout)["current_state"]
+
+    def power_history(self, server_id, *, timeout=15):
+        """Recent (event, time) of power actions and reinstalls; needs the permission activity.read."""
+        query = urllib.parse.urlencode({"sort": "-timestamp", "per_page": 50, "filter[event]": "server:power.,reinstall"})
+        data = self.request(server_id, "activity?" + query, timeout=timeout, max_bytes=2 * 1024 * 1024)["data"]
+        return [(item["attributes"]["event"], datetime.datetime.fromisoformat(item["attributes"]["timestamp"]).timestamp()) for item in data]
 
     def power(self, server_id, signal):
         self.request(server_id, "power", {"signal": signal})
@@ -354,6 +361,8 @@ def validate_config(data):
         if not isinstance(command, str) or not command.strip() or "\n" in command or "\r" in command:
             raise ValueError(f"{name}: save_command must be a non-empty single-line game command")
         read_mode(spec)
+        if restart_mode(spec) == "on" and not (isinstance(data.get("health"), dict) and data["health"].get("enabled") is True):
+            raise ValueError(f"{name}: crash_restart needs health.enabled=true")
         verification = verification_settings(spec)
         if verification["enabled"] and verification["method"] == "bridge" and not backup_settings(data)["enabled"]:
             raise ValueError(f"{name}: bridge verification requires backup.enabled")
@@ -660,7 +669,7 @@ class Controller:
             return self.run(cmd, names, force_players=force_players, source=source)
 
     def run(self, cmd, names, *, force_players=False, source="console"):
-        """Source is a fixed audit label: console, web, scheduler, autostart or shutdown."""
+        """Source is a fixed audit label: console, web, scheduler, autostart, recovery or shutdown."""
         with self.lock:
             names, operation = list(names), None
             if cmd != "status" and self.update_pending():
@@ -671,8 +680,8 @@ class Controller:
                 ok = False
             elif cmd == "status":
                 ok = self._run(cmd, names)
-            elif source == "scheduler" and self.journal.failed:
-                self.say("Action blocked: scheduled actions need the operation journal.")
+            elif source in ("scheduler", "recovery") and self.journal.failed:
+                self.say("Action blocked: automatic actions need the operation journal.")
                 ok = False
             else:
                 ok, operation = self.recorded(cmd, names, force_players=force_players, source=source)
@@ -859,6 +868,7 @@ class HealthMonitor:
         self.records = {}
         self.lock = threading.Lock()
         self.poll_lock = threading.Lock()
+        self.after_poll = None  # set by crash recovery
         self.stop_event = threading.Event()
         self.thread = None
 
@@ -880,6 +890,8 @@ class HealthMonitor:
         while not self.stop_event.is_set():
             try:
                 self.poll_once()
+                if self.after_poll:
+                    self.after_poll()
             except Exception:
                 self.ctl.say("Health monitor cycle failed; retrying.")
             self.stop_event.wait(1)
@@ -1223,7 +1235,7 @@ class ConfigStore:
         seen = set()
         for option in options:
             key, sep, value = option.partition("=")
-            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port", "game_settings") or key in seen:
+            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port", "game_settings", "crash_restart") or key in seen:
                 raise ValueError("Invalid or duplicate map option")
             seen.add(key)
             if value == "-" and key.startswith(("query_", "rcon_")):
@@ -1416,7 +1428,7 @@ def import_map(ctl, store, inventory, sid, name):
     ctl.say(f"Next: map enable {name}, then setup to create its key file, fill in the RCON password under Files, and run check.")
 
 
-def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=None, editor=None):
+def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=None, editor=None, recovery=None):
     """A missing or damaged optional interface must never take the controller down."""
     try:
         from ark_web import start_web
@@ -1428,7 +1440,7 @@ def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=N
             ctl.say("Created secrets/webui.key with a random dashboard password. Read it under Files; the username is admin.")
     except OSError:
         pass  # start_web reports the unusable key
-    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings, editor)
+    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings, editor, recovery)
 
 
 def check_setup(ctl):
@@ -1503,6 +1515,7 @@ def serve(journal):
         ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
+        ctl.say("      recovery (maps that crashed and their automatic start)")
         ctl.say("      history (operations) | history events|problems [MAP]")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
@@ -1525,13 +1538,14 @@ def serve(journal):
     updates = UpdateChecker(ctl)
     inventory, settings = Inventory(ctl), SettingsReader(ctl)
     editor = SettingsEditor(ctl, settings)
+    recovery = CrashRecovery(ctl, monitor)
     notifier.start()
     monitor.start()
     scheduler.start()
     updates.start()
     if not is_example(config):
         inventory.start()
-    web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor)
+    web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery)
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1566,6 +1580,9 @@ def serve(journal):
             if parts[0] == "settings":
                 if not editor.command(parts[1:]):
                     settings.show(parts[1:])
+                continue
+            if parts == ["recovery"]:
+                recovery.show()
                 continue
             if parts[0] == "history":
                 show_history(ctl, parts[1:])

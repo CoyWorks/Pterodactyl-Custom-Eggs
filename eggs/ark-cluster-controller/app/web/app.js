@@ -19,7 +19,13 @@ function time(value) {
 function moment(value) {
   return new Date(value).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
-const sources = { console: "console", web: "dashboard", scheduler: "schedule", autostart: "autostart" };
+const sources = {
+  console: "console",
+  web: "dashboard",
+  scheduler: "schedule",
+  autostart: "autostart",
+  recovery: "crash recovery",
+};
 function eventText(e) {
   const targets = e.targets.length ? e.targets.map(title).join(", ") + " · " : "";
   return node("span", targets + e.message + (sources[e.source] ? " · by " + sources[e.source] : ""), e.level);
@@ -123,7 +129,8 @@ function render() {
                 : ""),
         ),
       );
-      if (m.expected && m.enabled)
+      if (m.note && m.enabled) card.append(node("div", m.note, "alarm"));
+      else if (m.expected && m.enabled)
         card.append(node("div", m.expected === "online" ? "Should be online" : "Needs attention", "alarm"));
       const facts = node("dl", "", "facts");
       for (const [label, value] of [

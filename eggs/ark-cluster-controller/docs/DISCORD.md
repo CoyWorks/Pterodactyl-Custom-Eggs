@@ -27,3 +27,5 @@ The existing destination event array remains supported. A destination can altern
 New events in 0.6.0: `operation_interrupted` when the controller was cut off during an action, and `web_denied` after repeated refused access to the dashboard. `map_discovered`, `map_missing` and `map_found`; `cluster_problem` and `cluster_recovered`. An existing filter must include them, for example with `web_denied`, `map_*` and `cluster_*`; `operation_*` covers the first.
 
 Since 0.7.0, changes to game settings send `setting_queued`, `setting_applied`, `setting_failed` and `setting_uncertain`. Use `setting_*` to receive them all. `setting_uncertain` means that a map was not started.
+
+Also since 0.7.0: `map_crashed`, `map_crash_restarted`, `map_stopped_outside` and `map_restart_stopped`. `map_*` covers them. The last one means that a map stays down until you act.

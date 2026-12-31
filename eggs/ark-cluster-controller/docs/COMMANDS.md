@@ -15,6 +15,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all | Run the complete stop workflow, then start all selected maps only if it succeeded. |
 | restart island | Save, stop and start one map. |
 | health [all/alias/group] | Show cached container health and optional ARK query readiness; see [Health Monitoring](HEALTH.md). |
+| recovery | Show per map whether it starts again after a crash, recent automatic starts and what is known about a map that is down; see [Crashes](HEALTH.md#crashes). |
 | players [all/alias/group] | Fresh RCON player presence; unknown is not empty. |
 | stop all force / restart all force | Override player check only; saves and mandatory backups remain enforced. |
 | restart all force in 5m / stop island force in 60s | Announce a one-off forced operation, wait, then use the existing safe workflow even if players remain online. |
