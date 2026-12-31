@@ -1,6 +1,6 @@
 # ARK SE health monitoring
 
-Monitoring is opt-in and read-only. It does not start, stop, restart, or save any map, even when the controller is in live mode.
+Monitoring is opt-in and read-only. It does not stop, restart, or save any map. The only exception is a start after a crash, which you turn on separately per map; see [Crashes](#crashes).
 
 ## Configure
 
@@ -57,9 +57,39 @@ Use health, health all, health island, or health GROUP. Cached status includes c
 | unknown | Resource request failed, or no current observation. |
 | stale | Cached observation older than configured stale limit. |
 
-Intent is in-process and only reflects explicit controller operations. It is not persisted across controller restarts, and power changes made directly in Pterodactyl are not attributed to the controller. An unexpected-offline status can therefore also reflect externally initiated maintenance. Polling is sequential and defers during controller operations, so sample freshness depends on map count and network timeouts. Configuration or power changes during a probe discard that observation.
+The status only uses power actions of this controller process. An unexpected-offline status can therefore also mean that somebody stopped the map in the panel; [Crashes](#crashes) explains how the controller finds out. Polling is sequential and defers during controller operations, so sample freshness depends on map count and network timeouts. Configuration or power changes during a probe discard that observation.
 
-Health events are emitted as structured HEALTH_EVENT JSON lines; transition events are informational, health_alert and health_recovered use the configured consecutive-sample thresholds. Planned offline/disabled transitions suppress a prior alarm. Discord integration is not yet implemented.
+Health events are emitted as structured HEALTH_EVENT JSON lines; transition events are informational, health_alert and health_recovered use the configured consecutive-sample thresholds. Planned offline/disabled transitions suppress a prior alarm. See [Discord](DISCORD.md) for sending them to a channel.
+
+## Crashes
+
+With health monitoring on, the controller looks for the cause when a map goes down that should be online. It waits three minutes first, because Pterodactyl itself starts most crashed servers again and because the panel records clicks with a delay.
+
+| What the controller finds | What it means |
+| --- | --- |
+| Map went down without being stopped | No stop, kill, restart or reinstall in the activity log of the panel: probably a crash |
+| Map crashed and was started again by the panel | The same, but the map is already back |
+| Map was stopped outside this controller | Somebody stopped it in the panel, or it went through a normal stop |
+| Cause unknown | The activity log could not be read |
+
+The API account needs **Activity > Read** (`activity.read`) on the map. That also shows it who did what on that server, including file names and console commands. The controller only asks for power actions and reinstalls, and uses only the kind of action and the time.
+
+### Start a crashed map again
+
+Off by default. Turn it on per map:
+
+```text
+map edit island crash_restart=on
+check
+```
+
+- Only a crash leads to a start. A map that was stopped on purpose, or whose cause is unknown, stays down. The log is read again directly before every start.
+- At most three starts in six hours: after 3 minutes, then with pauses of at least 10 and 30 minutes. After that you get `map_restart_stopped` and the map stays down until you start it. A start by you, from the dashboard, console or a schedule, begins a new count.
+- Nothing is started in read-only mode, during a countdown or prepared update, or when the operation journal is unavailable.
+- A new controller process does not continue an earlier recovery. It starts maps according to `autostart`.
+- `recovery` in the console shows the setting, recent starts and current state per map. The dashboard shows it on the card of the map.
+
+**Do not turn this on for a map that a schedule in Pterodactyl itself stops.** The panel does not record those stops. The controller usually sees the map stopping, but can miss a quick one between two observations and would then start it again. Use the schedules of the controller instead. Two other actions also look like a crash: closing the game with a console command such as `DoExit`, and a stop by an administrator when the panel is set to hide administrator activity.
 
 ## Compatibility and limitations
 

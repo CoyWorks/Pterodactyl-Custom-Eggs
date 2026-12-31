@@ -23,6 +23,7 @@ from ark_maintenance import count_players, player_settings
 from ark_inventory import cluster_findings, describe
 from ark_paths import KEY_GLOBS, LayoutError, adopt, is_example, locate, make_folders
 from ark_save_verification import timestamp_ns, verification_settings
+from ark_recovery import restart_mode
 from ark_settings import read_mode
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above app/
@@ -165,6 +166,8 @@ def check_map(ctl, name, spec, probe):
         needed = {"control.start", "control.stop"} | ({"file.read"} if by_panel else set())
         if read_mode(spec) != "off":
             needed |= {"file.read", "file.read-content"} | ({"file.create"} if read_mode(spec) == "write" else set())
+        if restart_mode(spec) == "on":
+            needed.add("activity.read")
         if "*" in granted:
             lines.append(("WARN", f"{name}: the API account is an administrator or owner; use a dedicated subuser instead"))
         elif needed - granted:

@@ -160,6 +160,18 @@ class Journal:
         return [self.record(row) for row in self.rows(
             "SELECT id, started, finished, source, action, maps, status FROM operations ORDER BY id DESC LIMIT ?", (limit,))]
 
+    def recovery_starts(self, name, since):
+        """Times of automatic starts after a crash, newest first, since an operator last acted on this map."""
+        found = []
+        for started, source, action, maps in self.rows(
+                "SELECT started, source, action, maps FROM operations WHERE started >= ? AND action != 'save' ORDER BY id DESC", (since,)):
+            if name not in json.loads(maps) or source == "autostart":
+                continue
+            if source != "recovery":
+                break
+            found.append(started)
+        return found
+
     def record(self, row):
         item = dict(zip(("id", "started", "finished", "source", "action", "maps", "status"), row))
         item["maps"] = json.loads(item["maps"])

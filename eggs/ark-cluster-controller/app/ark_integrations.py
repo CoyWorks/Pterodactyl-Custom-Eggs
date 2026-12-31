@@ -215,9 +215,9 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def event_severity(kind):
-    if kind.endswith(("_failed", "_timeout")) or kind in ("health_alert", "operation_interrupted", "cluster_problem", "setting_failed", "setting_uncertain"):
+    if kind.endswith(("_failed", "_timeout")) or kind in ("health_alert", "operation_interrupted", "cluster_problem", "setting_failed", "setting_uncertain", "map_crashed", "map_restart_stopped"):
         return "error"
-    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind in ("maintenance_countdown", "web_denied", "map_missing"):
+    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind in ("maintenance_countdown", "web_denied", "map_missing", "map_crash_restarted"):
         return "warning"
     return "info"
 

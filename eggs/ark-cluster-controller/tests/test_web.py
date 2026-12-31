@@ -221,7 +221,7 @@ class WebTests(unittest.TestCase):
                     "save_verification_": ("failed", "timeout")}
         ignored = {"health_state_changed", "health_alert_suppressed"}  # visible in map status
         kinds = {"operation_failed", "operation_completed"}
-        for name in ("ark_controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py"):
+        for name in ("ark_controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_recovery.py", "ark_settings_edit.py"):
             source = (paths.APP / name).read_text(encoding="utf-8")
             for kind, dynamic in re.findall(r'\bemit\(\s*"([a-z_]+)"(\s*\+)?', source):
                 kinds |= {kind + suffix for suffix in prefixes[kind]} if dynamic else {kind}

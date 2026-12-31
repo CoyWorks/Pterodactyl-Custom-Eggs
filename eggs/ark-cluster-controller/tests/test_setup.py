@@ -212,6 +212,14 @@ class CheckTests(SetupCase):
             {"map": "island", "available": False}, {"map": None, "available": True, "latest": None}, {"map": "x", "available": True, "latest": "a", "invalid_count": 2}]}))
         self.assertEqual([level for level, _ in ark_setup.check_backup(ctl)], ["OK", "FAIL", "WARN", "WARN"])
 
+    def test_crash_restart_needs_the_activity_log(self):
+        locate(self.root, "api.key").write_text("token")
+        servers = copy.deepcopy(CONFIG["servers"])
+        servers["island"]["crash_restart"] = "on"
+        self.assertFalse(self.check(servers=servers, health={"enabled": True}))
+        self.assertIn("[FAIL] island: missing permission(s): activity.read", self.text())
+        self.assertNotIn("[FAIL] ragnarok: missing", self.text())
+
     def test_missing_key_and_example(self):
         self.assertFalse(self.check())
         self.assertIn("api.key is missing or empty", self.text())
