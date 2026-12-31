@@ -5,7 +5,8 @@ import unittest
 import paths  # noqa: F401
 from ark_activity import Activity, title
 from ark_backups import WORLDS
-from ark_mods import Mods, fetch_details, mod_ids
+from ark_mods import Mods, fetch_details, mod_ids, startup_mods
+from ark_settings import exclusive_join, expand_startup
 from ark_web import event_text
 from test_controller import CONFIG, FakeApi, module
 
@@ -161,6 +162,29 @@ class ModTests(ActivityCase):
         del self.files["island"]
         view = self.mods.view()
         self.assertEqual((view["unread"], [row["id"] for row in view["rows"]]), (["island"], ["731604991"]))
+
+    def test_mods_in_a_startup_variable(self):
+        def variable(name, value, default=""):
+            return {"attributes": {"env_variable": name, "server_value": value, "default_value": default}}
+        item = {"invocation": "cd x && ./ShooterGameServer \"${SERVER_MAP}?SessionName=${SESSION_NAME}?ServerAdminPassword=${ARK_ADMIN_PASSWORD}"
+                              "?MaxPlayers={{MAX_PLAYERS}}?GameModIds=${MOD_ID}\" ${ARGS} & ARK_PID=$!; wait $ARK_PID",
+                "relationships": {"variables": {"attributes": None}}}
+        self.assertEqual(startup_mods(expand_startup(item)), ([], True))
+        item["relationships"]["variables"] = {"data": [variable("MOD_ID", "731604991, 859750100"), variable("SERVER_MAP", None, "Ragnarok"), variable("MAX_PLAYERS", "12"),
+                                                       variable("SESSION_NAME", "My ARK"), variable("ARK_ADMIN_PASSWORD", "hunter2"), variable("ARGS", "-crossplay -exclusivejoin")]}
+        command = expand_startup(item)
+        self.assertEqual(startup_mods(command), (["731604991", "859750100"], False))
+        self.assertIn('"Ragnarok?SessionName=${SESSION_NAME}?', command)
+        self.assertIn("?MaxPlayers=12?", command)
+        self.assertNotIn("hunter2", command + expand_startup(item, spaces=True))
+        self.assertTrue(exclusive_join(expand_startup(item, spaces=True)))
+        item["relationships"]["variables"] = {"data": [variable("MOD_ID", "")]}
+        self.assertEqual(startup_mods(expand_startup(item)), ([], False))
+        servers = self.api.servers
+        self.api.servers = lambda: [{**row, "mods_hidden": True} for row in servers()]
+        view = self.mods.view()
+        self.assertEqual((view["hidden"], view["unread"], view["rows"]), (["island", "ragnarok"], [], []))
+        self.mods.show()
 
     def test_update_is_told_once_and_only_for_running_maps(self):
         self.ctl.config["mod_check"] = True

@@ -7,6 +7,7 @@
 - See on which maps a player has a survivor. Optionally remember who played where for 90 days, and tell a player in the game when they join a map without a survivor but have one elsewhere. Off by default. See [Players](docs/PLAYERS.md#survivors-and-visits).
 - A public join page with the maps, their state and a Join button, on its own port and separate from the dashboard. Off by default. See [Join page](docs/JOIN_PAGE.md).
 - A map that somebody starts in the panel is now simply shown as running, instead of "Running, but not as expected".
+- Mods and settings that are given through a variable under Startup are now recognized, also when the start command uses `${NAME}`. This needs Startup > Read on the map.
 
 ## 0.7.0
 
