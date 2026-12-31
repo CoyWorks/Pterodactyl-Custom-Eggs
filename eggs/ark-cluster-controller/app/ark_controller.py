@@ -1497,6 +1497,15 @@ def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=N
     return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
 
 
+def optional_join(ctl, monitor):
+    try:
+        from ark_join import start_join
+    except (ImportError, SyntaxError, OSError, ValueError):
+        ctl.say("Join page unavailable: app/ark_join.py is missing or damaged. Controller continues.")
+        return None
+    return start_join(ctl, monitor, ROOT)
+
+
 def check_setup(ctl):
     try:
         from ark_web import load_settings
@@ -1610,6 +1619,7 @@ def serve(journal):
     mods.start()
     if web:
         web.store, web.activity, web.mods = store, activity, mods
+    join = optional_join(ctl, monitor)
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1669,6 +1679,8 @@ def serve(journal):
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
                     web.close()
+                if join:
+                    join.close()
                 scheduler.close()
                 monitor.close()
                 if updating:
@@ -1775,6 +1787,8 @@ def serve(journal):
     inventory.close()
     if web:
         web.close()
+    if join:
+        join.close()
     scheduler.close()
     monitor.close()
     notifier.close()

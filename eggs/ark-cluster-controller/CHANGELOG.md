@@ -5,6 +5,7 @@
 - Backups with Pterodactyl itself, without a service on the node: a Backups page to make, check, lock and restore world backups per map, and an optional rule that cleans up old ones. Every backup is read back. A restore first makes a safety backup and never starts the map. Off by default. See [Backups](docs/PANEL_BACKUPS.md).
 - A Mods page: which mods each map uses, where that differs, and which were updated on Steam after a map started. Optional notice of updates. See [Mods](docs/MODS.md).
 - See on which maps a player has a survivor. Optionally remember who played where for 90 days, and tell a player in the game when they join a map without a survivor but have one elsewhere. Off by default. See [Players](docs/PLAYERS.md#survivors-and-visits).
+- A public join page with the maps, their state and a Join button, on its own port and separate from the dashboard. Off by default. See [Join page](docs/JOIN_PAGE.md).
 
 ## 0.7.0
 

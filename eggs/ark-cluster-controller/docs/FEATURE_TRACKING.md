@@ -52,7 +52,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#29](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/29) | Delayed forced stop/restart with in-game warnings | Partial | Countdown with warnings and cancellation, also in the dashboard |
 | [#76](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/76) | Player activity dashboard | Done after 0.7.0 | Survivors per map; optional visits and play time, no charts |
 | [#111](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/111) | Hint when a player joins another map than last time | Done after 0.7.0 | Private message, based on the save files |
-| [#112](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/112) | Public join page for the cluster | Missing | Idea for 0.9 |
+| [#112](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/112) | Public join page for the cluster | Done after 0.7.0 | Separate read-only page; joining with a real client still to be checked |
 | [#116](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/116) | One player list for all maps | Done after 0.6.0 | Written to the exclusive join list of every map |
 | [#78](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/78) | Scheduled operating modes | Partial | Weekly schedules exist |
 | [#79](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/79) | Role-based access | Missing | One administrator |
