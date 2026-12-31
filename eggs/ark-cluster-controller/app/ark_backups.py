@@ -35,7 +35,7 @@ def world_folder(spec):
 
 def ignored_files(folder):
     """Everything except the files directly in the world folder, without ARK's own dated copies."""
-    return "\n".join(("*", f"!/{folder}/*", f"/{folder}/*/*", "*_*.*.*_*.*.*.ark", "*.tmp", "*.bak"))
+    return "\n".join(("*", f"!/{folder}/*", f"/{folder}/*/*", "*_*.*.*_*.*.*.ark", "*.tmp", "*.bak", "*.tribebak", "*.profilebak"))
 
 
 def when(text):
