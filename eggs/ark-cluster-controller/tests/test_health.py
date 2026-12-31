@@ -53,6 +53,26 @@ class HealthTests(unittest.TestCase):
     def kinds(self):
         return [event["kind"] for event in self.events]
 
+    def test_a_map_started_by_somebody_else_is_expected_online(self):
+        sid = self.spec["id"]
+        self.api.states[sid] = "running"
+        self.poll()
+        self.ctl.record_intent("island", "offline")
+        revisions = self.ctl.map_intent_versions(["island"])
+        self.assertEqual(self.poll(100), "degraded")  # never went down: the stop is stuck
+        self.api.states[sid] = "offline"
+        self.assertEqual(self.poll(100), "offline")
+        said = []
+        self.ctl.event_sink = said.append
+        self.api.states[sid] = "running"
+        self.poll(100)
+        self.assertEqual(self.poll(1), "ready")
+        self.assertEqual([event["kind"] for event in said], ["map_started_outside"])
+        self.assertEqual(self.ctl.journal.desired()[sid], "online")
+        self.assertEqual(self.ctl.map_intent_versions(["island"]), revisions)
+        self.api.states[sid] = "offline"
+        self.assertEqual(self.poll(100), "unexpected-offline")
+
     def test_player_count_is_limited_and_never_blocks_health(self):
         calls = []
         def players(name, spec, *, timeout):

@@ -481,6 +481,17 @@ class Controller:
         elif self.journal.desired().get(sid) != "offline":  # stopped on purpose earlier: keep that
             self.journal.remember(sid, "resume")
 
+    def adopt_start(self, name):
+        """Somebody else started a map that was stopped on purpose: from now on it should be online.
+
+        The revision stays the same, so maintenance that already waits is not cancelled by this.
+        """
+        sid = self.sid(name)
+        with self.intent_lock:
+            self.intent_version += 1
+            self.intents[sid] = ("online", self.clock())
+        self.journal.remember(sid, "online")
+
     def signal(self, name, signal):
         operation = self.operation[0] if self.operation else None
         self.journal.signal(operation, name, signal, "sending")
@@ -989,15 +1000,29 @@ class HealthMonitor:
                 current_version, _ = self.ctl.intent_snapshot()
                 if self.ctl.config != config or current_version != intent_version:
                     return
-                with self.lock:
-                    events = self.record(name, spec, settings, before, intent, sample)
+                adopted = self.started_elsewhere(spec, before, intent, sample)
+                if adopted:
+                    self.ctl.adopt_start(name)  # the next poll judges the map again
+                else:
+                    with self.lock:
+                        events = self.record(name, spec, settings, before, intent, sample)
             finally:
                 self.ctl.lock.release()
+            if adopted:
+                self.ctl.say(f"{name}: started outside this controller; it is now expected to stay online.")
+                self.ctl.emit("map_started_outside", map=name)
+                return
             for payload in events:
                 try:
                     self.event(payload)
                 except Exception:
                     self.ctl.say("Health event delivery failed.")
+
+    @staticmethod
+    def started_elsewhere(spec, before, intent, sample):
+        """True when the map was really offline after our stop. Without that, the stop itself may be stuck."""
+        return (spec.get("enabled", True) and bool(intent) and intent[0] == "offline" and before.get("intent") == intent
+                and before.get("last_known_panel_state") == "offline" and sample["panel_state"] in ("starting", "running"))
 
     def count(self, name, spec, before, out):
         """Player count for display only. Every stop still asks the game again."""

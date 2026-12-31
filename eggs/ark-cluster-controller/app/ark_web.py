@@ -233,6 +233,7 @@ def event_text(payload):
         "map_crashed": ("Map went down without being stopped", "error"),
         "map_crash_restarted": ("Map crashed and was started again by the panel", "warning"),
         "map_stopped_outside": ("Map was stopped outside this controller", "info"),
+        "map_started_outside": ("Map was started outside this controller", "info"),
         "map_restart_stopped": ("Map is not started automatically; it needs your attention", "error"),
         "map_missing": ("Map is no longer visible in the panel", "warning"),
         "map_found": ("Map is visible in the panel again", "success"),
