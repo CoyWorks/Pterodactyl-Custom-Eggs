@@ -5,6 +5,7 @@ import pathlib
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 
 import paths
 from test_controller import CONFIG, FakeApi, module
@@ -127,6 +128,33 @@ class DelayedForceTests(unittest.TestCase):
         failed_warning = next(e for e in events if e["kind"] == "maintenance_warning" and not e["broadcast_ok"])
         self.assertEqual(failed_warning["maintenance_id"], failures[0]["maintenance_id"])
         self.assertEqual(self.api.events, [])
+
+    def test_countdown_for_the_dashboard(self):
+        sources = []
+        self.ctl.event_sink = lambda event: sources.append((event["kind"], event.get("source")))
+        self.assertIsNone(self.scheduler.countdown())
+        self.assertTrue(self.scheduler.queue_manual("restart", "all", 20, names=["ragnarok"], source="web"))
+        left = self.scheduler.countdown()
+        self.assertEqual(left, {"action": "restart", "maps": ["ragnarok"], "seconds": 20})
+        self.advance(10)
+        self.assertEqual(self.scheduler.countdown()["seconds"], 10)
+        self.advance(5)
+        self.advance(5)
+        self.assertEqual([e[1] for e in self.api.events], ["89abcdef"] * 3)  # only the given map
+        self.assertIn(("operation_completed", "web"), sources)
+        self.assertIsNone(self.scheduler.countdown())
+
+    def test_cancel_tells_the_players_and_can_be_too_late(self):
+        self.assertFalse(self.scheduler.cancel_manual())
+        self.scheduler.queue_manual("stop", "island", 20)
+        self.assertTrue(self.scheduler.cancel_manual())
+        self.assertEqual(self.api.warnings[-1], ("island", "The announced maintenance is cancelled."))
+        self.advance(30)
+        self.assertEqual(self.api.events, [])
+        self.scheduler.queue_manual("stop", "island", 20)
+        self.ctl.lock = SimpleNamespace(acquire=lambda **_: False)
+        with self.assertRaisesRegex(ValueError, "Too late"):
+            self.scheduler.cancel_manual()
 
     def test_cancel_and_conflicting_operations(self):
         self.scheduler.queue_manual("stop", "island", 20)

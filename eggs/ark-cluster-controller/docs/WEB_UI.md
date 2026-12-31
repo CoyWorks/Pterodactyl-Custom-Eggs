@@ -71,7 +71,17 @@ server {
 
 Stop and Restart require a one-use challenge valid for 60 seconds and a typed confirmation: `STOP` or `RESTART` for one map, `STOP ALL` or `RESTART ALL` for all. The dialog names the selected maps.
 
-**Force** in the same dialog skips only the player check. Use it when nobody is really playing but the game still lists a player, or when the player count is unknown. Players who are online are disconnected without a warning; send a message first if needed. Saving is still required: if a save fails, nothing is stopped. The history shows it as a forced stop.
+Under **When** you choose what happens with players:
+
+| Choice | Result |
+| --- | --- |
+| Now, only if nobody is online | Refused when a player is online or the count is unknown |
+| Warn players, then after 1 to 60 min | A message in the game now and again shortly before (by default 5 minutes, 1 minute and 10 seconds). Then it continues, also when players are still online |
+| Now, also with players online (Force) | Skips only the player check |
+
+During a countdown the page shows the remaining time with **Cancel countdown**; other actions are blocked. After cancelling, players are told that the maintenance is cancelled. Maps that are offline are skipped. If a warning cannot be delivered or a map changes in the meantime, nothing is stopped. A countdown is not remembered: when the controller stops, it is gone. It is the same countdown as `restart all force in 5m` in the console; see [Maintenance](MAINTENANCE.md#announced-forced-manual-maintenance).
+
+**Force** skips only the player check. Use it when nobody is really playing but the game still lists a player, or when the player count is unknown. Players who are online are disconnected without a warning; send a message first if needed. Saving is still required: if a save fails, nothing is stopped. The history shows it as a forced stop.
 
  A successful operation can mean that an asynchronous power command was accepted; the map status is independently monitored. The normal Pterodactyl console and scheduler remain available.
 

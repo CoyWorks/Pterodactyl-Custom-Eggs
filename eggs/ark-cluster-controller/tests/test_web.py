@@ -278,6 +278,38 @@ class WebTests(unittest.TestCase):
         row = self.web.snapshot()["maps"][0]
         self.assertEqual([row[x] for x in ("state", "players", "cpu", "uptime")], ["unknown", None, None, None])
 
+    def test_stop_after_a_countdown(self):
+        queued, running = [], []
+        self.web.scheduler = SimpleNamespace(
+            pending={}, failed=False, countdown=lambda: running[0] if running else None, cancel_manual=lambda: bool(running and running.pop()),
+            queue_manual=lambda *args, **options: queued.append((args, options)) or True)
+        for options in ({"delay": 7}, {"delay": -60}, {"delay": True}, {"delay": "300"}):
+            c = self.web.prepare("stop", "all")
+            with self.subTest(options), self.assertRaises(ValueError):
+                self.web.submit("stop", "all", c["token"], c["phrase"], **options)
+        with self.assertRaises(ValueError):
+            self.web.submit("start", "all", delay=300)
+        with self.assertRaises(ValueError):
+            self.web.submit("stop", "all", delay=300)  # still needs the confirmation
+        c = self.web.prepare("stop", "all")
+        self.web.submit("stop", "all", c["token"], c["phrase"], delay=300)
+        self.wait()
+        self.assertEqual(queued, [(("stop", "all", 300), {"names": ["island"], "source": "web"})])  # fjordur is offline
+        self.assertEqual(self.calls, [])
+
+        def refuse(*_, **__):
+            raise ValueError("Scheduled maintenance is pending")
+        self.web.scheduler.queue_manual = refuse
+        c = self.web.prepare("restart", "island")
+        self.web.submit("restart", "island", c["token"], c["phrase"], delay=60)
+        self.wait()
+        self.assertIn("Countdown not started: Scheduled maintenance is pending", self.web.snapshot()["events"][-1]["message"])
+        with self.assertRaises(ValueError):
+            self.web.cancel_countdown()
+        running.append({"action": "stop", "maps": ["island"], "seconds": 9})
+        self.assertEqual(self.web.snapshot()["countdown"]["seconds"], 9)
+        self.assertEqual(self.web.cancel_countdown(), {"accepted": True})
+
     def test_reason_operation_and_next_schedule(self):
         self.assertIsNone(self.web.snapshot()["blocked"])
         self.ctl.active = {"action": "stop", "maps": ["island"], "source": "scheduler", "started": 0}
@@ -285,7 +317,7 @@ class WebTests(unittest.TestCase):
         self.ctl.config["servers"] = self.ctl.servers
         self.ctl.config["scheduler"] = {"enabled": True, "schedules": [
             {"name": "nightly", "action": "restart", "target": "island", "time": "05:00", "timezone": "UTC", "days": [1, 2, 3, 4, 5, 6, 7]}]}
-        self.web.scheduler = SimpleNamespace(pending={}, failed=False)
+        self.web.scheduler = SimpleNamespace(pending={}, failed=False, countdown=lambda: None)
         state = self.web.snapshot()
         self.assertEqual((state["next"]["action"], state["next"]["at"][-14:]), ("restart", "05:00:00+00:00"))
         self.web.scheduler.pending["x"] = {"schedule": {"action": "stop", "target": "all"}}
@@ -313,7 +345,7 @@ class WebTests(unittest.TestCase):
         reader = SimpleNamespace(read=lambda *, refresh: result)
         inventory = SimpleNamespace(view=lambda: {"at": None, "failing": False, "rows": [], "findings": [], "memory": {}})
         web = start_web(self.ctl, SimpleNamespace(lock=threading.Lock(), records={}), root / "guard", root,
-                        SimpleNamespace(pending={}, failed=False), inventory, reader,
+                        SimpleNamespace(pending={}, failed=False, countdown=lambda: None), inventory, reader,
                         SimpleNamespace(changes=lambda: [], writable=lambda: ["island"]))
         self.assertIsNotNone(web, self.said)
         self.addCleanup(web.close)
@@ -328,6 +360,16 @@ class WebTests(unittest.TestCase):
             connection.close()
         self.assertEqual(json.loads(pages["/api/settings"])["maps"], ["island"])
         self.assertEqual(json.loads(pages["/api/settings"])["writable"], ["island"])
+        web.scheduler.countdown = lambda: {"action": "stop", "maps": ["island"], "seconds": 9}
+        cancelled = []
+        web.scheduler.cancel_manual = lambda: cancelled.append(1) or True
+        origin = {"Host": f"127.0.0.1:{port}", "Authorization": login, "Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
+        for body, token, status in (("{}", "wrong", 403), ('{"id": 1}', web.csrf, 404), ("{}", web.csrf, 200)):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            connection.request("POST", "/api/countdown/cancel", body=body, headers={**origin, "X-CSRF-Token": token})
+            self.assertEqual(connection.getresponse().status, status)
+            connection.close()
+        self.assertEqual(cancelled, [1])
         self.assertNotIn("failed internally", "\n".join(self.said))
 
     def test_default_disabled(self):

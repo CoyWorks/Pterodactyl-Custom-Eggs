@@ -27,7 +27,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#61](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/61) | Shared configuration profiles | Missing | Includes #57 |
 | [#56](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/56) | Crash detection and recovery | Done after 0.6.0 | Crash or deliberate stop from the activity log; limited automatic start per map |
 | [#62](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/62) | Transfer safety checks | Missing | Documentation only |
-| [#55](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/55) | Graceful map operations | Partial | Save before stop, locks, retries and failure events exist; includes #60 |
+| [#55](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/55) | Graceful map operations | Partial | Save before stop, locks, retries, failure events and a countdown in the dashboard; includes #60 |
 
 ## 0.8
 
@@ -49,7 +49,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#73](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/73) | Cluster-wide mod policies | Missing |  |
 | [#74](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/74) | Game server update management | Missing |  |
 | [#3](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/3) | Player-aware maintenance and safe shutdown policies | Partial | Player checks, deferral and warnings exist |
-| [#29](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/29) | Delayed forced stop/restart with in-game warnings | Partial | Countdown with warnings and cancellation exists |
+| [#29](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/29) | Delayed forced stop/restart with in-game warnings | Partial | Countdown with warnings and cancellation, also in the dashboard |
 | [#76](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/76) | Player activity dashboard | Missing | Current count only |
 | [#111](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/111) | Hint when a player joins another map than last time | Missing | Idea for 0.9 |
 | [#112](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/112) | Public join page for the cluster | Missing | Idea for 0.9 |

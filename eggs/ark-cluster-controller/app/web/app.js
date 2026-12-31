@@ -80,7 +80,20 @@ function render() {
         (state.next.at ? " · " + moment(state.next.at) : " · waiting")
       : "";
   const notices = [];
-  if (connected && state && state.blocked) notices.push(state.blocked);
+  const countdown = connected && state ? state.countdown : null;
+  $("countdown").hidden = !countdown;
+  if (countdown) {
+    const left = countdown.seconds;
+    $("countdown-text").textContent =
+      (countdown.action === "stop" ? "Stop" : "Restart") +
+      " of " +
+      countdown.maps.map(title).join(", ") +
+      (left > 0
+        ? " in " + (left >= 60 ? Math.floor(left / 60) + " min " + (left % 60) + " s" : left + " s")
+        : " is starting");
+    $("countdown-cancel").disabled = sending || left === 0;
+  }
+  if (connected && state && state.blocked && !countdown) notices.push(state.blocked);
   if (connected && state && state.maps.length) {
     if (!state.health_enabled)
       notices.push(
@@ -256,8 +269,8 @@ async function act(action, target) {
       $("stop-players").textContent = online.length
         ? "Players at the last count: " + online.map((m) => title(m.alias) + " " + m.players).join(", ")
         : "";
-      $("force").checked = false;
-      forceLabel();
+      $("when").value = "now";
+      whenLabel();
       $("expected").textContent = challenge.phrase;
       $("phrase").value = "";
       $("stop-confirm").disabled = true;
@@ -279,10 +292,33 @@ document.addEventListener("click", (e) => {
   if (b && !b.disabled) act(b.dataset.action, b.dataset.target);
 });
 const typed = () => $("phrase").value.trim().toUpperCase();
-const forceLabel = () =>
-  ($("stop-confirm").textContent =
-    ($("force").checked ? "Force " : "Confirm ") + (challenge ? challenge.action : "stop"));
-$("force").onchange = forceLabel;
+function whenLabel() {
+  const when = $("when").value,
+    action = challenge ? challenge.action : "stop";
+  $("stop-confirm").textContent =
+    when === "now" ? "Confirm " + action : when === "force" ? "Force " + action : "Start countdown";
+  $("when-note").textContent =
+    when === "now"
+      ? "Refused when a player is online or the number of players is unknown."
+      : when === "force"
+        ? "Players who are online are disconnected without a warning."
+        : "Players see a message in the game now and again shortly before. After that it continues, also when players are still online. You can cancel until then. Maps that are offline are skipped.";
+}
+$("when").onchange = whenLabel;
+$("countdown-cancel").onclick = async () => {
+  if (sending) return;
+  sending = true;
+  render();
+  try {
+    await post("/api/countdown/cancel", {});
+    state.countdown = null;
+  } catch (e) {
+    window.alert(e.message);
+  } finally {
+    sending = false;
+    render();
+  }
+};
 $("phrase").addEventListener("input", () => {
   $("stop-confirm").disabled = !challenge || typed() !== challenge.phrase;
 });
@@ -297,13 +333,20 @@ $("confirm").addEventListener("close", () => {
 $("stop-confirm").onclick = async () => {
   if (!challenge || sending || typed() !== challenge.phrase) return;
   const c = challenge;
-  const force = $("force").checked;
+  const when = $("when").value,
+    options = when === "now" ? {} : when === "force" ? { force: true } : { delay: Number(when) };
   challenge = null;
   $("confirm").close();
   sending = true;
   render();
   try {
-    await post("/api/action", { action: c.action, target: c.target, token: c.token, confirmation: c.phrase, force });
+    await post("/api/action", {
+      action: c.action,
+      target: c.target,
+      token: c.token,
+      confirmation: c.phrase,
+      ...options,
+    });
     state.busy = true;
   } catch (e) {
     window.alert(e.message);

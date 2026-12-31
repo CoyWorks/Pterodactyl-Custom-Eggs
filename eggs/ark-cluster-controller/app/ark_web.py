@@ -223,10 +223,10 @@ def event_text(payload):
         "cluster_recovered": ("Problem between maps solved", "success"),
         "web_denied": ("Dashboard access refused", "warning"),
         "restart_failed": ("Restart unfinished; maps may still be offline", "error"),
-        "maintenance_countdown": ("Forced maintenance countdown started", "warning"),
-        "maintenance_cancelled": ("Forced maintenance cancelled", "warning"),
-        "maintenance_failed": ("Forced maintenance failed or refused", "error"),
-        "maintenance_completed": ("Forced maintenance completed", "success"),
+        "maintenance_countdown": ("Countdown started; players are warned", "warning"),
+        "maintenance_cancelled": ("Countdown cancelled", "warning"),
+        "maintenance_failed": ("Action after a countdown failed or was refused", "error"),
+        "maintenance_completed": ("Action after a countdown completed", "success"),
         "announcement_sent": ("Message to players accepted", "success"),
         "announcement_failed": ("Message to players not confirmed", "error"),
         "update_available": ("A newer controller version is available", "info"),
@@ -253,6 +253,7 @@ HISTORY_TEXTS = {
 }
 SOURCES = ("console", "web", "scheduler", "autostart", "recovery", "shutdown")
 HISTORY_PAGE = 50
+DELAYS = (60, 300, 600, 900, 1800, 3600)  # seconds of warning offered in the stop dialog
 
 
 class WebConsole:
@@ -373,7 +374,7 @@ class WebConsole:
         with self.lock:
             busy = not available or bool(self.job and self.job["state"] == "running")
             return {"maps": list(self.cached_maps), **self.cached_flags, "live": bool(live), "busy": busy or self.closing,
-                    "active": active, "blocked": self.blocked(), "next": self.upcoming(),
+                    "active": active, "blocked": self.blocked(), "countdown": self.scheduler.countdown() if self.scheduler else None, "next": self.upcoming(),
                     "job": dict(self.job) if self.job else None, "events": list(self.events),
                     "version": "v" + CONTROLLER_VERSION, "update": self.ctl.update_available, "csrf": self.csrf}
 
@@ -384,7 +385,7 @@ class WebConsole:
         if self.ctl.update_pending():
             return "A controller update is prepared. Type update cancel in the console to undo this."
         if self.ctl.manual_maintenance_pending:
-            return "A forced maintenance countdown is running. Type maintenance cancel in the console to stop it."
+            return "A countdown is running; other actions are blocked until it ends or is cancelled."
         return None
 
     def upcoming(self):
@@ -422,7 +423,7 @@ class WebConsole:
         if self.ctl.update_pending():
             work = row("Maintenance", "Controller update prepared; actions blocked", "warning")
         elif self.ctl.manual_maintenance_pending:
-            work = row("Maintenance", "Forced maintenance countdown running", "warning")
+            work = row("Maintenance", "Countdown running", "warning")
         elif pending:
             work = row("Maintenance", "Scheduled maintenance waiting", "warning")
         else:
@@ -548,8 +549,9 @@ class WebConsole:
         finally:
             self.ctl.lock.release()
 
-    def submit(self, action, target, token=None, confirmation=None, *, message=None, force=False):
-        if type(force) is not bool or force and action not in CONFIRMED:
+    def submit(self, action, target, token=None, confirmation=None, *, message=None, force=False, delay=0):
+        """delay: warn players in the game first and act after this many seconds, even if they stay."""
+        if type(force) is not bool or type(delay) is not int or delay not in (0, *DELAYS) or (force or delay) and action not in CONFIRMED:
             raise ValueError("Invalid request")
         if action not in ("start", "save", *CONFIRMED) and not (action == "broadcast" and message is not None):
             raise ValueError("Unsupported action")
@@ -574,10 +576,10 @@ class WebConsole:
             ident = self.job["id"]
         finally:
             self.ctl.lock.release()
-        threading.Thread(target=self.execute, args=(ident, action, target, roster, message, force), daemon=True).start()
+        threading.Thread(target=self.execute, args=(ident, action, target, roster, message, force, delay), daemon=True).start()
         return {"accepted": True, "id": ident}
 
-    def execute(self, ident, action, target, roster, message=None, force=False):
+    def execute(self, ident, action, target, roster, message=None, force=False, delay=0):
         ok = False
         acquired = self.ctl.lock.acquire(blocking=False)
         try:
@@ -592,13 +594,13 @@ class WebConsole:
                 self.note("Action refused: configuration changed", "warning")
                 return
             names = [name for name, _ in roster]
-            label = f"forced {action}" if force else action
-            self.note(f"{label.capitalize()} requested", "warning" if force else "info", names)
+            label = f"{action} after a countdown" if delay else f"forced {action}" if force else action
+            self.note(f"{label.capitalize()} requested", "warning" if force or delay else "info", names)
             self.ctl.say(f"Web console: {label} requested for {', '.join(names)}")
             if action == "broadcast":
                 ok = self.ctl.announce(names, message, source="web")
                 return
-            if action == "restart" or action == "save" and target == "all":
+            if action == "restart" or delay or action == "save" and target == "all":
                 # Skip maps that are offline: a save would fail, and a restart would start them.
                 states = {name: self.ctl.state(name) for name in names}
                 if any(state not in ("running", "offline") for state in states.values()):
@@ -609,18 +611,29 @@ class WebConsole:
                     self.note(f"No running maps to {action}", "info")
                     ok = True
                     return
+            if delay:
+                ok = self.scheduler.queue_manual(action, target, delay, names=names, source="web")
+                return
             # Force skips only the player check; saving and all other gates still apply.
             ok = self.ctl.run(action, names, source="web", force_players=force)
             if ok and action == "start" and target == "all":
                 self.guard.unlink(missing_ok=True)
-        except Exception:
-            self.note("Action failed; inspect the Pterodactyl console", "error")
+        except Exception as exc:
+            # Countdown refusals are fixed texts of our own.
+            self.note(f"Countdown not started: {exc}" if delay and type(exc) is ValueError else "Action failed; inspect the Pterodactyl console", "error")
         finally:
             if acquired:
                 self.ctl.lock.release()
             with self.lock:
                 if self.job and self.job["id"] == ident:
                     self.job["state"] = "completed" if ok else "failed"
+
+    def cancel_countdown(self):
+        if not self.scheduler or not self.scheduler.countdown():
+            raise ValueError("There is no countdown to cancel")
+        if not self.scheduler.cancel_manual():
+            raise ValueError("The countdown was already over")
+        return {"accepted": True}
 
     def start(self):
         console = self
@@ -703,8 +716,10 @@ class WebConsole:
                         raise ValueError("Invalid request")
                     if self.path == "/api/prepare" and set(data) == {"action", "target"}:
                         self.send(200, console.prepare(data["action"], data["target"]))
-                    elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation", "force"} and {"action", "target"} <= set(data):
+                    elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation", "force", "delay"} and {"action", "target"} <= set(data):
                         self.send(202, console.submit(**data))
+                    elif self.path == "/api/countdown/cancel" and not data:
+                        self.send(200, console.cancel_countdown())
                     elif self.path == "/api/settings/preview" and set(data) == {"name", "value", "maps"}:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
                     elif self.path == "/api/settings/save" and set(data) == {"token"}:
