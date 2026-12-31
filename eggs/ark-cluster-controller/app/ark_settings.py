@@ -78,6 +78,24 @@ def internal(file, section):
     return (file, section) not in SHOWN_SECTIONS and (section.startswith("/script/") or section == "scalabilitygroups")
 
 
+def expand_startup(item, *, spaces=False):
+    """The start command with the values of its variables, for a server from the panel.
+
+    The panel fills in {{NAME}} but not ${NAME}. Values are only sent with the Startup > Read permission.
+    Variables with a secret name stay as they are. So do values with spaces or quotes, unless asked for.
+    """
+    values = {}
+    for variable in ((item.get("relationships") or {}).get("variables") or {}).get("data") or []:
+        variable = variable["attributes"]
+        name, value = str(variable.get("env_variable")), variable.get("server_value")
+        value = re.sub(r"\s*,\s*", ",", str((variable.get("default_value") if value is None else value) or "")).strip()
+        if not SECRET.search(name) and (spaces or not re.search(r"[\s?\"'&;$`\\]", value)):
+            values[name] = value
+    command = item.get("invocation")
+    return re.sub(r"\$\{(\w+)\}|\{\{(\w+)\}\}|\$(\w+)", lambda found: values.get(found[1] or found[2] or found[3], found[0]),
+                  command if isinstance(command, str) else "")
+
+
 def startup_overrides(command):
     """Known game settings given as ?Name=Value in a start command. The command itself is not kept."""
     found = {}

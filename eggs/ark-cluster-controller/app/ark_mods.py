@@ -30,6 +30,14 @@ def mod_ids(text):
     return list(dict.fromkeys(re.findall(r"\d{3,12}", text or "")))[:MAX_MODS]
 
 
+def startup_mods(command):
+    """(IDs, hidden) of ?GameModIds= in a start command. Hidden: given by a variable that this account may not read."""
+    found = re.search(r"[?]GameModIds=([^\s?\"'&;]*)", command, re.IGNORECASE)
+    if found and re.search(r"[$\[{]", found[1]):
+        return [], True
+    return mod_ids(found[1]) if found else [], False
+
+
 def fetch_details(ids, *, opener=None):
     """{ID: {"title", "updated", "gone"}} from Steam."""
     form = {"itemcount": len(ids), **{f"publishedfileids[{number}]": item for number, item in enumerate(ids)}}
@@ -60,7 +68,7 @@ class Mods:
         result = self.reader.read(refresh=refresh)
         row = next((row for row in result["rows"] if row["name"] == "ActiveMods"), None)
         try:
-            given, self.problem = {item["identifier"]: item.get("mods") for item in self.ctl.api.servers()}, None
+            given, self.problem = {item["identifier"]: item for item in self.ctl.api.servers()}, None
         except Exception:
             given, self.problem = {}, "Start commands could not be read; mods given there are missing"
         found = {}
@@ -68,8 +76,11 @@ class Mods:
             if not spec.get("enabled", True):
                 continue
             cell = row["cells"].get(alias) if row else None
-            if given.get(spec["id"]):
-                found[alias] = {"mods": given[spec["id"]], "source": "start"}
+            item = given.get(spec["id"], {})
+            if item.get("mods_hidden"):
+                found[alias] = {"mods": None, "source": "start"}
+            elif item.get("mods"):
+                found[alias] = {"mods": item["mods"], "source": "start"}
             elif alias in result["maps"]:
                 found[alias] = {"mods": mod_ids(cell["value"]) if cell and cell["source"] in ("file", "start") else [], "source": "file"}
             else:
@@ -111,7 +122,8 @@ class Mods:
                          "outdated": [alias for alias in used if info.get("updated") and starts[alias] and info["updated"] > starts[alias]]})
         orders = {tuple(number for number in lists[alias]["mods"]) for alias in readable}
         same = len({frozenset(order) for order in orders}) <= 1
-        return {"rows": rows, "maps": list(lists), "unread": [alias for alias in lists if alias not in readable], "error": self.problem or error,
+        return {"rows": rows, "maps": list(lists), "unread": [alias for alias in lists if alias not in readable and not lists[alias]["source"]],
+                "hidden": [alias for alias in lists if alias not in readable and lists[alias]["source"]], "error": self.problem or error,
                 "order_differs": same and len(orders) > 1}
 
     # --- Telling about updates ---
@@ -149,9 +161,11 @@ class Mods:
             notes = ([f"not on {', '.join(row['missing'])}"] if row["missing"] else []) + (["not found on Steam"] if row["gone"] else []) + (
                 [f"updated after {', '.join(row['outdated'])} started"] if row["outdated"] else [])
             self.ctl.say(f"{row['id']} {row['title'] or ''}: {', '.join(row['maps'])}" + (f" | {'; '.join(notes)}" if notes else ""))
-        if not view["rows"]:
+        if not view["rows"] and not view["hidden"] and not view["unread"]:
             self.ctl.say("No mods found.")
         if view["order_differs"]:
             self.ctl.say("All maps have the same mods, but not in the same order.")
+        for alias in view["hidden"]:
+            self.ctl.say(f"{alias}: the mods are in a Startup variable; give the API account Startup > Read on this map.")
         for alias in view["unread"]:
             self.ctl.say(f"{alias}: mods unknown; use map edit {alias} game_settings=read.")

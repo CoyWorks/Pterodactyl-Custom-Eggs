@@ -26,12 +26,12 @@ from ark_backups import BackupMethod, PanelBackups, switch
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
-from ark_mods import Mods, mod_check_enabled, mod_ids
+from ark_mods import Mods, mod_check_enabled, startup_mods
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_player_list import PlayerList
 from ark_profiles import Profiles
 from ark_recovery import CrashRecovery, restart_mode
-from ark_settings import SettingsReader, exclusive_join, read_mode, startup_overrides
+from ark_settings import SettingsReader, exclusive_join, expand_startup, read_mode, startup_overrides
 from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
@@ -113,14 +113,16 @@ class ApiClient:
                 allocations = item.get("relationships", {}).get("allocations", {}).get("data", [])
                 primary = next((x["attributes"] for x in allocations if x["attributes"].get("is_default")), {})
                 memory = item.get("limits", {}).get("memory")
+                command = expand_startup(item)
+                mods, mods_hidden = startup_mods(command)
                 result.append({"identifier": item["identifier"], "uuid": item.get("uuid"), "name": str(item["name"]),
                                "node": item.get("node"), "ip": primary.get("ip"), "port": primary.get("port"),
                                "memory": memory if type(memory) is int and memory > 0 else None,
                                "suspended": bool(item.get("is_suspended")), "installing": bool(item.get("is_installing")),
-                               "mods": mod_ids("".join(re.findall(r"[?]GameModIds=([0-9,]+)", item.get("invocation") or "", re.IGNORECASE)[:1])),
+                               "mods": mods, "mods_hidden": mods_hidden,
                                "backup_limit": (item.get("feature_limits") or {}).get("backups"),
-                               "transferring": bool(item.get("is_transferring")), "facts": startup_facts(item.get("invocation")),
-                               "overrides": startup_overrides(item.get("invocation")), "exclusive": exclusive_join(item.get("invocation")),
+                               "transferring": bool(item.get("is_transferring")), "facts": startup_facts(command),
+                               "overrides": startup_overrides(command), "exclusive": exclusive_join(expand_startup(item, spaces=True)),
                                "addresses": [x["attributes"]["ip"] for x in allocations if x["attributes"].get("ip")]})
             if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
                 break

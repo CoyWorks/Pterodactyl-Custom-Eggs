@@ -976,6 +976,16 @@ async function loadMods(refresh) {
           "warning",
         ),
       );
+    if (view.hidden.length)
+      box.append(
+        node(
+          "p",
+          "Unknown for " +
+            view.hidden.map(title).join(", ") +
+            ". The mods are in a Startup variable. Give the API account the permission Startup > Read on these maps.",
+          "warning",
+        ),
+      );
     if (view.unread.length)
       box.append(
         node(
@@ -1011,7 +1021,8 @@ async function loadMods(refresh) {
         return item;
       }),
     );
-    if (!view.rows.length && !view.error) $("mods-rows").append(node("p", "No mods found.", "muted"));
+    if (!view.rows.length && !view.error && !view.hidden.length && !view.unread.length)
+      $("mods-rows").append(node("p", "No mods found.", "muted"));
   } catch {
     box.replaceChildren(node("p", "Could not read the mods. Try again.", "warning"));
   }
