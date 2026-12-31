@@ -42,18 +42,10 @@ CONFIRMED = ("stop", "restart")  # actions that take maps offline
 STOP_UNPROTECTED = "Stop and restart unavailable: player awareness is disabled (players.enabled). Use the controller console instead"
 
 
-def load_settings(root):
-    path = locate(root, "webui.json")
-    if not path.exists():
-        return None
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    allowed = {"enabled", "bind", "port", "origin", "allowed_clients"}
-    if not isinstance(raw, dict) or set(raw) - allowed or type(raw.get("enabled", False)) is not bool:
-        raise ValueError("Invalid config/webui.json")
-    if not raw.get("enabled", False):
-        return None
+def listener(raw, default_port):
+    """Address, port and permitted clients; only private addresses, because a proxy does HTTPS."""
     bind = ipaddress.IPv4Address(raw.get("bind", "127.0.0.1"))
-    port = raw.get("port", 65004)
+    port = raw.get("port", default_port)
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("Invalid web listener port")
     clients = raw.get("allowed_clients", ["127.0.0.1"])
@@ -65,6 +57,20 @@ def load_settings(root):
         raise ValueError("Only private client addresses are permitted")
     if not bind.is_unspecified and not any(bind in net for net in private):
         raise ValueError("Only a private listener is permitted")
+    return bind, port, clients
+
+
+def load_settings(root):
+    path = locate(root, "webui.json")
+    if not path.exists():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    allowed = {"enabled", "bind", "port", "origin", "allowed_clients"}
+    if not isinstance(raw, dict) or set(raw) - allowed or type(raw.get("enabled", False)) is not bool:
+        raise ValueError("Invalid config/webui.json")
+    if not raw.get("enabled", False):
+        return None
+    bind, port, clients = listener(raw, 65004)
     origin = raw.get("origin", f"http://127.0.0.1:{port}")
     url = urllib.parse.urlsplit(origin)
     if (url.scheme not in ("http", "https") or not url.hostname or url.username or url.password
