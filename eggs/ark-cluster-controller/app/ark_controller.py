@@ -211,7 +211,9 @@ class RconClient:
     def broadcast(self, name, spec, seconds, *, timeout=5):
         if type(seconds) is not int or not 1 <= seconds <= 3600:
             raise ValueError("Invalid maintenance warning")
-        command = f"Broadcast Server maintenance in {seconds} seconds.".encode("ascii")
+        minutes, rest = divmod(seconds, 60)
+        when = f"{seconds} second{'s' if seconds != 1 else ''}" if rest or not minutes else f"{minutes} minute{'s' if minutes != 1 else ''}"
+        command = f"Broadcast Server maintenance in {when}.".encode("ascii")
         self._request(name, spec, command, timeout=timeout, allow_empty=True)
 
     def announce(self, name, spec, message, *, timeout=5):
@@ -1656,7 +1658,7 @@ def serve(journal):
                 if parts == ["maintenance", "status"]:
                     scheduler.manual.show()
                 elif parts == ["maintenance", "cancel"]:
-                    scheduler.manual.cancel()
+                    scheduler.cancel_manual()
                 else:
                     raise ValueError("Use maintenance status or maintenance cancel")
                 continue

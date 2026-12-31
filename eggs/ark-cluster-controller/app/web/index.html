@@ -26,6 +26,9 @@
         <div id="next" class="muted"></div>
       </div>
       <p id="notice" class="warning" hidden></p>
+      <div id="countdown" class="countdown" role="status" hidden>
+        <span id="countdown-text"></span><button id="countdown-cancel">Cancel countdown</button>
+      </div>
       <section id="dashboard">
         <div class="sectionhead">
           <h2>Cluster</h2>
@@ -145,12 +148,18 @@
       <p id="restart-note" hidden>
         The maps start again when all selected maps are offline. Maps that are offline now stay offline.
       </p>
-      <label class="check"
-        ><input id="force" type="checkbox" /><span
-          >Force: also continue when players are online or the number of players is unknown. They are disconnected
-          without a warning.</span
-        ></label
-      >
+      <label for="when">When</label>
+      <select id="when">
+        <option value="now">Now, only if nobody is online</option>
+        <option value="60">Warn players, then after 1 min</option>
+        <option value="300">Warn players, then after 5 min</option>
+        <option value="600">Warn players, then after 10 min</option>
+        <option value="900">Warn players, then after 15 min</option>
+        <option value="1800">Warn players, then after 30 min</option>
+        <option value="3600">Warn players, then after 60 min</option>
+        <option value="force">Now, also with players online (Force)</option>
+      </select>
+      <p id="when-note" class="muted"></p>
       <label for="phrase">Type <strong id="expected"></strong> to continue.</label
       ><input id="phrase" autocomplete="off" spellcheck="false" />
       <div class="actions end">

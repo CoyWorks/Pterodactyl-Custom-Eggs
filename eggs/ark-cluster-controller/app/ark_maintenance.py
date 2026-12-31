@@ -198,7 +198,8 @@ class DelayedMaintenance:
         self.ctl = ctl
         self.job = None
 
-    def queue(self, action, target, seconds=None):
+    def queue(self, action, target, seconds=None, *, names=None, source="console"):
+        """names limits the target to these maps, such as only the running ones."""
         with self.ctl.lock:
             if self.job or self.ctl.reserved():
                 raise ValueError("A delayed maintenance job is already pending")
@@ -208,9 +209,12 @@ class DelayedMaintenance:
             seconds = settings["manual_force_delay_seconds"] if seconds is None else seconds
             if type(seconds) is not int or not 1 <= seconds <= 3600:
                 raise ValueError("Invalid maintenance delay")
-            names = self.ctl.selected(target)
-            if not names or self.ctl.selected(target, include_disabled=True) != names:
-                raise ValueError("Every selected map must be enabled")
+            if names is None:
+                names = self.ctl.selected(target)
+                if self.ctl.selected(target, include_disabled=True) != names:
+                    raise ValueError("Every selected map must be enabled")
+            if not names:
+                raise ValueError("No maps selected")
             try:
                 if any(self.ctl.state(n) != "running" for n in names):
                     raise ValueError("Every selected map must be running")
@@ -222,7 +226,7 @@ class DelayedMaintenance:
             if not self.ctl.players.warn(names, seconds, require_running=True, action=action, maintenance_id=maintenance_id):
                 self.ctl.emit("maintenance_failed", action=action, maps=names, maintenance_id=maintenance_id, reason="initial broadcast failed")
                 return False
-            self.job = {"action": action, "names": names, "maintenance_id": maintenance_id,
+            self.job = {"action": action, "names": names, "source": source, "maintenance_id": maintenance_id,
                         "config": copy.deepcopy(self.ctl.config),
                         "intents": self.ctl.map_intent_versions(names),
                         "deadline": self.ctl.clock() + seconds,
@@ -288,7 +292,7 @@ class DelayedMaintenance:
             # Drop the reservation only while holding the operation lock, before
             # the existing fail-closed save/backup/shutdown implementation.
             self.ctl.manual_maintenance_pending = False
-            ok = self.ctl.run(job["action"], names, force_players=True)
+            ok = self.ctl.run(job["action"], names, force_players=True, source=job["source"])
             self.finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
         except Exception:
             self.finish("failed", "delayed maintenance could not complete")
@@ -372,11 +376,29 @@ class Scheduler:
         if self.manual.job:
             self.manual.cancel("controller closing")
 
-    def queue_manual(self, action, target, seconds=None):
+    def cancel_manual(self):
+        """Cancel by an operator; players who were warned hear about it."""
+        if not self.ctl.lock.acquire(timeout=5):
+            raise ValueError("Too late to cancel, or the controller is busy; look at the activity")
+        try:
+            job = self.manual.job
+            if not self.manual.cancel():
+                return False
+            self.ctl.announce(job["names"], "The announced maintenance is cancelled.", source=job["source"])
+            return True
+        finally:
+            self.ctl.lock.release()
+
+    def countdown(self):
+        """The running countdown for display, or None."""
+        job = self.manual.job
+        return {"action": job["action"], "maps": list(job["names"]), "seconds": max(0, math.ceil(job["deadline"] - self.ctl.clock()))} if job else None
+
+    def queue_manual(self, action, target, seconds=None, **options):
         with self.ctl.lock:
             if self.stop_event.is_set() or self.pending:
                 raise ValueError("Scheduled maintenance is pending; wait or disable the schedule first")
-            return self.manual.queue(action, target, seconds)
+            return self.manual.queue(action, target, seconds, **options)
 
     def loop(self):
         while not self.stop_event.is_set():
