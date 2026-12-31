@@ -57,7 +57,7 @@ Use health, health all, health island, or health GROUP. Cached status includes c
 | unknown | Resource request failed, or no current observation. |
 | stale | Cached observation older than configured stale limit. |
 
-The status only uses power actions of this controller process. An unexpected-offline status can therefore also mean that somebody stopped the map in the panel; [Crashes](#crashes) explains how the controller finds out. Polling is sequential and defers during controller operations, so sample freshness depends on map count and network timeouts. Configuration or power changes during a probe discard that observation.
+The status only uses power actions of this controller process. An unexpected-offline status can therefore also mean that somebody stopped the map in the panel; [Crashes](#crashes) explains how the controller finds out. When somebody starts a stopped map in the panel, the controller notices that, reports `map_started_outside` and expects the map to stay online from then on. Polling is sequential and defers during controller operations, so sample freshness depends on map count and network timeouts. Configuration or power changes during a probe discard that observation.
 
 Health events are emitted as structured HEALTH_EVENT JSON lines; transition events are informational, health_alert and health_recovered use the configured consecutive-sample thresholds. Planned offline/disabled transitions suppress a prior alarm. See [Discord](DISCORD.md) for sending them to a channel.
 
