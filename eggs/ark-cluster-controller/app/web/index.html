@@ -15,6 +15,7 @@
         <span id="version" class="muted"></span>
       </div>
       <nav id="pages" class="actions">
+        <button data-page="backups" class="quiet">Backups</button>
         <button data-page="players" class="quiet">Players</button>
         <button data-page="settings" class="quiet">Settings</button>
         <button data-page="history" class="quiet">History</button>
@@ -64,6 +65,40 @@
           </div>
           <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
         </section>
+      </section>
+      <section id="backups-panel" hidden>
+        <div class="sectionhead">
+          <h2>Backups</h2>
+          <div class="actions">
+            <button id="backups-all" class="primary" hidden>Back up all maps</button
+            ><button id="backups-refresh">Refresh</button><button class="back">Back to dashboard</button>
+          </div>
+        </div>
+        <p id="backups-message" class="warning" role="status"></p>
+        <div id="backups-off" hidden>
+          <p>
+            Backups are off. The controller can use the backups of Pterodactyl for the worlds, survivors and tribes.
+            This needs backup permissions and a backup limit on every map.
+          </p>
+          <button id="backups-enable" class="primary">Turn on backups</button>
+        </div>
+        <div id="backups-maps"></div>
+        <section id="backups-rules" class="activity" hidden>
+          <h2>Clean up old backups</h2>
+          <p id="retain-now" class="muted"></p>
+          <div class="retain">
+            <label>Newest<input id="retain-last" type="number" min="1" max="100" value="5" /></label>
+            <label>Days<input id="retain-daily" type="number" min="0" max="100" value="5" /></label>
+            <label>Weeks<input id="retain-weekly" type="number" min="0" max="100" value="2" /></label>
+          </div>
+          <div class="actions start">
+            <button id="retain-save">Save rule</button><button id="retain-off">Never remove</button>
+          </div>
+        </section>
+        <p class="muted">
+          A backup contains the world, survivors and tribes of one map. It does not contain settings or the shared
+          CrossARK folder. Only backups made here are removed by the rule, never a locked one.
+        </p>
       </section>
       <section id="players-panel" hidden>
         <div class="sectionhead">
@@ -153,6 +188,23 @@
         <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
       </section>
     </main>
+    <dialog id="restore" aria-labelledby="restore-title">
+      <h2 id="restore-title">Restore a world</h2>
+      <p id="restore-what"></p>
+      <p>
+        The current world, survivors and tribes of this map are replaced. Everything that happened after this backup is
+        gone, but a safety backup is made first. The map stays offline afterwards.
+      </p>
+      <p class="warning">
+        Dinos, items or survivors that travelled to another map since then can exist twice, or be missing here.
+      </p>
+      <label for="restore-phrase">Type <strong>RESTORE</strong> to continue.</label>
+      <input id="restore-phrase" autocomplete="off" spellcheck="false" />
+      <div class="actions end">
+        <button id="restore-cancel">Cancel</button
+        ><button id="restore-go" class="danger" disabled>Restore world</button>
+      </div>
+    </dialog>
     <dialog id="player" aria-labelledby="player-title">
       <h2 id="player-title">Add player</h2>
       <label for="player-id">Steam ID or Epic ID</label>

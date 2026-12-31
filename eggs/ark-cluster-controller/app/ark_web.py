@@ -26,6 +26,7 @@ from ark_inventory import discovery_enabled
 from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
 from ark_paths import locate
 from ark_save_verification import verification_settings
+from ark_backups import switch
 from ark_recovery import restart_mode
 from ark_settings import SECRET
 from ark_settings_edit import SAFE_NAME, reference
@@ -208,6 +209,10 @@ def event_text(payload):
         "maintenance_warning": ("Maintenance warning sent", "warning"),
         "backup_completed": ("Backup verified", "success"),
         "backup_failed": ("Backup failed or unconfirmed", "error"),
+        "backup_check_failed": ("Backup is not usable", "error"),
+        "restore_started": ("Restoring a world started", "warning"),
+        "restore_completed": ("World restored; the map stays offline", "success"),
+        "restore_failed": ("Restore failed; see the console before starting the map", "error"),
         "health_alert": ("Health alert", "warning"),
         "health_recovered": ("Health recovered", "success"),
         "shutdown_failed": ("Shutdown incomplete", "error"),
@@ -270,7 +275,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.store = self.restore_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -479,8 +484,8 @@ class WebConsole:
                 "rows": [{**row, "ref": ref, "kind": kind, "editable": ref is not None}
                          for row in result["rows"] for ref, kind in [reference(row)]]}
 
-    def changeable(self):
-        if not self.editor or not self.ctl.enabled or self.ctl.reserved():
+    def changeable(self, *, files=True):
+        if files and not self.editor or not self.ctl.enabled or self.ctl.reserved():
             raise ValueError("Controller is read-only or maintenance or an update is pending")
 
     def keep_plan(self, items):
@@ -536,6 +541,79 @@ class WebConsole:
         if path == "/api/profiles/preview" and set(data) == {"name", "maps"}:
             return self.plan_profile(data["name"], data["maps"])
         return None
+
+    def backup_page(self):
+        settings = backup_settings(self.ctl.config)
+        if not settings["enabled"] or settings["method"] != "panel":
+            return {"on": False, "bridge": settings["enabled"], "maps": []}
+        view = self.ctl.backup.view()
+        for entry in view["maps"]:
+            entry["rows"] = [{**row, "created": self.iso(row["created"]), "check": row["check"] and {**row["check"], "at": self.iso(row["check"]["at"])}}
+                             for row in entry["rows"]]
+        return {"on": True, "policy": settings["policy"], **view}
+
+    def backup_post(self, path, data):
+        try:
+            return self.backup_action(path, data)
+        except (RuntimeError, OSError) as exc:
+            text = str(exc)
+            raise ValueError("No permission for backups; see check in the console" if "HTTP 403" in text else
+                             "The panel did not answer; try again" if text.startswith("API ") or isinstance(exc, OSError) else text) from None
+
+    def backup_action(self, path, data):
+        """Answer for /api/backups/..., or None for an unknown request."""
+        keys = set(data)
+        if path == "/api/backups/enable" and not data and self.store:
+            self.changeable(files=False)
+            switch(self.store, enable=True)
+            return {"accepted": True}
+        if path == "/api/backups/retain" and keys == {"retain"} and self.store:
+            self.changeable(files=False)
+            switch(self.store, retain=data["retain"])
+            return {"accepted": True}
+        if backup_settings(self.ctl.config)["method"] != "panel":
+            return None
+        if path == "/api/backups/lock" and keys == {"map", "uuid"}:
+            return {"locked": self.ctl.backup.lock(data["map"], data["uuid"])}
+        if path == "/api/backups/check" and keys == {"map", "uuid"}:
+            return self.ctl.backup.recheck(data["map"], data["uuid"])
+        if path == "/api/backups/prepare" and keys == {"map", "uuid"}:
+            self.changeable(files=False)
+            row = self.ctl.backup.plan(data["map"], data["uuid"])
+            token = secrets.token_urlsafe(24)
+            with self.lock:
+                self.restore_plan = (token, data["map"], data["uuid"], self.clock() + 120)
+            return {"token": token, "phrase": "RESTORE", "name": row["name"]}
+        if path == "/api/backups/restore" and keys == {"token", "confirmation"}:
+            return self.restore_world(data["token"], data["confirmation"])
+        return None
+
+    def restore_world(self, token, confirmation):
+        self.changeable(files=False)
+        with self.lock:
+            if self.closing or self.job and self.job["state"] == "running":
+                raise ValueError("Controller busy; try again")
+            plan, self.restore_plan = self.restore_plan, None  # one attempt, even if invalid
+            if (not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or confirmation != "RESTORE"
+                    or self.clock() >= plan[3]):
+                raise ValueError("Confirmation expired or invalid; choose the backup again")
+            self.job = {"id": secrets.token_hex(8), "action": "restore", "target": plan[1], "state": "running"}
+            ident = self.job["id"]
+
+        def work():
+            ok = False
+            try:
+                ok = self.ctl.backup.restore(plan[1], plan[2], "web")
+            except ValueError as exc:
+                self.note(f"Restore refused: {exc}", "warning", [plan[1]])
+            except Exception:
+                self.note("Restore failed; see the console before starting the map", "error", [plan[1]])
+            finally:
+                with self.lock:
+                    if self.job and self.job["id"] == ident:
+                        self.job["state"] = "completed" if ok else "failed"
+        threading.Thread(target=work, name="ark-restore", daemon=True).start()
+        return {"accepted": True}
 
     def player_list(self, *, refresh=False):
         if not self.whitelist:
@@ -617,7 +695,7 @@ class WebConsole:
         """delay: warn players in the game first and act after this many seconds, even if they stay."""
         if type(force) is not bool or type(delay) is not int or delay not in (0, *DELAYS) or (force or delay) and action not in CONFIRMED:
             raise ValueError("Invalid request")
-        if action not in ("start", "save", *CONFIRMED) and not (action == "broadcast" and message is not None):
+        if action not in ("start", "save", "backup", *CONFIRMED) and not (action == "broadcast" and message is not None):
             raise ValueError("Unsupported action")
         if not self.ctl.lock.acquire(blocking=False):
             raise ValueError("Controller busy; try again")
@@ -751,6 +829,8 @@ class WebConsole:
                     self.send(200, console.status_page())
                 elif self.path in ("/api/settings", "/api/settings?refresh=1"):
                     self.send(200, console.game_settings(refresh=self.path.endswith("=1")))
+                elif self.path == "/api/backups":
+                    self.send(200, console.backup_page())
                 elif self.path in ("/api/players", "/api/players?refresh=1"):
                     self.send(200, console.player_list(refresh=self.path.endswith("=1")))
                 elif self.path == "/api/profiles":
@@ -792,6 +872,8 @@ class WebConsole:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
                     elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
                         self.send(200, console.plan_undo(data["ids"]))
+                    elif self.path.startswith("/api/backups/") and (answer := console.backup_post(self.path, data)) is not None:
+                        self.send(200, answer)
                     elif self.path.startswith("/api/players/") and (answer := console.player_post(self.path, data)) is not None:
                         self.send(200, answer)
                     elif self.path.startswith("/api/profiles/") and (answer := console.profile_post(self.path, data)) is not None:

@@ -43,6 +43,11 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 5. Countdown for stop and restart in the dashboard (#55). Done.
 6. One player list for all maps (#116). Done.
 
+### Steps for 0.8
+
+1. World backups with the panel: make, check, lock and restore, and clean up old ones (#66, #67, #68). Done.
+2. A restore on a real map, checked in the game (#5, #13).
+
 Later versions are split into steps when they are next in line.
 
 ### Parked

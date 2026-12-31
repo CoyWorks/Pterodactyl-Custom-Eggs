@@ -539,3 +539,14 @@ select:focus-visible {
 #online-rows:not(:empty) {
   margin-bottom: 20px;
 }
+.retain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.retain label {
+  flex: 1 1 90px;
+}
+#backups-off {
+  margin-bottom: 20px;
+}

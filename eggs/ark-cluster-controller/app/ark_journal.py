@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 
-SCHEMA = 4
+SCHEMA = 5
 KEEP_SECONDS = 90 * 86400
 KEEP_OPERATIONS = 5000
 KEEP_EVENTS = 20000
@@ -69,6 +69,11 @@ class Journal:
                 CREATE TABLE changes (id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, finished REAL, server TEXT NOT NULL,
                     name TEXT NOT NULL, value TEXT, previous TEXT, status TEXT NOT NULL, reason TEXT, before_hash TEXT, after_hash TEXT);
                 PRAGMA user_version=4;
+                COMMIT;""")
+        if version < 5:
+            self.db.executescript("""BEGIN;
+                CREATE TABLE backup_checks (uuid TEXT PRIMARY KEY, at REAL NOT NULL, ok INTEGER NOT NULL, facts TEXT NOT NULL);
+                PRAGMA user_version=5;
                 COMMIT;""")
 
     def fail(self, exc):
@@ -171,6 +176,14 @@ class Journal:
                 break
             found.append(started)
         return found
+
+    def backup_checked(self, uuid, ok, facts):
+        self.execute("INSERT OR REPLACE INTO backup_checks (uuid, at, ok, facts) VALUES (?, ?, ?, ?)", (uuid, self.wall(), int(ok), json.dumps(facts)))
+        self.execute("DELETE FROM backup_checks WHERE at < ?", (self.wall() - 4 * KEEP_SECONDS,))
+
+    def backup_checks(self):
+        return {uuid: {"at": at, "ok": bool(ok), **json.loads(facts)} for uuid, at, ok, facts in
+                self.rows("SELECT uuid, at, ok, facts FROM backup_checks", ())}
 
     def record(self, row):
         item = dict(zip(("id", "started", "finished", "source", "action", "maps", "status"), row))

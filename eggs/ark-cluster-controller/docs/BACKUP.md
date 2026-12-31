@@ -1,4 +1,6 @@
-# Backup integration
+# Backup bridge
+
+This is the method with a service on the node. Most installations can use the simpler [backups of the panel](PANEL_BACKUPS.md) instead.
 
 The optional node-side bridge provides on-demand verified archives and restore-point inventory without giving the controller Docker, root, SSH, server filesystem access or arbitrary command execution. Existing save watchers, retention and restore scripts remain independent and are not modified or replaced by this Egg.
 

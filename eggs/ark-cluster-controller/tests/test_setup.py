@@ -208,7 +208,7 @@ class CheckTests(SetupCase):
         self.assertIn("[WARN] island: the map runs, but its world file is", self.text())
         self.assertNotIn("[WARN] ragnarok: the map runs", self.text())
         self.assertIn("[FAIL] backup bridge does not answer", self.text())
-        ctl = SimpleNamespace(backup=SimpleNamespace(request=lambda *_, **__: {"watcher_scopes": [
+        ctl = SimpleNamespace(config={}, backup=SimpleNamespace(request=lambda *_, **__: {"watcher_scopes": [
             {"map": "island", "available": False}, {"map": None, "available": True, "latest": None}, {"map": "x", "available": True, "latest": "a", "invalid_count": 2}]}))
         self.assertEqual([level for level, _ in ark_setup.check_backup(ctl)], ["OK", "FAIL", "WARN", "WARN"])
 

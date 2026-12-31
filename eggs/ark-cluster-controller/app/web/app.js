@@ -34,7 +34,14 @@ function date(value) {
   return value ? new Date(value).toLocaleString() : "Not verified yet";
 }
 const confirmed = ["stop", "restart"]; // these take maps offline
-const doing = { start: "Starting", stop: "Stopping", restart: "Restarting", save: "Saving", backup: "Backing up" };
+const doing = {
+  start: "Starting",
+  stop: "Stopping",
+  restart: "Restarting",
+  save: "Saving",
+  backup: "Backing up",
+  restore: "Restoring",
+};
 const healths = {
   "running-unverified": "Running",
   starting: "Starting",
@@ -683,6 +690,149 @@ $("edit-save").onclick = async () => {
     $("edit-preview").replaceChildren(node("p", e.message, "warning"));
   }
 };
+const megabytes = (bytes) => (bytes / 1048576).toFixed(bytes < 1048576 ? 2 : 0) + " MB";
+const backupStates = { ready: "Ready", busy: "Being made", failed: "Failed" };
+let restorePlan = null,
+  backupTimer;
+async function loadBackups() {
+  clearTimeout(backupTimer);
+  if ($("backups-panel").hidden) return;
+  let page;
+  try {
+    const r = await fetch("/api/backups", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!r.ok) throw Error();
+    page = await r.json();
+  } catch {
+    $("backups-message").textContent = "Could not read the backups. Try again.";
+    return;
+  }
+  drawBackups(page);
+  const active = state && (state.busy || state.active);
+  if (active || page.maps.some((m) => m.restoring || m.rows.some((row) => row.status === "busy")))
+    backupTimer = setTimeout(loadBackups, 5000);
+}
+async function backupAction(run) {
+  $("backups-message").textContent = "";
+  try {
+    await run();
+  } catch (e) {
+    $("backups-message").textContent = e.message;
+  }
+  setTimeout(loadBackups, 1000);
+}
+function drawBackups(page) {
+  $("backups-off").hidden = page.on || !!page.bridge;
+  $("backups-all").hidden = $("backups-rules").hidden = !page.on;
+  if (page.bridge)
+    $("backups-message").textContent = "Backups use the bridge on the node. Use backup status in the console.";
+  const box = $("backups-maps"),
+    unfolded = [...box.querySelectorAll("details[open]")].map((d) => d.dataset.map);
+  box.replaceChildren();
+  for (const m of page.maps) {
+    const card = node("section", undefined, "activity"),
+      head = node("div", undefined, "sectionhead"),
+      make = action("Back up now", () => backupAction(() => post("/api/action", { action: "backup", target: m.map })));
+    make.disabled = !state || state.busy || !state.live;
+    head.append(node("h2", title(m.map)), make);
+    card.append(head);
+    if (m.restoring) card.append(node("p", "Restoring; do not start this map.", "warning"));
+    if (m.error) card.append(node("p", m.error, "warning"));
+    const own = m.rows.filter((row) => row.kind !== "other"),
+      others = m.rows.length - own.length;
+    if (!m.error && !own.length) card.append(node("p", "No world backups yet.", "muted"));
+    const draw = (row) => {
+      const details = [
+          megabytes(row.bytes) + " · " + backupStates[row.status] + (row.locked ? " · Locked" : ""),
+          row.check
+            ? row.check.ok
+              ? "Read back: " +
+                row.check.files +
+                " files, " +
+                row.check.profiles +
+                " survivors, " +
+                row.check.tribes +
+                " tribes"
+              : "Not usable: " + row.check.reason
+            : null,
+        ],
+        buttons = [];
+      if (row.status === "ready") {
+        buttons.push(
+          action("Check", (e) => {
+            e.target.disabled = true;
+            e.target.textContent = "Checking…";
+            backupAction(() => post("/api/backups/check", { map: m.map, uuid: row.uuid }));
+          }),
+          action(row.locked ? "Unlock" : "Lock", () =>
+            backupAction(() => post("/api/backups/lock", { map: m.map, uuid: row.uuid })),
+          ),
+          action("Restore…", () =>
+            backupAction(async () => {
+              restorePlan = await post("/api/backups/prepare", { map: m.map, uuid: row.uuid });
+              $("restore-what").textContent = title(m.map) + ": " + moment(row.created);
+              $("restore-phrase").value = "";
+              $("restore-go").disabled = true;
+              $("restore").showModal();
+            }),
+          ),
+        );
+      }
+      return line(moment(row.created) + (row.kind === "safety" ? " · before a restore" : ""), details, ...buttons);
+    };
+    card.append(...own.slice(0, 3).map(draw));
+    if (own.length > 3) {
+      const more = node("details");
+      more.dataset.map = m.map;
+      more.open = unfolded.includes(m.map);
+      more.append(node("summary", "Older backups (" + (own.length - 3) + ")"), ...own.slice(3).map(draw));
+      card.append(more);
+    }
+    if (others)
+      card.append(node("p", others + " other backup(s) of this server are only shown in the panel.", "muted"));
+    box.append(card);
+  }
+  if (page.on) {
+    $("retain-now").textContent = page.retain
+      ? "Now: keep the newest " +
+        page.retain.last +
+        ", one per day for " +
+        page.retain.daily +
+        " days and one per week for " +
+        page.retain.weekly +
+        " weeks."
+      : "Now: nothing is removed. New backups stop at the backup limit of the server.";
+    if (page.retain && !$("backups-rules").contains(document.activeElement))
+      for (const key of ["last", "daily", "weekly"]) $("retain-" + key).value = page.retain[key];
+  }
+}
+$("backups-refresh").onclick = loadBackups;
+$("backups-enable").onclick = () => backupAction(() => post("/api/backups/enable", {}));
+$("backups-all").onclick = () => backupAction(() => post("/api/action", { action: "backup", target: "all" }));
+$("retain-off").onclick = () => backupAction(() => post("/api/backups/retain", { retain: null }));
+$("retain-save").onclick = () => {
+  const retain = Object.fromEntries(["last", "daily", "weekly"].map((key) => [key, Number($("retain-" + key).value)]));
+  if (
+    confirm(
+      "After every new backup, older ones that do not fit this rule are removed for good. Locked backups and backups from before a restore stay. Save this rule?",
+    )
+  )
+    backupAction(() => post("/api/backups/retain", { retain }));
+};
+$("restore-phrase").addEventListener("input", () => {
+  $("restore-go").disabled = $("restore-phrase").value.trim().toUpperCase() !== "RESTORE";
+});
+$("restore-cancel").onclick = () => $("restore").close();
+$("restore").addEventListener("close", () => (restorePlan = null));
+$("restore-go").onclick = () => {
+  if (!restorePlan) return;
+  const token = restorePlan.token;
+  $("restore").close();
+  backupAction(() => post("/api/backups/restore", { token, confirmation: "RESTORE" }));
+};
 const listStates = {
   off: "Not kept in sync",
   same: "List is up to date",
@@ -1162,12 +1312,13 @@ function drawSettings() {
         : "Nothing found for this choice.";
 }
 function show(page) {
-  for (const name of ["dashboard", "players-panel", "settings-panel", "history-panel", "status-panel"])
+  for (const name of ["dashboard", "backups-panel", "players-panel", "settings-panel", "history-panel", "status-panel"])
     $(name).hidden = name !== page;
   $("pages").hidden = page !== "dashboard";
   clearTimeout(statusTimer);
   if (page === "status-panel") loadStatus();
   if (page === "settings-panel") loadSettings();
+  if (page === "backups-panel") loadBackups();
   if (page === "players-panel") {
     $("online-rows").replaceChildren();
     loadPlayers();

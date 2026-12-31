@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Backups with Pterodactyl itself, without a service on the node: a Backups page to make, check, lock and restore world backups per map, and an optional rule that cleans up old ones. Every backup is read back. A restore first makes a safety backup and never starts the map. Off by default. See [Backups](docs/PANEL_BACKUPS.md).
+
+## 0.7.0
+
 - Add **Restart** to the dashboard, for one map or for all running maps, with the same confirmation, player check and **Force** as Stop. Maps that are offline stay offline.
 - Add a **Settings** page and the `settings` command: compare the game settings of all maps, see what differs from ARK's defaults, and find settings that are doubled or in the wrong file. Off until you allow it per map. See [Game settings](docs/GAME_SETTINGS.md).
 - Change game settings from the Settings page or with `settings set`, for one or more maps, with a preview, a checked copy of the original and undo. Files are written only while a map is offline; for a running map the change waits for the next start by the controller. Needs `game_settings=write` per map and an extra permission. Settings of mods and stats can be changed when they are already in the file.

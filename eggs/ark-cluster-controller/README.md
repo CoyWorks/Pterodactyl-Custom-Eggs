@@ -38,6 +38,7 @@ The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature inde
 - [Discovery and cluster check](docs/DISCOVERY.md)
 - [Game settings](docs/GAME_SETTINGS.md)
 - [Allowed players](docs/PLAYERS.md)
+- [Backups](docs/PANEL_BACKUPS.md)
 - [Configuration and security](docs/CONFIGURATION.md)
 - [Console commands](docs/COMMANDS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md) and [upgrading older versions](docs/UPGRADING.md)

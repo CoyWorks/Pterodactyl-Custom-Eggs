@@ -25,6 +25,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | settings / settings MAP | Show the differences in game settings between the maps, or what one map changes from the defaults; see [Game settings](GAME_SETTINGS.md). |
 | settings set MAP\|all NAME VALUE\|default | Change a game setting now, or at the next start when the map is running. |
 | settings changes / settings cancel ID / settings accept MAP | List changes, cancel a waiting one, or accept the current file after a failed write. |
+| backup enable\|disable / backup retain LAST DAILY WEEKLY\|off / backup restore MAP ID | Backups with the panel; see [Backups](PANEL_BACKUPS.md#console). |
 | whitelist / whitelist add ID NAME / whitelist remove ID | Show or change the list of allowed players; see [Allowed players](PLAYERS.md). |
 | whitelist sync MAP on\|off / whitelist resolve MAP add\|overwrite | Keep the list of a map equal to the main list, or choose after somebody changed the file. |
 | profiles / profiles show NAME | List settings profiles and how much each map differs, or show one; see [Game settings](GAME_SETTINGS.md#profiles). |
