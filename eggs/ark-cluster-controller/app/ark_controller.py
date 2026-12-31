@@ -25,9 +25,10 @@ from ark_integrations import BackupClient, DiscordNotifier, event_severity, back
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_paths import LayoutError, adopt, is_example, locate, restore
+from ark_player_list import PlayerList
 from ark_profiles import Profiles
 from ark_recovery import CrashRecovery, restart_mode
-from ark_settings import SettingsReader, read_mode, startup_overrides
+from ark_settings import SettingsReader, exclusive_join, read_mode, startup_overrides
 from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
@@ -114,7 +115,7 @@ class ApiClient:
                                "memory": memory if type(memory) is int and memory > 0 else None,
                                "suspended": bool(item.get("is_suspended")), "installing": bool(item.get("is_installing")),
                                "transferring": bool(item.get("is_transferring")), "facts": startup_facts(item.get("invocation")),
-                               "overrides": startup_overrides(item.get("invocation")),
+                               "overrides": startup_overrides(item.get("invocation")), "exclusive": exclusive_join(item.get("invocation")),
                                "addresses": [x["attributes"]["ip"] for x in allocations if x["attributes"].get("ip")]})
             if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
                 break
@@ -1431,7 +1432,7 @@ def import_map(ctl, store, inventory, sid, name):
     ctl.say(f"Next: map enable {name}, then setup to create its key file, fill in the RCON password under Files, and run check.")
 
 
-def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=None, editor=None, recovery=None, profiles=None):
+def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=None, editor=None, recovery=None, profiles=None, whitelist=None):
     """A missing or damaged optional interface must never take the controller down."""
     try:
         from ark_web import start_web
@@ -1443,7 +1444,7 @@ def optional_web(ctl, monitor, guard, scheduler=None, inventory=None, settings=N
             ctl.say("Created secrets/webui.key with a random dashboard password. Read it under Files; the username is admin.")
     except OSError:
         pass  # start_web reports the unusable key
-    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings, editor, recovery, profiles)
+    return start_web(ctl, monitor, guard, ROOT, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
 
 
 def check_setup(ctl):
@@ -1518,6 +1519,7 @@ def serve(journal):
         ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
+        ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
         ctl.say("      recovery (maps that crashed and their automatic start)")
         ctl.say("      history (operations) | history events|problems [MAP]")
@@ -1550,7 +1552,8 @@ def serve(journal):
     if not is_example(config):
         inventory.start()
     profiles = Profiles(ctl, settings, editor, locate(ROOT, "settings-profiles.json"), atomic_write)
-    web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery, profiles)
+    whitelist = PlayerList(ctl, editor, locate(ROOT, "player-list.json"), atomic_write)
+    web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1581,6 +1584,9 @@ def serve(journal):
                 continue
             if parts == ["check"]:
                 check_setup(ctl)
+                continue
+            if parts[0] == "whitelist":
+                whitelist.command(parts[1:])
                 continue
             if parts[0] == "profiles":
                 profiles.command(parts[1:])

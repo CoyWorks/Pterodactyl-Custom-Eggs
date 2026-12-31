@@ -514,3 +514,28 @@ select:focus-visible {
   justify-content: flex-start;
   margin-top: 8px;
 }
+.entry {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 12px 0;
+}
+.entry > div:first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.entry small {
+  color: var(--muted);
+  display: block;
+}
+#player label {
+  display: block;
+  margin-top: 12px;
+}
+#online-rows:not(:empty) {
+  margin-bottom: 20px;
+}

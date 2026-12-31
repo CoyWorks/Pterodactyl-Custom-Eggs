@@ -41,7 +41,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 3. Reusable profiles (#61). Done.
 4. Crash detection with a limited automatic start (#56). Done.
 5. Countdown for stop and restart in the dashboard (#55). Done.
-6. Transfer checks (#62).
+6. One player list for all maps (#116). Done.
 
 Later versions are split into steps when they are next in line.
 
@@ -49,6 +49,7 @@ Later versions are split into steps when they are next in line.
 
 Not planned for a version, but kept open with the label `parked`:
 
+- #62 transfer checks: the shared folder is most likely not visible through the panel, and a normal stop is already refused while players are online. Look again with the backups of 0.8.
 - #63 map switch workflow and #64 transfer tracking: the evidence cannot prove that a transfer finished.
 - #75 mod removal impact analysis: much work for an uncertain result; a verified backup protects better.
 - #77 commands from Discord: a second way to control the servers, which needs roles first.

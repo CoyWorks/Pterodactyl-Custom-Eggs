@@ -87,6 +87,10 @@ def startup_overrides(command):
     return found
 
 
+def exclusive_join(command):
+    return bool(re.search(r"(?:^|\s)-exclusivejoin(?=\s|$|[\"'])", command if isinstance(command, str) else "", re.IGNORECASE))
+
+
 def canonical(value, kind):
     """Values that mean the same compare as equal: 1, 1.0 and 1.000000."""
     text = value.strip().lower()

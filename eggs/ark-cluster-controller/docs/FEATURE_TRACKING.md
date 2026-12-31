@@ -26,7 +26,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#95](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/95) | Per-server configuration profiles and cluster-wide ASE game settings editor | Partial, after 0.6.0 | Reading, comparing, changing and profiles |
 | [#61](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/61) | Shared configuration profiles | Done after 0.6.0 | Named sets of settings, differences per map; no revisions, pinning or layers |
 | [#56](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/56) | Crash detection and recovery | Done after 0.6.0 | Crash or deliberate stop from the activity log; limited automatic start per map |
-| [#62](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/62) | Transfer safety checks | Missing | Documentation only |
+| [#62](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/62) | Transfer safety checks | Parked | Documentation only |
 | [#55](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/55) | Graceful map operations | Partial | Save before stop, locks, retries, failure events and a countdown in the dashboard; includes #60 |
 
 ## 0.8
@@ -53,6 +53,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#76](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/76) | Player activity dashboard | Missing | Current count only |
 | [#111](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/111) | Hint when a player joins another map than last time | Missing | Idea for 0.9 |
 | [#112](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/112) | Public join page for the cluster | Missing | Idea for 0.9 |
+| [#116](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/116) | One player list for all maps | Done after 0.6.0 | Written to the exclusive join list of every map |
 | [#78](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/78) | Scheduled operating modes | Partial | Weekly schedules exist |
 | [#79](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/79) | Role-based access | Missing | One administrator |
 

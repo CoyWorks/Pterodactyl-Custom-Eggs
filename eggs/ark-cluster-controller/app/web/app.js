@@ -683,6 +683,163 @@ $("edit-save").onclick = async () => {
     $("edit-preview").replaceChildren(node("p", e.message, "warning"));
   }
 };
+const listStates = {
+  off: "Not kept in sync",
+  same: "List is up to date",
+  waiting: "New list at the next start by the controller",
+  conflict: "The file was changed outside the controller",
+};
+const exclusiveStates = { start: "on (start command)", on: "on", off: "off" };
+async function loadPlayers(refresh) {
+  const message = $("players-message");
+  $("players-refresh").disabled = true;
+  let view;
+  try {
+    const r = await fetch("/api/players" + (refresh ? "?refresh=1" : ""), {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!r.ok) throw Error();
+    view = await r.json();
+    message.textContent = view.error ?? "";
+    drawPlayers(view);
+  } catch {
+    message.textContent = "Could not read the player list. Try again.";
+  }
+  $("players-refresh").disabled = false;
+}
+async function changePlayers(route, payload) {
+  try {
+    await post("/api/players/" + route, payload);
+    // Maps that are offline get the list in the background.
+    setTimeout(loadPlayers, 1500);
+  } catch (e) {
+    $("players-message").textContent = e.message;
+    return;
+  }
+  loadPlayers();
+}
+function line(heading, detail, ...buttons) {
+  const item = node("div", undefined, "entry"),
+    text = node("div"),
+    box = node("div", undefined, "actions");
+  text.append(
+    node("strong", heading),
+    ...[detail]
+      .flat()
+      .filter(Boolean)
+      .map((part) => node("small", part)),
+  );
+  box.append(...buttons);
+  item.append(text, box);
+  return item;
+}
+function action(label, run) {
+  const b = node("button", label);
+  b.onclick = run;
+  return b;
+}
+function drawPlayers(view) {
+  $("player-rows").replaceChildren(
+    ...view.players.map((p) =>
+      line(
+        p.name || "No name",
+        [p.id, p.note],
+        action("Edit", () => openPlayer(p, true)),
+        action("Remove", () => {
+          if (confirm("Remove " + (p.name || p.id) + "? Running maps follow at their next start."))
+            changePlayers("remove", { id: p.id });
+        }),
+      ),
+    ),
+  );
+  if (!view.players.length) $("player-rows").append(node("p", "The list is empty. Add yourself first.", "muted"));
+  $("player-maps").replaceChildren(
+    ...view.maps.map((m) => {
+      const buttons = [],
+        details = [m.error ?? listStates[m.state]];
+      if (m.state === "conflict") {
+        if (m.extra.length) details.push("Only on this map: " + m.extra.join(", "));
+        if (m.missing) details.push("Missing on this map: " + m.missing);
+        buttons.push(
+          action("Add to list", () => changePlayers("resolve", { map: m.map, mode: "add" })),
+          action("Overwrite file", () => {
+            if (confirm("Replace the file on " + title(m.map) + " with this list?"))
+              changePlayers("resolve", { map: m.map, mode: "overwrite" });
+          }),
+        );
+      }
+      details.push("Only listed players: " + (exclusiveStates[m.exclusive] ?? "unknown"));
+      if (!m.writable)
+        details.push("Changing files is off for this map. Use map edit " + m.map + " game_settings=write.");
+      if (m.sync) buttons.push(action("Stop sync", () => changePlayers("sync", { map: m.map, on: false })));
+      else if (m.writable) buttons.push(action("Keep in sync", () => changePlayers("sync", { map: m.map, on: true })));
+      if (m.writable && (m.exclusive === "on" || (m.exclusive === "off" && m.sync)))
+        buttons.push(
+          action(m.exclusive === "on" ? "Allow everyone…" : "Only listed players…", async () => {
+            await loadSettings();
+            const row = settings && settings.rows.find((r) => r.editable && r.name === "UseExclusiveList");
+            if (row) openEdit(row, [m.map], m.exclusive === "on" ? "False" : "True");
+          }),
+        );
+      return line(title(m.map), details, ...buttons);
+    }),
+  );
+}
+function openPlayer(p, known) {
+  $("player-title").textContent = known ? "Edit player" : "Add player";
+  $("player-id").value = p.id ?? "";
+  $("player-id").readOnly = !!p.id;
+  $("player-name").value = p.name ?? "";
+  $("player-note").value = p.note ?? "";
+  $("player-error").textContent = "";
+  $("player").showModal();
+  $(p.id ? "player-name" : "player-id").focus();
+}
+$("player-new").onclick = () => openPlayer({}, false);
+$("player-cancel").onclick = () => $("player").close();
+$("player-save").onclick = async () => {
+  $("player-save").disabled = true;
+  try {
+    await post("/api/players/save", {
+      id: $("player-id").value.trim(),
+      name: $("player-name").value,
+      note: $("player-note").value,
+    });
+    $("player").close();
+    $("online-rows").replaceChildren();
+    loadPlayers();
+    setTimeout(loadPlayers, 1500);
+  } catch (e) {
+    $("player-error").textContent = e.message;
+  }
+  $("player-save").disabled = false;
+};
+$("players-refresh").onclick = () => loadPlayers(true);
+$("players-online").onclick = async () => {
+  const box = $("online-rows");
+  $("players-online").disabled = true;
+  box.replaceChildren(node("p", "Asking the maps…", "muted"));
+  try {
+    const answer = await post("/api/players/online", {});
+    box.replaceChildren(
+      ...answer.online.map((p) =>
+        line(
+          p.name,
+          [p.id, "Online on " + title(p.map), p.known ? "Already in the list" : null],
+          ...(p.known ? [] : [action("Add", () => openPlayer({ id: p.id, name: p.name }, false))]),
+        ),
+      ),
+    );
+    if (!answer.online.length) box.append(node("p", "Nobody found online.", "muted"));
+    if (answer.unread.length)
+      box.append(node("p", "No complete answer from " + answer.unread.map(title).join(", "), "warning"));
+  } catch (e) {
+    box.replaceChildren(node("p", e.message, "warning"));
+  }
+  $("players-online").disabled = false;
+};
 let profilePlan = null,
   profileRequest = null,
   choices = [];
@@ -1005,11 +1162,16 @@ function drawSettings() {
         : "Nothing found for this choice.";
 }
 function show(page) {
-  for (const name of ["dashboard", "settings-panel", "history-panel", "status-panel"]) $(name).hidden = name !== page;
+  for (const name of ["dashboard", "players-panel", "settings-panel", "history-panel", "status-panel"])
+    $(name).hidden = name !== page;
   $("pages").hidden = page !== "dashboard";
   clearTimeout(statusTimer);
   if (page === "status-panel") loadStatus();
   if (page === "settings-panel") loadSettings();
+  if (page === "players-panel") {
+    $("online-rows").replaceChildren();
+    loadPlayers();
+  }
   if (page === "history-panel") {
     const all = node("option", "All maps");
     all.value = "";

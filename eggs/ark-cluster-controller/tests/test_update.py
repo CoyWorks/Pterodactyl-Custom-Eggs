@@ -164,6 +164,9 @@ class UpdateTests(unittest.TestCase):
     def test_recovery_command_is_connected(self):
         self.assertIn("Crash detection needs health monitoring", self.run_main("recovery"))
 
+    def test_player_list_is_connected(self):
+        self.assertIn("The player list is empty", self.run_main("whitelist"))
+
     def test_profiles_are_connected(self):
         self.assertIn("No profiles yet", self.run_main("profiles"))
 

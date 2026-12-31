@@ -29,3 +29,5 @@ New events in 0.6.0: `operation_interrupted` when the controller was cut off dur
 Since 0.7.0, changes to game settings send `setting_queued`, `setting_applied`, `setting_failed` and `setting_uncertain`. Use `setting_*` to receive them all. `setting_uncertain` means that a map was not started.
 
 Also since 0.7.0: `map_crashed`, `map_crash_restarted`, `map_stopped_outside` and `map_restart_stopped`. `map_*` covers them. The last one means that a map stays down until you act.
+
+The [player list](PLAYERS.md) sends `player_list_written`, `player_list_failed` and `player_list_conflict`, without names or IDs. Use `player_list_*` for all of them.

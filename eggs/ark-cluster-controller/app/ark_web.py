@@ -213,6 +213,9 @@ def event_text(payload):
         "shutdown_failed": ("Shutdown incomplete", "error"),
         "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
         "map_discovered": ("New ARK server found in the panel; see Status", "info"),
+        "player_list_written": ("Player list updated", "success"),
+        "player_list_failed": ("Player list not updated; see the console", "error"),
+        "player_list_conflict": ("Player list was changed outside the controller; see Players", "warning"),
         "map_crashed": ("Map went down without being stopped", "error"),
         "map_crash_restarted": ("Map crashed and was started again by the panel", "warning"),
         "map_stopped_outside": ("Map was stopped outside this controller", "info"),
@@ -267,7 +270,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -534,6 +537,28 @@ class WebConsole:
             return self.plan_profile(data["name"], data["maps"])
         return None
 
+    def player_list(self, *, refresh=False):
+        if not self.whitelist:
+            return {"players": [], "maps": [], "error": None}
+        try:
+            return {**self.whitelist.view(refresh=refresh), "error": None}
+        except ValueError as exc:
+            return {"players": [], "maps": [], "error": str(exc)}
+
+    def player_post(self, path, data):
+        """Answer for /api/players/..., or None for an unknown request."""
+        actions = {"/api/players/save": (("id", "name", "note"), lambda: self.whitelist.put(data["id"], data["name"], data["note"])),
+                   "/api/players/remove": (("id",), lambda: self.whitelist.remove(data["id"])),
+                   "/api/players/sync": (("map", "on"), lambda: self.whitelist.sync(data["map"], data["on"])),
+                   "/api/players/resolve": (("map", "mode"), lambda: self.whitelist.resolve(data["map"], data["mode"]))}
+        if self.whitelist and path == "/api/players/online" and not data:
+            return self.whitelist.online()
+        if not self.whitelist or path not in actions or set(data) != set(actions[path][0]):
+            return None
+        self.changeable()
+        actions[path][1]()
+        return {"accepted": True}
+
     def cancel_setting(self, number):
         if not self.editor:
             raise ValueError("Unknown request")
@@ -726,6 +751,8 @@ class WebConsole:
                     self.send(200, console.status_page())
                 elif self.path in ("/api/settings", "/api/settings?refresh=1"):
                     self.send(200, console.game_settings(refresh=self.path.endswith("=1")))
+                elif self.path in ("/api/players", "/api/players?refresh=1"):
+                    self.send(200, console.player_list(refresh=self.path.endswith("=1")))
                 elif self.path == "/api/profiles":
                     self.send(200, console.profile_list())
                 elif self.path.partition("?")[0] == "/api/history":
@@ -765,6 +792,8 @@ class WebConsole:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
                     elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
                         self.send(200, console.plan_undo(data["ids"]))
+                    elif self.path.startswith("/api/players/") and (answer := console.player_post(self.path, data)) is not None:
+                        self.send(200, answer)
                     elif self.path.startswith("/api/profiles/") and (answer := console.profile_post(self.path, data)) is not None:
                         self.send(200, answer)
                     elif self.path == "/api/settings/save" and set(data) == {"token"}:
@@ -793,13 +822,14 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None, editor=None, recovery=None, profiles=None):
+def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None, editor=None, recovery=None, profiles=None, whitelist=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
         web.scheduler, web.inventory, web.settings_reader, web.editor, web.recovery, web.profiles = scheduler, inventory, settings_reader, editor, recovery, profiles
+        web.whitelist = whitelist
         previous = ctl.event_sink
 
         def dispatch(event):

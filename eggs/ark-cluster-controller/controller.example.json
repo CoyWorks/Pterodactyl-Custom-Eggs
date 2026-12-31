@@ -112,6 +112,7 @@
         "map_*",
         "cluster_*",
         "setting_*",
+        "player_list_*",
         "save_verified",
         "save_verification_*"
       ]
