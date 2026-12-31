@@ -10,7 +10,7 @@ import stat
 import urllib.parse
 
 KEY_GLOBS = ("api.key", "backup.key", "webui.key", "rcon.*.key", "discord.*.key")
-CONFIG_FILES = ("controller.json", "controller.json.previous", "webui.json", "settings-profiles.json")
+CONFIG_FILES = ("controller.json", "controller.json.previous", "webui.json", "settings-profiles.json", "player-list.json")
 DATA_FILES = ("scheduler-state.json", ".shutdown-incomplete", ".update-prepared")
 FOLDERS = {"config": 0o755, "secrets": 0o700, "data": 0o700}
 # The controller writes these itself, so the most recent one is right.

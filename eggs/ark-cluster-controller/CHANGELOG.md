@@ -9,6 +9,7 @@
 - Stop and Restart in the dashboard can warn players first and continue after 1 to 60 minutes. The page shows the remaining time and a Cancel button. Players also see when a countdown is cancelled, and warnings say minutes instead of seconds where that fits.
 - Save game settings as a profile and apply it to other maps, with a preview and one undo per map. The list shows how much each map differs. See [Profiles](docs/GAME_SETTINGS.md#profiles).
 - Several settings that change together give one event and one line, instead of one for each setting.
+- One list of allowed players for all maps, on the new Players page or with `whitelist`. The controller writes it to ARK's exclusive join list while a map is offline, and refuses to turn that on for a map with an empty list. See [Allowed players](docs/PLAYERS.md).
 - Keep console messages that are written at the same moment on separate lines.
 
 ## 0.6.0 — Memory, history and cluster insight

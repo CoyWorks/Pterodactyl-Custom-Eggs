@@ -30,7 +30,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above 
 QUICKSTART = "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/main/eggs/ark-cluster-controller/docs/QUICKSTART.md"
 STALE_WORLD_SECONDS = 2 * 3600
 DISCORD_EVENTS = ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*",
-                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied", "map_*", "cluster_*", "setting_*"]
+                  "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied", "map_*", "cluster_*", "setting_*", "player_list_*"]
 
 
 def web_enabled(root):

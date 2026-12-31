@@ -15,6 +15,7 @@
         <span id="version" class="muted"></span>
       </div>
       <nav id="pages" class="actions">
+        <button data-page="players" class="quiet">Players</button>
         <button data-page="settings" class="quiet">Settings</button>
         <button data-page="history" class="quiet">History</button>
         <button data-page="status" class="quiet">Status</button>
@@ -63,6 +64,34 @@
           </div>
           <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
         </section>
+      </section>
+      <section id="players-panel" hidden>
+        <div class="sectionhead">
+          <h2>Players</h2>
+          <div class="actions">
+            <button id="players-refresh">Read again</button><button class="back">Back to dashboard</button>
+          </div>
+        </div>
+        <p id="players-message" class="warning" role="status"></p>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Allowed players</h2>
+            <div class="actions">
+              <button id="players-online">Who is online?</button
+              ><button id="player-new" class="primary">Add player</button>
+            </div>
+          </div>
+          <div id="online-rows"></div>
+          <div id="player-rows"></div>
+        </section>
+        <section class="activity">
+          <h2>Maps</h2>
+          <div id="player-maps"></div>
+        </section>
+        <p class="muted">
+          Maps get only the IDs, and use the list only when "Only listed players" is on. A change works after the map
+          starts again. Names and notes stay in the controller.
+        </p>
       </section>
       <section id="settings-panel" hidden>
         <div class="sectionhead">
@@ -124,6 +153,20 @@
         <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
       </section>
     </main>
+    <dialog id="player" aria-labelledby="player-title">
+      <h2 id="player-title">Add player</h2>
+      <label for="player-id">Steam ID or Epic ID</label>
+      <input id="player-id" inputmode="numeric" maxlength="19" autocomplete="off" />
+      <p class="muted">17 digits for Steam, 19 for Epic. A player sees it with whoami in the game console.</p>
+      <label for="player-name">Name</label>
+      <input id="player-name" maxlength="40" autocomplete="off" />
+      <label for="player-note">Note</label>
+      <input id="player-note" maxlength="100" autocomplete="off" />
+      <p id="player-error" class="warning" role="status"></p>
+      <div class="actions">
+        <button id="player-cancel">Cancel</button><button id="player-save" class="primary">Save player</button>
+      </div>
+    </dialog>
     <dialog id="profiles" aria-labelledby="profiles-title">
       <h2 id="profiles-title">Profiles</h2>
       <section id="profiles-list">

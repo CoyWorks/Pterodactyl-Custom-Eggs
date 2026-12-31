@@ -206,6 +206,7 @@ class SettingsEditor:
     def __init__(self, ctl, reader):
         self.ctl, self.reader, self.journal = ctl, reader, ctl.journal
         ctl.before_start = self.before_start
+        self.refuse = lambda alias, name, value, now=False: None  # set by the player list
 
     # --- Files in the panel ---
 
@@ -271,6 +272,9 @@ class SettingsEditor:
                     text, encode = texts[file]
                     try:
                         value = clean_value(name, value)
+                        reason = self.refuse(alias, entry["name"], value)
+                        if reason:
+                            raise Rejected(reason)
                         given = overrides.get(sid, {}) if entry["kind"] != "extra" else {}
                         if entry["name"].lower() in given:
                             if same_value(name, given[entry["name"].lower()], value):
@@ -412,7 +416,16 @@ class SettingsEditor:
             changes = [{**item, "status": "waiting"} for item in changes]
         else:
             raw = self.original(sid, file, names)
-        new, rejected, previous = self.planned(raw, changes)
+        refused = {}
+        for item in changes:
+            try:
+                reason = self.refuse(alias, entry_of(item["name"])["name"], item["value"], now=True)
+            except Rejected as exc:
+                reason = str(exc)
+            if reason:
+                refused[item["id"]] = reason
+        new, rejected, previous = self.planned(raw, [item for item in changes if item["id"] not in refused])
+        rejected.update(refused)
         for item in changes:
             if item["id"] in rejected:
                 self.journal.finish_change(item["id"], "failed", reason=rejected[item["id"]])
