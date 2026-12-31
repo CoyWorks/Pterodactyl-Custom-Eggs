@@ -17,7 +17,7 @@ import urllib.request
 import uuid
 
 # The release build replaces this with the version of the release tag.
-CONTROLLER_VERSION = "0.7.0-dev"
+CONTROLLER_VERSION = "0.8.0-dev"
 USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
 DISCORD_DRAIN_SECONDS = 5
 
@@ -26,7 +26,7 @@ class TransientMetadataError(RuntimeError):
     """A retryable metadata observation failure, not an integrity failure."""
 
 
-BACKUP_DEFAULTS = {"enabled": False, "spool_path": "/ark-backup-bridge", "timeout_seconds": 180,
+BACKUP_DEFAULTS = {"enabled": False, "method": "bridge", "verify": True, "retain": None, "spool_path": "/ark-backup-bridge", "timeout_seconds": 180,
                    "policy": "off", "coordinated_restart": False}
 
 
@@ -37,6 +37,17 @@ def backup_settings(config):
     value = {**BACKUP_DEFAULTS, **raw}
     if type(value["enabled"]) is not bool or type(value["coordinated_restart"]) is not bool:
         raise ValueError("Invalid backup flags")
+    if value["method"] not in ("bridge", "panel") or type(value["verify"]) is not bool:
+        raise ValueError("backup.method must be bridge or panel, and backup.verify true or false")
+    if value["retain"] is not None:
+        retain = value["retain"]
+        if (not isinstance(retain, dict) or set(retain) != {"last", "daily", "weekly"}
+                or any(type(amount) is not int or not 0 <= amount <= 100 for amount in retain.values()) or retain["last"] < 1):
+            raise ValueError("backup.retain needs last (1 or more), daily and weekly, each at most 100")
+        if value["method"] != "panel":
+            raise ValueError("backup.retain only works with backup.method panel; the bridge has its own setting")
+    if value["method"] == "panel" and value["coordinated_restart"]:
+        raise ValueError("backup.coordinated_restart needs the bridge; the panel cannot include the shared cluster folder")
     if value["policy"] not in ("off", "best-effort", "required"):
         raise ValueError("backup.policy must be off, best-effort or required")
     if not value["enabled"] and (value["policy"] != "off" or value["coordinated_restart"]):
@@ -217,7 +228,7 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
 def event_severity(kind):
     if kind.endswith(("_failed", "_timeout")) or kind in ("health_alert", "operation_interrupted", "cluster_problem", "setting_failed", "setting_uncertain", "map_crashed", "map_restart_stopped"):
         return "error"
-    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind in ("maintenance_countdown", "web_denied", "map_missing", "map_crash_restarted", "player_list_conflict"):
+    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind in ("maintenance_countdown", "restore_started", "web_denied", "map_missing", "map_crash_restarted", "player_list_conflict"):
         return "warning"
     return "info"
 

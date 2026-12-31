@@ -101,6 +101,7 @@ class JournalTests(JournalCase):
         journal.execute("DROP TABLE events")
         journal.execute("DROP TABLE seen")
         journal.execute("DROP TABLE changes")
+        journal.execute("DROP TABLE backup_checks")
         journal.execute("PRAGMA user_version=1")
         journal.close()
         journal = self.journal()

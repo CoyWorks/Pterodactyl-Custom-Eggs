@@ -35,9 +35,9 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | --- | --- | --- | --- |
 | [#13](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/13) | Verify SaveWorld using world-file modification monitoring | Partial | Save file verification exists; no manifest per snapshot |
 | [#5](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/5) | Backup integration with world and CrossARK restore points | Partial | Coordinated offline snapshots exist through the bridge |
-| [#66](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/66) | Safe restore workflow | Partial | `ark_restore.py` restores one world on the node |
-| [#67](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/67) | Retention policies | Partial | Fixed number per scope |
-| [#68](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/68) | Backup integrity checks | Partial | SHA-256 with cache and full check on request |
+| [#66](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/66) | Safe restore workflow | Done after 0.7.0 | Restore of one map with check and safety backup; no drill in which ARK loads the world |
+| [#67](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/67) | Retention policies | Done after 0.7.0 | Newest, daily and weekly, after a new checked backup |
+| [#68](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/68) | Backup integrity checks | Done after 0.7.0 | Checksum and full read of every backup |
 
 ## 0.9
 

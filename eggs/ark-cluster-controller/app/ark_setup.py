@@ -18,7 +18,8 @@ import sys
 import tempfile
 import urllib.parse
 
-from ark_integrations import webhook_url
+from ark_backups import check_rows
+from ark_integrations import backup_settings, webhook_url
 from ark_maintenance import count_players, player_settings
 from ark_inventory import cluster_findings, describe
 from ark_paths import KEY_GLOBS, LayoutError, adopt, is_example, locate, make_folders
@@ -29,7 +30,7 @@ from ark_settings import read_mode
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the server root, above app/
 QUICKSTART = "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/main/eggs/ark-cluster-controller/docs/QUICKSTART.md"
 STALE_WORLD_SECONDS = 2 * 3600
-DISCORD_EVENTS = ["health_alert", "health_recovered", "schedule_*", "backup_*", "operation_*", "maintenance_*",
+DISCORD_EVENTS = ["health_alert", "health_recovered", "schedule_*", "backup_*", "restore_*", "operation_*", "maintenance_*",
                   "restart_failed", "shutdown_failed", "save_verification_*", "update_available", "web_denied", "map_*", "cluster_*", "setting_*", "player_list_*"]
 
 
@@ -61,7 +62,7 @@ def expected_keys(config, root):
     if config.get("discord", {}).get("enabled"):
         keys += [(f"discord.{name}.key", f"Discord webhook URL for {name}")
                  for name in config["discord"].get("destinations", {})]
-    if config.get("backup", {}).get("enabled"):
+    if config.get("backup", {}).get("enabled") and config["backup"].get("method", "bridge") == "bridge":
         keys.append(("backup.key", "the secret shared with the backup bridge"))
     return keys
 
@@ -168,6 +169,9 @@ def check_map(ctl, name, spec, probe):
             needed |= {"file.read", "file.read-content"} | ({"file.create"} if read_mode(spec) == "write" else set())
         if restart_mode(spec) == "on":
             needed.add("activity.read")
+        backup = backup_settings(ctl.config)
+        if backup["enabled"] and backup["method"] == "panel":
+            needed |= {"backup.create", "backup.read"} | ({"backup.download"} if backup["verify"] else set()) | ({"backup.delete"} if backup["retain"] else set())
         if "*" in granted:
             lines.append(("WARN", f"{name}: the API account is an administrator or owner; use a dedicated subuser instead"))
         elif needed - granted:
@@ -223,6 +227,11 @@ def check_map(ctl, name, spec, probe):
 
 def check_backup(ctl):
     """Read the status of the bridge and its watchers. Makes no backup."""
+    if backup_settings(ctl.config)["method"] == "panel":
+        try:
+            return check_rows(ctl, ctl.api.servers())
+        except Exception as exc:
+            return [("FAIL", f"backup limits could not be read: {reason(exc)}")]
     try:
         result = ctl.backup.request("status", timeout=15)
     except Exception as exc:

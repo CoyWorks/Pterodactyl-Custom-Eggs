@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, count_players, player_settings, schedule_settings, parse_delay
+from ark_backups import BackupMethod, PanelBackups, switch
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
@@ -64,9 +65,9 @@ class ApiClient:
     def request(self, server_id, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False):
         return self.call(f"/servers/{server_id}/{endpoint}", endpoint, payload, timeout=timeout, max_bytes=max_bytes, raw=raw)
 
-    def call(self, path, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False, content=None):
+    def call(self, path, endpoint, payload=None, *, timeout=15, max_bytes=None, raw=False, content=None, method=None):
         """content sends these exact bytes; payload is sent as JSON."""
-        writing = payload is not None or content is not None
+        writing = payload is not None or content is not None or method is not None
         try:
             token = self.key_path.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
@@ -78,7 +79,7 @@ class ApiClient:
             data=content if content is not None else None if payload is None else json.dumps(payload).encode(),
             headers={"Authorization": "Bearer " + token, "Accept": "application/json",
                      "Content-Type": "application/json" if content is None else "text/plain", "User-Agent": USER_AGENT},
-            method="POST" if writing else "GET",
+            method=method or ("POST" if writing else "GET"),
         )
         try:
             with self.opener.open(req, timeout=timeout) as result:
@@ -114,6 +115,7 @@ class ApiClient:
                                "node": item.get("node"), "ip": primary.get("ip"), "port": primary.get("port"),
                                "memory": memory if type(memory) is int and memory > 0 else None,
                                "suspended": bool(item.get("is_suspended")), "installing": bool(item.get("is_installing")),
+                               "backup_limit": (item.get("feature_limits") or {}).get("backups"),
                                "transferring": bool(item.get("is_transferring")), "facts": startup_facts(item.get("invocation")),
                                "overrides": startup_overrides(item.get("invocation")), "exclusive": exclusive_join(item.get("invocation")),
                                "addresses": [x["attributes"]["ip"] for x in allocations if x["attributes"].get("ip")]})
@@ -140,6 +142,37 @@ class ApiClient:
 
     def state(self, server_id, *, timeout=15):
         return self.resources(server_id, timeout=timeout)["current_state"]
+
+    def backups(self, server_id):
+        found = []
+        for page in range(1, 11):
+            data = self.request(server_id, f"backups?per_page=50&page={page}", max_bytes=4 * 1024 * 1024)
+            found += [item["attributes"] for item in data["data"]]
+            if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
+                break
+        return found
+
+    def create_backup(self, server_id, name, ignored):
+        return self.request(server_id, "backups", {"name": name, "ignored": ignored, "is_locked": False}, timeout=60)["attributes"]["uuid"]
+
+    def delete_backup(self, server_id, uuid):
+        self.call(f"/servers/{server_id}/backups/{uuid}", "backups/delete", timeout=60, method="DELETE")
+
+    def lock_backup(self, server_id, uuid):
+        """Switches the lock and returns the new state."""
+        return bool(self.call(f"/servers/{server_id}/backups/{uuid}/lock", "backups/lock", {})["attributes"]["is_locked"])
+
+    def backup_url(self, server_id, uuid):
+        """A temporary address that contains its own key; never log it."""
+        return self.call(f"/servers/{server_id}/backups/{uuid}/download", "backups/download")["attributes"]["url"]
+
+    def restore_backup(self, server_id, uuid):
+        # truncate would delete every file of the server first; never use it.
+        self.call(f"/servers/{server_id}/backups/{uuid}/restore", "backups/restore", {"truncate": False}, timeout=120)
+
+    def server_status(self, server_id):
+        """None when normal, or for example restoring_backup."""
+        return self.call(f"/servers/{server_id}", "server", max_bytes=1024 * 1024)["attributes"].get("status")
 
     def power_history(self, server_id, *, timeout=15):
         """Recent (event, time) of power actions and reinstalls; needs the permission activity.read."""
@@ -368,7 +401,7 @@ def validate_config(data):
         if restart_mode(spec) == "on" and not (isinstance(data.get("health"), dict) and data["health"].get("enabled") is True):
             raise ValueError(f"{name}: crash_restart needs health.enabled=true")
         verification = verification_settings(spec)
-        if verification["enabled"] and verification["method"] == "bridge" and not backup_settings(data)["enabled"]:
+        if verification["enabled"] and verification["method"] == "bridge" and not (backup_settings(data)["enabled"] and backup_settings(data)["method"] == "bridge"):
             raise ValueError(f"{name}: bridge verification requires backup.enabled")
     health_settings(data)
     player_settings(data)
@@ -403,7 +436,7 @@ class Controller:
         self.log = log
         self.event_sink = None
         self.players = PlayerAwareness(self)
-        self.backup = BackupClient(self, ROOT / "secrets", atomic_write)
+        self.backup = BackupMethod(self, BackupClient(self, ROOT / "secrets", atomic_write), PanelBackups(self, clock=clock, sleep=sleep))
         self.save_verifier = SaveVerifier(self)
         self.lock = threading.RLock()
         self.manual_maintenance_pending = False
@@ -786,7 +819,7 @@ class Controller:
         if cmd == "backup":
             settings = backup_settings(self.config)
             if not settings["enabled"]:
-                self.say("Backup bridge disabled.")
+                self.say("Backups are off; see the guide Backups.")
                 return False
             ok, states = self.parallel(self.prepare_stop, names)
             if not ok or any(state == "stopping" for state in states.values()):
@@ -1519,6 +1552,7 @@ def serve(journal):
         ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
+        ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID")
         ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
         ctl.say("      recovery (maps that crashed and their automatic start)")
@@ -1554,6 +1588,8 @@ def serve(journal):
     profiles = Profiles(ctl, settings, editor, locate(ROOT, "settings-profiles.json"), atomic_write)
     whitelist = PlayerList(ctl, editor, locate(ROOT, "player-list.json"), atomic_write)
     web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
+    if web:
+        web.store = store
     for line in sys.stdin:
         try:
             # Free text: parse before shell-style quoting, so apostrophes work.
@@ -1673,6 +1709,8 @@ def serve(journal):
                     scheduler.cancel_manual()
                 else:
                     raise ValueError("Use maintenance status or maintenance cancel")
+                continue
+            if parts[0] == "backup" and ctl.backup.panel.command(parts[1:], lambda **wanted: switch(store, **wanted)):
                 continue
             if parts in (["backup", "status"], ["backup", "verify"]):
                 ctl.backup.status(force=parts[1] == "verify")
