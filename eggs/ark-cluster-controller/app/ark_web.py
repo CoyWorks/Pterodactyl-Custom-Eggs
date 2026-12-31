@@ -194,7 +194,7 @@ def event_text(payload):
                 "success" if kind == "operation_completed" else "error")
     if kind in SETTING_TEXTS:
         name = str(payload.get("setting", ""))
-        return SETTING_TEXTS[kind][0] + (f": {name}" if SAFE_NAME.fullmatch(name) and not SECRET.search(name) else ""), SETTING_TEXTS[kind][1]
+        return SETTING_TEXTS[kind][0] + (f": {name}" if (SAFE_NAME.fullmatch(name) or re.fullmatch(r"\d{1,4} settings", name)) and not SECRET.search(name) else ""), SETTING_TEXTS[kind][1]
     if kind == "maintenance_blocked":
         cause = {"players present": "players are online", "player count unknown": "the number of players is unknown"}.get(
             payload.get("reason"), "players present or player state unknown")
@@ -267,7 +267,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -476,24 +476,63 @@ class WebConsole:
                 "rows": [{**row, "ref": ref, "kind": kind, "editable": ref is not None}
                          for row in result["rows"] for ref, kind in [reference(row)]]}
 
-    def plan_setting(self, name, value, maps):
-        """Preview; the returned token stands for exactly this change."""
+    def changeable(self):
         if not self.editor or not self.ctl.enabled or self.ctl.reserved():
             raise ValueError("Controller is read-only or maintenance or an update is pending")
-        plan = self.editor.preview(name, value, maps)
-        ready = [row["map"] for row in plan["maps"] if not row["error"]]
-        token = secrets.token_urlsafe(24) if ready else None
+
+    def keep_plan(self, items):
+        """The returned token stands for exactly these changes."""
+        token = secrets.token_urlsafe(24) if items else None
         with self.lock:
-            self.plan = (token, plan["name"], plan["value"], ready, self.clock() + 300) if ready else None
-        return {**plan, "token": token}
+            self.plan = (token, items, self.clock() + 300) if items else None
+        return token
+
+    def plan_setting(self, name, value, maps):
+        self.changeable()
+        plan = self.editor.preview(name, value, maps)
+        return {**plan, "token": self.keep_plan([(row["map"], {plan["name"]: plan["value"]}) for row in plan["maps"] if not row["error"]])}
+
+    def plan_profile(self, name, maps):
+        self.changeable()
+        rows = self.editor.preview_many(self.profiles.values(name), maps)
+        return {"maps": rows, "token": self.keep_plan(self.editor.ready(rows))}
+
+    def plan_undo(self, ids):
+        self.changeable()
+        alias, values = self.editor.undo_values(ids)
+        rows = self.editor.preview_many(values, [alias])
+        return {"maps": rows, "token": self.keep_plan(self.editor.ready(rows))}
 
     def save_setting(self, token):
         with self.lock:
             plan, self.plan = self.plan, None
-        if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[4]:
+        if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[2]:
             raise ValueError("The preview expired; look at the change again")
-        self.editor.queue(plan[1], plan[2], plan[3], "web")
+        self.editor.queue_many(plan[1], "web")
         return {"accepted": True}
+
+    def profile_list(self):
+        if not self.profiles:
+            return {"profiles": [], "error": None}
+        try:
+            return {"profiles": self.profiles.view(), "error": None}
+        except ValueError as exc:
+            return {"profiles": [], "error": str(exc)}
+
+    def profile_post(self, path, data):
+        """Answer for /api/profiles/..., or None for an unknown request."""
+        if not self.profiles:
+            return None
+        if path == "/api/profiles/choices" and set(data) == {"map"}:
+            return {"settings": self.profiles.candidates(data["map"])}
+        if path == "/api/profiles/save" and set(data) == {"name", "map", "settings"} and isinstance(data["settings"], list):
+            return {"count": self.profiles.save(data["name"], data["map"], data["settings"])}
+        if path == "/api/profiles/delete" and set(data) == {"name"}:
+            self.profiles.delete(data["name"])
+            return {"accepted": True}
+        if path == "/api/profiles/preview" and set(data) == {"name", "maps"}:
+            return self.plan_profile(data["name"], data["maps"])
+        return None
 
     def cancel_setting(self, number):
         if not self.editor:
@@ -687,6 +726,8 @@ class WebConsole:
                     self.send(200, console.status_page())
                 elif self.path in ("/api/settings", "/api/settings?refresh=1"):
                     self.send(200, console.game_settings(refresh=self.path.endswith("=1")))
+                elif self.path == "/api/profiles":
+                    self.send(200, console.profile_list())
                 elif self.path.partition("?")[0] == "/api/history":
                     try:
                         self.send(200, console.history(self.path.partition("?")[2]))
@@ -709,7 +750,7 @@ class WebConsole:
                             or self.headers.get("Content-Type") != "application/json"):
                         raise ValueError("Invalid request")
                     size = int(lengths[0])
-                    if not 0 < size <= 4096:
+                    if not 0 < size <= 65536:  # a profile can name many settings
                         raise ValueError("Invalid request size")
                     data = json.loads(self.rfile.read(size))
                     if not isinstance(data, dict):
@@ -722,6 +763,10 @@ class WebConsole:
                         self.send(200, console.cancel_countdown())
                     elif self.path == "/api/settings/preview" and set(data) == {"name", "value", "maps"}:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
+                    elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
+                        self.send(200, console.plan_undo(data["ids"]))
+                    elif self.path.startswith("/api/profiles/") and (answer := console.profile_post(self.path, data)) is not None:
+                        self.send(200, answer)
                     elif self.path == "/api/settings/save" and set(data) == {"token"}:
                         self.send(202, console.save_setting(data["token"]))
                     elif self.path == "/api/settings/cancel" and set(data) == {"id"}:
@@ -748,13 +793,13 @@ class WebConsole:
             self.httpd.server_close()
 
 
-def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None, editor=None, recovery=None):
+def start_web(ctl, monitor, guard, root, scheduler=None, inventory=None, settings_reader=None, editor=None, recovery=None, profiles=None):
     try:
         settings = load_settings(root)
         if settings is None:
             return None
         web = WebConsole(ctl, monitor, guard, settings)
-        web.scheduler, web.inventory, web.settings_reader, web.editor, web.recovery = scheduler, inventory, settings_reader, editor, recovery
+        web.scheduler, web.inventory, web.settings_reader, web.editor, web.recovery, web.profiles = scheduler, inventory, settings_reader, editor, recovery, profiles
         previous = ctl.event_sink
 
         def dispatch(event):

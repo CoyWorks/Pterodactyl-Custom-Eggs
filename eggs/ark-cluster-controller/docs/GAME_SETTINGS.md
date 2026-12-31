@@ -74,6 +74,31 @@ If the original cannot be confirmed either, the map is **not started**, because 
 
 **What cannot be changed here:** passwords, web addresses, the list of mods, RCON, ports, lists such as loot and engram overrides, and text of mods. A setting in the start command is refused too, because the start command overrides the file; change it under **Startup** in the panel. The controller checks the type of a value, not whether it is sensible for your game.
 
+## Profiles
+
+A profile is a named set of settings, such as `Standard` or `Event weekend`. Select **Profiles** on the Settings page.
+
+- **New profile** takes the current values of one map. You choose which settings go in. Settings that another map or profile uses, but this map does not, are stored as ARK's default.
+- The list shows per map how many settings differ from the profile.
+- **Apply** shows a preview per map first. After that it works like any other change: a map that is offline is changed right away, a running map at the next start or restart by the controller. **Undo** under **Recent changes** puts the replaced values of one map back together.
+- To change a profile, change a map and save the profile again with the same name. Saving or deleting a profile never changes a map.
+
+**A profile only changes the settings it contains.** Going back from `Event weekend` to `Standard` works when `Standard` contains every setting that the event changed. If you add a setting to the event later, save `Standard` again while the normal values are active.
+
+Not part of a profile: server name and welcome message, because they belong to one map, and everything that [cannot be changed here](#change-settings). A mod setting is skipped on a map that does not have it in its file. A setting in the start command is skipped too.
+
+In the console:
+
+```text
+profiles
+profiles save island Standard
+profiles apply all Standard
+profiles show Standard
+profiles delete Standard
+```
+
+`profiles save` takes all suitable settings; choosing is possible in the dashboard. `profiles apply` shows the changes and saves them without a separate confirmation. The profiles are in `config/settings-profiles.json`, without passwords. If you edit that file by hand and make a mistake, the controller says so and does not overwrite it.
+
 ## Good to know
 
 - The controller reads only `GameUserSettings.ini` and `Game.ini` in `ShooterGame/Saved/Config/LinuxServer`, and only when you open the page, use the command or change a setting. The result is kept in memory for five minutes. Every read is visible in the activity log of the map in the panel.

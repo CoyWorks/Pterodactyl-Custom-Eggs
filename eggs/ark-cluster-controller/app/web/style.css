@@ -483,3 +483,34 @@ select:focus-visible {
   margin-top: 6px;
   width: 100%;
 }
+#profiles select,
+#profiles #profile-name {
+  box-sizing: border-box;
+  margin: 6px 0 12px;
+  width: 100%;
+}
+#profiles fieldset {
+  border: 0;
+  margin: 12px 0;
+  padding: 0;
+}
+#profiles fieldset .check,
+.choices .check {
+  margin: 8px 0;
+}
+.choices {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.profile {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.profile h3,
+.profile p {
+  margin: 0 0 6px;
+}
+.actions.start {
+  justify-content: flex-start;
+  margin-top: 8px;
+}

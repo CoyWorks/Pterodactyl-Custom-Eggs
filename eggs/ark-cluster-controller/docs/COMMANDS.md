@@ -25,6 +25,8 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | settings / settings MAP | Show the differences in game settings between the maps, or what one map changes from the defaults; see [Game settings](GAME_SETTINGS.md). |
 | settings set MAP\|all NAME VALUE\|default | Change a game setting now, or at the next start when the map is running. |
 | settings changes / settings cancel ID / settings accept MAP | List changes, cancel a waiting one, or accept the current file after a failed write. |
+| profiles / profiles show NAME | List settings profiles and how much each map differs, or show one; see [Game settings](GAME_SETTINGS.md#profiles). |
+| profiles save MAP NAME / profiles apply MAP\|all NAME / profiles delete NAME | Make a profile from a map, apply it, or delete it. |
 | history | Show the last 20 operations with time, source and result. |
 | history events [MAP] / history problems [MAP] | Show the last 20 events, or only warnings and errors, for all maps or one map. |
 | setup | Create the key files this configuration needs, as empty private files to fill in under Files. Creates `secrets/webui.key` with a random password if the dashboard is enabled. |

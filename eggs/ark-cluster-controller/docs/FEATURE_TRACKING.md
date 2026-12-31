@@ -23,8 +23,8 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 
 | Issue | Feature | In 0.5.0 | Notes |
 | --- | --- | --- | --- |
-| [#95](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/95) | Per-server configuration profiles and cluster-wide ASE game settings editor | Partial, after 0.6.0 | Reading, comparing and changing; profiles follow |
-| [#61](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/61) | Shared configuration profiles | Missing | Includes #57 |
+| [#95](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/95) | Per-server configuration profiles and cluster-wide ASE game settings editor | Partial, after 0.6.0 | Reading, comparing, changing and profiles |
+| [#61](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/61) | Shared configuration profiles | Done after 0.6.0 | Named sets of settings, differences per map; no revisions, pinning or layers |
 | [#56](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/56) | Crash detection and recovery | Done after 0.6.0 | Crash or deliberate stop from the activity log; limited automatic start per map |
 | [#62](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/62) | Transfer safety checks | Missing | Documentation only |
 | [#55](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/55) | Graceful map operations | Partial | Save before stop, locks, retries, failure events and a countdown in the dashboard; includes #60 |

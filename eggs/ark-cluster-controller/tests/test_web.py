@@ -221,7 +221,7 @@ class WebTests(unittest.TestCase):
                     "save_verification_": ("failed", "timeout")}
         ignored = {"health_state_changed", "health_alert_suppressed"}  # visible in map status
         kinds = {"operation_failed", "operation_completed"}
-        for name in ("ark_controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_recovery.py", "ark_settings_edit.py"):
+        for name in ("ark_controller.py", "ark_maintenance.py", "ark_integrations.py", "ark_save_verification.py", "ark_recovery.py", "ark_settings_edit.py", "ark_profiles.py"):
             source = (paths.APP / name).read_text(encoding="utf-8")
             for kind, dynamic in re.findall(r'\bemit\(\s*"([a-z_]+)"(\s*\+)?', source):
                 kinds |= {kind + suffix for suffix in prefixes[kind]} if dynamic else {kind}
@@ -351,7 +351,7 @@ class WebTests(unittest.TestCase):
         self.addCleanup(web.close)
         login = "Basic " + base64.b64encode(b"admin:" + b"ab" * 32).decode()
         pages = {}
-        for path in ("/", "/api/state", "/api/status", "/api/history", "/api/settings", "/api/settings?refresh=1"):
+        for path in ("/", "/api/state", "/api/status", "/api/history", "/api/settings", "/api/settings?refresh=1", "/api/profiles"):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             connection.request("GET", path, headers={"Host": f"127.0.0.1:{port}", "Authorization": login})
             response = connection.getresponse()

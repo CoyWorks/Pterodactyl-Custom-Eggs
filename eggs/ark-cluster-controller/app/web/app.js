@@ -515,14 +515,27 @@ function drawChanges() {
   const box = $("settings-changes"),
     unfolded = !!box.querySelector("details[open]"),
     open = settings.changes.filter((c) => ["waiting", "writing"].includes(c.status)),
-    recent = settings.changes.filter((c) => !open.includes(c)).slice(0, 5);
+    groups = new Map();
+  // Changes that were saved together, such as a profile, are one line per map.
+  for (const c of settings.changes) {
+    const key = [c.created, c.map, c.status, c.status === "failed" ? c.id : ""].join("|");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
+  }
+  const recent = [...groups.values()].filter((group) => !open.includes(group[0])).slice(0, 5);
   box.replaceChildren();
   if (!open.length && !recent.length) return;
   const waiting = node("ul", undefined, "changes"),
     finished = node("ul", undefined, "changes");
-  for (const c of [...open, ...recent]) {
-    const li = node("li"),
-      text = node("span", title(c.map) + " · " + c.name + " → " + (c.value ?? "default"));
+  for (const group of [...[...groups.values()].filter((group) => open.includes(group[0])), ...recent]) {
+    const c = group[0],
+      many = group.length > 1,
+      li = node("li"),
+      text = node(
+        "span",
+        title(c.map) + " · " + (many ? group.length + " settings" : c.name + " → " + (c.value ?? "default")),
+      );
+    if (many) text.title = group.map((item) => item.name + " → " + (item.value ?? "default")).join("\n");
     text.append(
       node(
         "small",
@@ -535,12 +548,16 @@ function drawChanges() {
       b.onclick = async () => {
         b.disabled = true;
         try {
-          await post("/api/settings/cancel", { id: c.id });
+          for (const item of group) await post("/api/settings/cancel", { id: item.id });
         } catch (e) {
           alert(e.message);
         }
         loadSettings();
       };
+      li.append(b);
+    } else if (c.status === "applied" && many && settings.writable.includes(c.map)) {
+      const b = node("button", "Undo");
+      b.onclick = () => openUndo(group);
       li.append(b);
     } else if (c.status === "applied" && settings.writable.includes(c.map)) {
       const row = settings.rows.find((r) => r.editable && r.ref === c.ref);
@@ -555,7 +572,7 @@ function drawChanges() {
   if (open.length) box.append(node("h3", "Waiting changes"), waiting);
   if (recent.length) {
     const more = node("details"),
-      failed = recent.filter((c) => c.status === "failed").length;
+      failed = recent.filter((group) => group[0].status === "failed").length;
     more.open = unfolded;
     more.append(node("summary", "Recent changes" + (failed ? " (" + failed + " failed)" : "")), finished);
     box.append(more);
@@ -666,6 +683,238 @@ $("edit-save").onclick = async () => {
     $("edit-preview").replaceChildren(node("p", e.message, "warning"));
   }
 };
+let profilePlan = null,
+  profileRequest = null,
+  choices = [];
+function profileView(name, heading) {
+  for (const view of ["list", "save", "apply"]) $("profiles-" + view).hidden = view !== name;
+  $("profiles-title").textContent = heading;
+}
+function clearProfilePlan() {
+  profilePlan = null;
+  $("profile-apply").disabled = true;
+  $("profile-preview").replaceChildren();
+}
+async function listProfiles() {
+  profileView("list", "Profiles");
+  const box = $("profiles-rows");
+  box.replaceChildren(node("p", "Reading…", "muted"));
+  $("profiles-new").disabled = !settings || !settings.maps.length;
+  let answer;
+  try {
+    const r = await fetch("/api/profiles", { cache: "no-store", credentials: "same-origin" });
+    if (!r.ok) throw Error();
+    answer = await r.json();
+  } catch {
+    box.replaceChildren(node("p", "Could not read the profiles. Try again.", "warning"));
+    return;
+  }
+  box.replaceChildren();
+  if (answer.error) box.append(node("p", answer.error, "warning"));
+  else if (!answer.profiles.length) box.append(node("p", "No profiles yet.", "muted"));
+  for (const profile of answer.profiles) {
+    const item = node("div", undefined, "profile"),
+      more = node("details"),
+      buttons = node("div", undefined, "actions start"),
+      apply = node("button", "Apply…"),
+      remove = node("button", "Delete"),
+      states = Object.entries(profile.differs).map(
+        ([map, count]) => title(map) + ": " + (count ? count + (count === 1 ? " differs" : " differ") : "same"),
+      );
+    more.append(
+      node("summary", profile.settings.length + (profile.settings.length === 1 ? " setting" : " settings")),
+      ...profile.settings.map((s) => node("div", s.label + ": " + (s.value ?? "ARK's default"), "muted")),
+    );
+    apply.disabled = !settings || !settings.writable.length;
+    apply.onclick = () => openApply(profile.name);
+    remove.onclick = async () => {
+      if (!confirm("Delete profile " + profile.name + "? No map changes.")) return;
+      try {
+        await post("/api/profiles/delete", { name: profile.name });
+      } catch (e) {
+        alert(e.message);
+      }
+      listProfiles();
+    };
+    buttons.append(apply, remove);
+    item.append(node("h3", profile.name), node("p", states.join(" · "), "muted"), more, buttons);
+    box.append(item);
+  }
+}
+async function loadChoices() {
+  const box = $("profile-choices");
+  choices = [];
+  $("profile-store").disabled = true;
+  $("profile-message").textContent = "";
+  box.replaceChildren(node("p", "Reading…", "muted"));
+  try {
+    choices = (await post("/api/profiles/choices", { map: $("profile-map").value })).settings;
+    box.replaceChildren();
+    if (!choices.length) box.append(node("p", "Nothing on this map can go into a profile.", "muted"));
+    let group = null;
+    for (const item of choices) {
+      if (item.category !== group) box.append(node("h3", (group = item.category)));
+      const line = node("label", undefined, "check"),
+        input = node("input");
+      input.type = "checkbox";
+      input.checked = true;
+      input.value = item.ref;
+      line.append(
+        input,
+        node(
+          "span",
+          item.label + ": " + (item.value ?? "ARK's default" + (item.default ? " (" + item.default + ")" : "")),
+        ),
+      );
+      box.append(line);
+    }
+    $("profile-store").disabled = !choices.length;
+  } catch (e) {
+    box.replaceChildren(node("p", e.message, "warning"));
+  }
+}
+const choose = (on) => {
+  for (const input of document.querySelectorAll("#profile-choices input")) input.checked = on;
+};
+$("profile-all").onclick = () => choose(true);
+$("profile-none").onclick = () => choose(false);
+$("profile-map").onchange = loadChoices;
+$("profile-name").addEventListener("input", () => ($("profile-message").textContent = ""));
+$("profiles-new").onclick = () => {
+  profileView("save", "New profile");
+  $("profile-map").replaceChildren(
+    ...settings.maps.map((map) => {
+      const option = node("option", title(map));
+      option.value = map;
+      return option;
+    }),
+  );
+  $("profile-name").value = "";
+  loadChoices();
+};
+$("profile-store").onclick = async () => {
+  const message = $("profile-message"),
+    name = $("profile-name").value.trim(),
+    chosen = [...document.querySelectorAll("#profile-choices input:checked")].map((x) => x.value);
+  message.textContent = !name ? "Type a name." : !chosen.length ? "Choose at least one setting." : "";
+  if (message.textContent) return;
+  $("profile-store").disabled = true;
+  try {
+    const known = (await (await fetch("/api/profiles", { cache: "no-store", credentials: "same-origin" })).json())
+      .profiles;
+    if (
+      !known.some((p) => p.name.toLowerCase() === name.toLowerCase()) ||
+      confirm("Profile " + name + " exists. Replace it? No map changes.")
+    ) {
+      await post("/api/profiles/save", { name, map: $("profile-map").value, settings: chosen });
+      listProfiles();
+    }
+  } catch (e) {
+    message.textContent = e.message;
+  }
+  $("profile-store").disabled = false;
+};
+function openApply(name) {
+  profileView("apply", "Apply " + name);
+  clearProfilePlan();
+  const box = $("profile-maps");
+  box.hidden = $("profile-check").hidden = false;
+  box.replaceChildren(node("legend", "Maps"));
+  for (const map of settings.writable) {
+    const line = node("label", undefined, "check"),
+      input = node("input");
+    input.type = "checkbox";
+    input.value = map;
+    line.append(input, node("span", title(map)));
+    box.append(line);
+  }
+  profileRequest = () => [
+    "/api/profiles/preview",
+    { name, maps: [...document.querySelectorAll("#profile-maps input:checked")].map((x) => x.value) },
+  ];
+}
+function openUndo(group) {
+  profileView("apply", "Undo " + group.length + " settings on " + title(group[0].map));
+  $("profile-maps").hidden = $("profile-check").hidden = true;
+  profileRequest = () => ["/api/settings/undo", { ids: group.map((c) => c.id) }];
+  $("profiles").showModal();
+  previewProfile();
+}
+async function previewProfile() {
+  clearProfilePlan();
+  const box = $("profile-preview"),
+    request = profileRequest,
+    [route, payload] = request();
+  if (payload.maps && !payload.maps.length) {
+    box.append(node("p", "Choose at least one map.", "warning"));
+    return;
+  }
+  $("profile-check").disabled = true;
+  box.append(node("p", "Reading the files…", "muted"));
+  try {
+    const result = await post(route, payload);
+    if (request !== profileRequest) return;
+    box.replaceChildren();
+    for (const row of result.maps) {
+      const item = node("div", undefined, "planned");
+      item.append(node("strong", title(row.map)));
+      if (row.error) item.append(node("p", "Not changed: " + row.error, "warning"));
+      else if (!row.changes.length) item.append(node("p", "Nothing to change", "muted"));
+      else {
+        const more = node("details");
+        more.open = row.changes.length <= 6;
+        more.append(node("summary", row.changes.length + (row.changes.length === 1 ? " change" : " changes")));
+        for (const c of row.changes) {
+          more.append(node("code", "− " + (c.before ?? "(not in the file)")));
+          more.append(node("code", "+ " + (c.after ?? "(line removed, ARK's default)")));
+        }
+        item.append(
+          more,
+          node(
+            "small",
+            row.when === "now"
+              ? "The map is offline: the file is changed right away."
+              : "The map is online: changed at the next start or restart by the controller.",
+          ),
+        );
+      }
+      for (const s of row.skipped) item.append(node("p", s.name + " is skipped: " + s.reason, "warning"));
+      box.append(item);
+    }
+    profilePlan = result.token;
+    $("profile-apply").disabled = !profilePlan;
+  } catch (e) {
+    box.replaceChildren(node("p", e.message, "warning"));
+  } finally {
+    $("profile-check").disabled = false;
+  }
+}
+$("profile-check").onclick = previewProfile;
+$("profile-maps").addEventListener("input", clearProfilePlan);
+$("profile-apply").onclick = async () => {
+  if (!profilePlan) return;
+  const token = profilePlan;
+  $("profile-apply").disabled = true;
+  try {
+    await post("/api/settings/save", { token });
+    $("profiles").close();
+    setTimeout(loadSettings, 1500);
+  } catch (e) {
+    clearProfilePlan();
+    $("profile-preview").replaceChildren(node("p", e.message, "warning"));
+  }
+};
+$("profiles-open").onclick = () => {
+  $("profiles").showModal();
+  listProfiles();
+};
+$("profiles").addEventListener("close", () => {
+  profileRequest = null;
+  clearProfilePlan();
+});
+for (const b of document.querySelectorAll(".profiles-close")) b.onclick = () => $("profiles").close();
+for (const b of document.querySelectorAll(".profiles-back"))
+  b.onclick = () => ($("profiles-apply").hidden || !$("profile-maps").hidden ? listProfiles() : $("profiles").close());
 function drawSettings() {
   if (!settings) return;
   const box = $("settings-messages"),

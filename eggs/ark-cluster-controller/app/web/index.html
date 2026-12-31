@@ -68,7 +68,8 @@
         <div class="sectionhead">
           <h2>Game settings</h2>
           <div class="actions">
-            <button id="settings-refresh">Read again</button><button class="back">Back to dashboard</button>
+            <button id="profiles-open">Profiles</button><button id="settings-refresh">Read again</button
+            ><button class="back">Back to dashboard</button>
           </div>
         </div>
         <section class="activity">
@@ -123,6 +124,40 @@
         <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
       </section>
     </main>
+    <dialog id="profiles" aria-labelledby="profiles-title">
+      <h2 id="profiles-title">Profiles</h2>
+      <section id="profiles-list">
+        <p class="muted">
+          A profile is a set of settings that you can apply to maps. Saving or deleting one changes no map.
+        </p>
+        <div id="profiles-rows"></div>
+        <div class="actions">
+          <button class="profiles-close">Close</button><button id="profiles-new" class="primary">New profile</button>
+        </div>
+      </section>
+      <section id="profiles-save" hidden>
+        <label for="profile-map">Take the settings from</label>
+        <select id="profile-map"></select>
+        <label for="profile-name">Name</label>
+        <input id="profile-name" maxlength="40" autocomplete="off" placeholder="Standard" />
+        <div class="actions start">
+          <button id="profile-all">Select all</button><button id="profile-none">Select none</button>
+        </div>
+        <div id="profile-choices" class="choices"></div>
+        <p id="profile-message" class="warning" role="status"></p>
+        <div class="actions">
+          <button class="profiles-back">Back</button><button id="profile-store" class="primary">Save profile</button>
+        </div>
+      </section>
+      <section id="profiles-apply" hidden>
+        <fieldset id="profile-maps"><legend>Maps</legend></fieldset>
+        <div id="profile-preview" role="status"></div>
+        <div class="actions">
+          <button class="profiles-back">Back</button><button id="profile-check">Preview</button
+          ><button id="profile-apply" class="primary" disabled>Save changes</button>
+        </div>
+      </section>
+    </dialog>
     <dialog id="edit" aria-labelledby="edit-title">
       <h2 id="edit-title"></h2>
       <p id="edit-name" class="muted"></p>
