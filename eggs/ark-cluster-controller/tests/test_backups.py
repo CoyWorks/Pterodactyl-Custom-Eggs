@@ -327,6 +327,26 @@ class InterfaceTests(BackupCase):
             web.backup_post("/api/backups/lock", target)
         self.assertIn("no permission", web.backup_page()["maps"][0]["error"])
 
+    def test_a_server_error_is_tried_once_more_without_a_second_backup(self):
+        make = self.api.create_backup
+        for made in (False, True):
+            with self.subTest(made=made):
+                calls, before = [], len(self.api.stored[ISLAND])
+
+                def flaky(*args):
+                    calls.append(args)
+                    if len(calls) == 1:
+                        if made:
+                            make(*args)
+                        raise RuntimeError("API HTTP 500: backups")
+                    return make(*args)
+                self.api.create_backup = flaky
+                self.assertTrue(self.ctl.backup.snapshot(["island"]))
+                self.assertEqual((len(calls), len(self.api.stored[ISLAND]) - before), (1 if made else 2, 1))
+        self.api.create_backup, self.api.refuse = make, {"create": 500}
+        self.assertFalse(self.ctl.backup.snapshot(["island"]))
+        self.assertIn("internal error twice", self.said[-2] + self.said[-1])
+
     def test_turning_on_and_rules(self):
         self.config["backup"] = {"enabled": False}
         web = self.web()

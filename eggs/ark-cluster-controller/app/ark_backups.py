@@ -10,6 +10,7 @@ import hashlib
 import pathlib
 import re
 import tarfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -73,6 +74,7 @@ class PanelBackups:
         self.ctl, self.clock, self.sleep = ctl, clock, sleep
         self.open = opener or urllib.request.build_opener(NoRedirect()).open
         self.restoring = None  # map that is being restored
+        self.asking = threading.Lock()
 
     # --- Reading ---
 
@@ -101,16 +103,33 @@ class PanelBackups:
 
     # --- Making ---
 
+    def request(self, alias, sid, label, ignored):
+        """One request at a time: the panel can fail when several backups start together.
+
+        After a server error, ask once more, but only when the panel really has no new backup.
+        """
+        with self.asking:
+            known = {row["uuid"] for row in self.rows(alias)}
+            try:
+                return self.ctl.api.create_backup(sid, label, ignored)
+            except RuntimeError as exc:
+                if "HTTP 5" not in str(exc):
+                    raise
+            self.sleep(5)
+            made = [row["uuid"] for row in self.rows(alias) if row["uuid"] not in known and row["name"] == label]
+            return made[0] if made else self.ctl.api.create_backup(sid, label, ignored)
+
     def make(self, alias, title, deadline):
         """Ask for a backup and wait until the panel says it is finished."""
         sid = self.ctl.sid(alias)
         folder = world_folder(self.ctl.servers[alias])
         label = f"{title} {dt.datetime.fromtimestamp(self.ctl.wall()).strftime('%Y-%m-%d %H:%M')}"
         try:
-            uuid = self.ctl.api.create_backup(sid, label, ignored_files(folder))
+            uuid = self.request(alias, sid, label, ignored_files(folder))
         except RuntimeError as exc:
             hint = {"HTTP 400": "the backup limit of this server is reached or 0", "HTTP 403": "no permission; give the API account Backup > Create and Read",
-                    "HTTP 429": "the panel allows two backups per ten minutes; try again later"}
+                    "HTTP 429": "the panel allows two backups per ten minutes; try again later",
+                    "HTTP 5": "the panel had an internal error twice; see storage/logs of the panel"}
             raise RuntimeError(next((text for code, text in hint.items() if code in str(exc)), str(exc))) from None
         while True:
             try:
