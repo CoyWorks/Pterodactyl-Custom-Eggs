@@ -48,7 +48,7 @@ check
 
 **What this permission means:** the panel cannot limit it to these two files. Someone who steals the API key can then overwrite every file of that map, including saves. Make sure you have backups outside the panel's file manager, and use `write` only on maps where you want it.
 
-In the dashboard, select the name of a setting. Choose the value and the maps, and select **Preview**. You see the exact line before and after, per map. **Save change** is available only after a preview. In the console:
+In the dashboard, select the name of a setting. Choose the value and the maps, and select **Preview**. You see the exact line before and after, per map. **Save change** is available only after a preview. Waiting changes stay visible on the page; finished ones, with **Undo**, are under **Recent changes**. In the console:
 
 ```text
 settings set island TamingSpeedMultiplier 5
@@ -70,11 +70,13 @@ settings cancel 12
 
 If the original cannot be confirmed either, the map is **not started**, because ARK could replace a damaged file with defaults. The console says `NOT STARTED` and which file to check. The next start tries to repair it. If you repaired the file yourself, type `settings accept MAP`.
 
-**What cannot be changed here:** passwords, web addresses, mods, RCON, ports, lists, stats and settings of mods. A setting in the start command is refused too, because the start command overrides the file; change it under **Startup** in the panel. The controller checks the type of a value, not whether it is sensible for your game.
+**Settings of mods, stats and other settings outside the catalog** can be changed when the line is already in the file and holds True, False or a number. Adding a new line stays a job for the file itself, for example when you install a mod: the controller cannot know which names a mod accepts. Removing a line does too, because the default is unknown. In the console, use the name as it is in the file; if it occurs in more than one section, the console shows what to type.
+
+**What cannot be changed here:** passwords, web addresses, the list of mods, RCON, ports, lists such as loot and engram overrides, and text of mods. A setting in the start command is refused too, because the start command overrides the file; change it under **Startup** in the panel. The controller checks the type of a value, not whether it is sensible for your game.
 
 ## Good to know
 
 - The controller reads only `GameUserSettings.ini` and `Game.ini` in `ShooterGame/Saved/Config/LinuxServer`, and only when you open the page, use the command or change a setting. The result is kept in memory for five minutes. Every read is visible in the activity log of the map in the panel.
-- Passwords and web addresses are removed while reading. In sections of mods you see on/off and numbers; text is hidden, because it can contain a secret. Of hidden values you only see whether they are set, so two different passwords are not reported as a difference.
+- Passwords and web addresses are removed while reading. In sections of mods you see on/off, numbers and ARK's own lists; text is hidden, because it can contain a secret. Of hidden values you only see whether they are set, so two different passwords are not reported as a difference.
 - The values come from the files and work after the map restarts. If you edit a file yourself, do that while the map is offline.
 - Names and defaults come from the [ARK wiki](https://ark.wiki.gg/wiki/Server_configuration_(Survival_Evolved)), December 2026. They are not verified against the game itself. Settings that only exist in ARK: Survival Ascended are left out; if one is in your file, you see it under "Not in the catalog".

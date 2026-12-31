@@ -463,12 +463,13 @@ const changeStates = {
 };
 function drawChanges() {
   const box = $("settings-changes"),
+    unfolded = !!box.querySelector("details[open]"),
     open = settings.changes.filter((c) => ["waiting", "writing"].includes(c.status)),
     recent = settings.changes.filter((c) => !open.includes(c)).slice(0, 5);
   box.replaceChildren();
   if (!open.length && !recent.length) return;
-  box.append(node("h3", "Changes"));
-  const list = node("ul", undefined, "changes");
+  const waiting = node("ul", undefined, "changes"),
+    finished = node("ul", undefined, "changes");
   for (const c of [...open, ...recent]) {
     const li = node("li"),
       text = node("span", title(c.map) + " · " + c.name + " → " + (c.value ?? "default"));
@@ -492,16 +493,23 @@ function drawChanges() {
       };
       li.append(b);
     } else if (c.status === "applied" && settings.writable.includes(c.map)) {
-      const row = settings.rows.find((r) => r.name === c.name && r.editable);
+      const row = settings.rows.find((r) => r.editable && r.ref === c.ref);
       if (row) {
         const b = node("button", "Undo");
         b.onclick = () => openEdit(row, [c.map], c.previous);
         li.append(b);
       }
     }
-    list.append(li);
+    (open.includes(c) ? waiting : finished).append(li);
   }
-  box.append(list);
+  if (open.length) box.append(node("h3", "Waiting changes"), waiting);
+  if (recent.length) {
+    const more = node("details"),
+      failed = recent.filter((c) => c.status === "failed").length;
+    more.open = unfolded;
+    more.append(node("summary", "Recent changes" + (failed ? " (" + failed + " failed)" : "")), finished);
+    box.append(more);
+  }
 }
 let editing = null,
   plan = null;
@@ -519,10 +527,12 @@ function openEdit(row, maps, value) {
   const isBool = row.kind === "bool";
   $("edit-bool").hidden = !isBool;
   $("edit-value").hidden = isBool;
-  $("edit-value").inputMode = row.kind === "text" ? "text" : "decimal";
+  $("edit-value").inputMode = row.kind === "text" || row.ref.includes("|") ? "text" : "decimal";
   const start = value !== undefined && value !== null ? value : known ? known.value : (row.default ?? "");
   if (isBool) $("edit-bool").value = String(start).toLowerCase() === "true" ? "True" : "False";
   else $("edit-value").value = start;
+  // Without a known default, removing the line is left to the file itself.
+  $("edit-default").parentElement.hidden = row.ref.includes("|");
   $("edit-default").checked = value === null;
   $("edit-default-text").textContent =
     "Use ARK's default" + (row.default === null ? "" : " (" + row.default + ")") + " and remove the line from the file";
@@ -565,7 +575,7 @@ $("edit-check").onclick = async () => {
   $("edit-check").disabled = true;
   box.append(node("p", "Reading the files…", "muted"));
   try {
-    const result = await post("/api/settings/preview", { name: editing.name, value, maps });
+    const result = await post("/api/settings/preview", { name: editing.ref, value, maps });
     box.replaceChildren();
     for (const row of result.maps) {
       const item = node("div", undefined, "planned");
@@ -667,7 +677,13 @@ function drawSettings() {
         const c = row.cells[map],
           cell = node(
             "td",
-            c.source === "hidden" ? "Set" : c.value === null ? "Not set" : c.value === "" ? "Empty" : c.value,
+            c.source === "hidden"
+              ? (c.value ?? "Set")
+              : c.value === null
+                ? "Not set"
+                : c.value === ""
+                  ? "Empty"
+                  : c.value,
             c.source,
           );
         cell.dataset.map = title(map);

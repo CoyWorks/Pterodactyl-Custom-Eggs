@@ -26,7 +26,8 @@ from ark_inventory import discovery_enabled
 from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
 from ark_paths import locate
 from ark_save_verification import verification_settings
-from ark_settings_edit import editable
+from ark_settings import SECRET
+from ark_settings_edit import SAFE_NAME, reference
 from ark_updates import update_check_enabled
 
 # Read once at start. Requests only select an entry here and never open a file.
@@ -192,7 +193,7 @@ def event_text(payload):
                 "success" if kind == "operation_completed" else "error")
     if kind in SETTING_TEXTS:
         name = str(payload.get("setting", ""))
-        return SETTING_TEXTS[kind][0] + (f": {name}" if editable(name) else ""), SETTING_TEXTS[kind][1]
+        return SETTING_TEXTS[kind][0] + (f": {name}" if SAFE_NAME.fullmatch(name) and not SECRET.search(name) else ""), SETTING_TEXTS[kind][1]
     if kind == "maintenance_blocked":
         cause = {"players present": "players are online", "player count unknown": "the number of players is unknown"}.get(
             payload.get("reason"), "players present or player state unknown")
@@ -463,7 +464,8 @@ class WebConsole:
         changes = [{**item, "created": self.iso(item["created"]), "finished": self.iso(item["finished"]) if item["finished"] else None}
                    for item in (self.editor.changes() if self.editor else [])]
         return {**result, "at": self.iso(result["at"]), "changes": changes, "writable": self.editor.writable() if self.editor else [],
-                "rows": [{**row, "editable": editable(row["name"])} for row in result["rows"]]}
+                "rows": [{**row, "ref": ref, "kind": kind, "editable": ref is not None}
+                         for row in result["rows"] for ref, kind in [reference(row)]]}
 
     def plan_setting(self, name, value, maps):
         """Preview; the returned token stands for exactly this change."""

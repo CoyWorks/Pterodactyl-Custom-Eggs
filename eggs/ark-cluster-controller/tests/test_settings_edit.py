@@ -3,6 +3,7 @@ import io
 import json
 import pathlib
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
 
@@ -10,7 +11,7 @@ import paths  # noqa: F401
 from ark_journal import Journal
 from ark_settings import FOLDER, SettingsReader
 from ark_settings_catalog import GAME, USER
-from ark_settings_edit import COPY, Rejected, SettingsEditor, clean_value, edit, editable, open_text
+from ark_settings_edit import COPY, Rejected, SettingsEditor, clean_value, edit, editable, open_text, reference
 from ark_web import WebConsole, event_text
 from test_controller import CONFIG, FakeApi, module
 
@@ -123,6 +124,81 @@ class EditorCase(unittest.TestCase):
 
     def starts(self):
         return [event for event in self.api.events if event[0] == "start"]
+
+
+MODS = ("[ServerSettings]\nMaxPlayers=70\nActiveMods=1\nNewThing=2.50\n[Builders Mod]\nStructures=4\nFree=True\nMaxPlayers=5\nRCONPort=1\n"
+        "ApiToken=5\nNote=hello\nOffset=-1\nTwice=1\nTwice=2\n")
+
+
+class ExistingSettingTests(EditorCase):
+    """Settings outside the catalog: change a line that is there, never add or remove one."""
+
+    def setUp(self):
+        super().setUp()
+        self.api.files[ISLAND][USER] = MODS.encode()
+        self.api.files[ISLAND][GAME] = (b"[/script/shootergame.shootergamemode]\nPerLevelStatsMultiplier_DinoTamed[9]=2\nXPMultiplier=2\n"
+                                        b"[/Game/Other_C]\nConfigOverrideSupplyCrateItems=(a)\nConfigOverrideSupplyCrateItems=(b)\n")
+        self.api.states[ISLAND] = "offline"
+
+    def rows(self):
+        return {(row["section"], row["name"]): row for row in self.editor.reader.read(refresh=True)["rows"]}
+
+    def test_which_rows_can_be_changed(self):
+        rows = self.rows()
+        refs = {key[1]: reference(row) for key, row in rows.items() if "|" in (reference(row)[0] or "")}
+        self.assertEqual(refs, {
+            "NewThing": (f"{USER}|ServerSettings|NewThing", "float"), "Structures": (f"{USER}|Builders Mod|Structures", "float"),
+            "Free": (f"{USER}|Builders Mod|Free", "bool"), "MaxPlayers": (f"{USER}|Builders Mod|MaxPlayers", "float"),
+            "Offset": (f"{USER}|Builders Mod|Offset", "float"),
+            "PerLevelStatsMultiplier_DinoTamed[9]": (f"{GAME}|/script/shootergame.shootergamemode|PerLevelStatsMultiplier_DinoTamed[9]", "float")})
+        self.assertIsNone(reference(rows["/script/shootergame.shootergamemode", "XPMultiplier"])[0])  # in the wrong file
+        crates = rows["/Game/Other_C", "ConfigOverrideSupplyCrateItems"]
+        self.assertEqual(crates["cells"]["island"]["value"], "2 lines")
+        self.assertIn("/Game/Other_C", crates["label"])
+
+    def test_change_and_undo(self):
+        name = f"{USER}|Builders Mod|MaxPlayers"
+        self.queue("8", name=name)
+        self.assertEqual(self.text(), MODS.replace("MaxPlayers=5", "MaxPlayers=8"))  # not the one of ARK itself
+        item = self.editor.changes()[0]
+        self.assertEqual((item["name"], item["ref"], item["previous"], item["status"]), ("MaxPlayers", name, "5", "applied"))
+        self.queue(item["previous"], name=name)
+        self.assertEqual(self.text(), MODS)
+        self.queue("3", name=f"{GAME}|/script/shootergame.shootergamemode|PerLevelStatsMultiplier_DinoTamed[9]")
+        self.assertIn("DinoTamed[9]=3\n", self.text(name=GAME))
+
+    def test_start_command_of_ark_does_not_block_a_mod(self):
+        self.api.overrides = {ISLAND: {"maxplayers": "12"}}
+        self.assertIsNone(self.editor.preview(f"{USER}|Builders Mod|MaxPlayers", "8", ["island"])["maps"][0]["error"])
+        self.assertIn("start command", self.editor.preview("MaxPlayers", "8", ["island"])["maps"][0]["error"])
+
+    def test_refusals(self):
+        def error(name, value, alias="island"):
+            return self.editor.preview(f"{USER}|Builders Mod|{name}", value, [alias])["maps"][0]["error"]
+        self.assertIn("add it there first", error("Missing", "1"))
+        self.assertIn("add it there first", error("Structures", "1", "ragnarok"))
+        self.assertIn("True or False", error("Free", "1"))
+        self.assertIn("a number", error("Structures", "True"))
+        self.assertIn("only be changed in the file", error("Note", "1"))
+        self.assertIn("occurs 2 times", error("Twice", "1"))
+        for name, value in (("Structures", None), ("Structures", "x"), ("Structures", "1\nA=2"), ("Structures", "99999999999"), ("ApiToken", "1"),
+                            ("RCONPort", "2"), ("ConfigOverrideSupplyCrateItems", "1")):
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                error(name, value)
+        for name in ("Other.ini|A|B", "../x|A|B", f"{USER}||B", f"{USER}|A|", f"{USER}|ServerSettings|ActiveMods", f"{USER}|A|B\nC", f"{USER}|A"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.editor.preview(name, "1", ["island"])
+
+    def test_console_uses_the_short_name(self):
+        self.editor.command(["set", "island", "structures", "6"])
+        for thread in threading.enumerate():
+            if thread.name == "ark-settings":
+                thread.join(10)
+        self.assertIn("Structures=6\n", self.text())
+        self.api.files[ISLAND][USER] = MODS.replace("Offset", "NewThing").encode()
+        self.editor.reader.cached = None
+        with self.assertRaisesRegex(ValueError, "more than one section"):
+            self.editor.command(["set", "island", "NewThing", "1"])
 
 
 class EditorTests(EditorCase):
