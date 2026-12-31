@@ -463,12 +463,13 @@ const changeStates = {
 };
 function drawChanges() {
   const box = $("settings-changes"),
+    unfolded = !!box.querySelector("details[open]"),
     open = settings.changes.filter((c) => ["waiting", "writing"].includes(c.status)),
     recent = settings.changes.filter((c) => !open.includes(c)).slice(0, 5);
   box.replaceChildren();
   if (!open.length && !recent.length) return;
-  box.append(node("h3", "Changes"));
-  const list = node("ul", undefined, "changes");
+  const waiting = node("ul", undefined, "changes"),
+    finished = node("ul", undefined, "changes");
   for (const c of [...open, ...recent]) {
     const li = node("li"),
       text = node("span", title(c.map) + " · " + c.name + " → " + (c.value ?? "default"));
@@ -499,9 +500,16 @@ function drawChanges() {
         li.append(b);
       }
     }
-    list.append(li);
+    (open.includes(c) ? waiting : finished).append(li);
   }
-  box.append(list);
+  if (open.length) box.append(node("h3", "Waiting changes"), waiting);
+  if (recent.length) {
+    const more = node("details"),
+      failed = recent.filter((c) => c.status === "failed").length;
+    more.open = unfolded;
+    more.append(node("summary", "Recent changes" + (failed ? " (" + failed + " failed)" : "")), finished);
+    box.append(more);
+  }
 }
 let editing = null,
   plan = null;

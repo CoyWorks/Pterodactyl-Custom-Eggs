@@ -48,7 +48,7 @@ check
 
 **What this permission means:** the panel cannot limit it to these two files. Someone who steals the API key can then overwrite every file of that map, including saves. Make sure you have backups outside the panel's file manager, and use `write` only on maps where you want it.
 
-In the dashboard, select the name of a setting. Choose the value and the maps, and select **Preview**. You see the exact line before and after, per map. **Save change** is available only after a preview. In the console:
+In the dashboard, select the name of a setting. Choose the value and the maps, and select **Preview**. You see the exact line before and after, per map. **Save change** is available only after a preview. Waiting changes stay visible on the page; finished ones, with **Undo**, are under **Recent changes**. In the console:
 
 ```text
 settings set island TamingSpeedMultiplier 5
