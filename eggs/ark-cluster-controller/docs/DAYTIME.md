@@ -1,6 +1,6 @@
 # Day, rain and fog
 
-**Make it day** sets the time to 08:00 for everyone on a running map and asks the game to stop rain and fog. Find it on the map in the dashboard, or use:
+**Make it day** sets the time to 08:00 for everyone on a running map and asks the game to stop rain and fog. Find it on every map in the dashboard, and at the top for all running maps at once. Or use:
 
 - `/ark day MAP` in Discord, for roles in the **Make it day** table of the [Discord bot](DISCORD_BOT.md)
 - `day island` or `day all` in the console
