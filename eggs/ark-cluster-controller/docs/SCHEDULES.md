@@ -9,7 +9,18 @@ The times follow the time zone of your browser, also in summer and winter time. 
 
 ## What happens at the time
 
-A scheduled stop or restart needs the player check (`players.enabled`). Players are warned in the game and every map is saved first. With somebody online, the action waits, by default up to 30 minutes, and is then skipped. Set `max_defer_seconds` and `force_after_deadline` under `players` to change that; see [Maintenance](MAINTENANCE.md#player-policy).
+A scheduled stop or restart needs the player check (`players.enabled`). Players are warned in the game and every map is saved first. When a save fails, nothing is stopped.
+
+### When players are still online
+
+The action waits until nobody is online, by default up to 30 minutes (`players.max_defer_seconds`). After that, each schedule does what you chose:
+
+- **Go on:** the normal countdown starts, by default 5 minutes, then the maps are saved and restarted or stopped. Players already get a message when the waiting starts, unless it can take more than an hour. This is the default for a restart.
+- **Skip it this time.** This is the default for a stop, such as the closing time of opening hours.
+
+So with the default times, a restart planned at 05:00 happens at about 05:35 at the latest. When everybody leaves earlier, the countdown starts then. When the controller cannot see whether somebody is online, it acts as if somebody is.
+
+With several maps in one schedule, somebody on one map keeps all of them waiting.
 
 An action that waits is shown at the top, with **Skip this time**. Each schedule shows what happened the last time and why it was skipped.
 

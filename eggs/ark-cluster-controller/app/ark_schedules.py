@@ -3,7 +3,7 @@
 import datetime as dt
 import re
 
-from ark_maintenance import DISRUPTIVE, MODES, mode_settings, next_allowed, player_settings, real_action, schedule_settings
+from ark_maintenance import DISRUPTIVE, MODES, goes_on, mode_settings, next_allowed, player_settings, real_action, schedule_settings
 
 LONGEST_MODE_DAYS = 365
 RESULTS = {"claimed": "due", "deferred": "waiting for players", "countdown": "countdown", "completed": "done", "failed": "failed or refused", "skipped": "skipped"}
@@ -52,11 +52,13 @@ class Schedules:
         if first:
             section["enabled"] = True  # nothing else can start to run by this
 
-    def save(self, name, action, target, time, days, zone):
+    def save(self, name, action, target, time, days, zone, online=None):
         """A new schedule without a name, or a changed one."""
         def edit(config, section):
             self.guard(config, action)
             item = {"action": action, "target": target, "time": time, "timezone": zone, "days": sorted(days) if isinstance(days, list) else days, "enabled": True}
+            if online is not None and real_action(item) in DISRUPTIVE:
+                item["when_online"] = online
             self.check(config, item)
             if name is None:
                 self.add(section, item)
@@ -66,7 +68,7 @@ class Schedules:
             section["schedules"][section["schedules"].index(old)] = item
         self.change(edit)
 
-    def hours(self, target, opens, closes, days, zone):
+    def hours(self, target, opens, closes, days, zone, online=None):
         """Opening hours: a start and a stop. After midnight, the stop falls on the next day."""
         if opens == closes:
             raise ValueError("Opening and closing time must differ")
@@ -75,7 +77,7 @@ class Schedules:
             self.guard(config, "stop")
             start = {"action": "start", "target": target, "time": opens, "timezone": zone, "days": days, "enabled": True}
             self.check(config, start)
-            stop = {**start, "action": "stop", "time": closes}
+            stop = {**start, "action": "stop", "time": closes, **({"when_online": online} if online is not None else {})}
             self.check(config, stop)
             self.add(section, {**start, "days": sorted(days)})
             self.add(section, {**stop, "days": sorted(days) if closes > opens else shifted(days)})
@@ -118,13 +120,14 @@ class Schedules:
             due = next_allowed(item, now, config) if running and item.get("enabled", True) else None
             before = last.get(item["name"])
             rows.append({**{key: item[key] for key in ("name", "action", "target", "time", "days", "timezone")}, "enabled": item.get("enabled", True),
+                         "online": ("continue" if goes_on(item, config) else "skip") if real_action(item) in DISRUPTIVE else None,
                          "next": due.timestamp() if due else None,
                          "last": {"at": before["at"], "result": RESULTS[before["status"]], "reason": before.get("reason", ""), "status": before["status"]} if before else None})
         waiting = [{"name": job["schedule"]["name"], "action": job["schedule"]["action"], "maps": list(job["names"]), "until": job["deadline"],
-                    "countdown": job["countdown"] is not None} for job in list(self.scheduler.pending.values())]
+                    "countdown": job["countdown"] is not None, "online": "continue" if goes_on(job["schedule"], config) else "skip"} for job in list(self.scheduler.pending.values())]
         mode = mode_settings(config)
         return {"enabled": settings["enabled"], "failed": self.scheduler.failed, "rows": rows, "waiting": waiting, "players": player_settings(config)["enabled"],
-                "force": player_settings(config)["force_after_deadline"], "patience": player_settings(config)["max_defer_seconds"],
+                "patience": player_settings(config)["max_defer_seconds"],
                 "mode": {"name": self.scheduler.mode(), "until": mode["until"].timestamp() if mode["until"] and self.scheduler.mode() != "normal" else None},
                 "targets": ["all", *config["servers"], *config.get("groups", {})]}
 

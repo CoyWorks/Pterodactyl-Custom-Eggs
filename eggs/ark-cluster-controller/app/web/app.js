@@ -1391,7 +1391,9 @@ function drawSchedules() {
             w.maps.map(title).join(", ") +
             (w.countdown
               ? " is counting down"
-              : " waits until nobody is online, until " + time(w.until) + (s.force ? ", and then continues" : "")),
+              : " waits until nobody is online, until " +
+                time(w.until) +
+                (w.online === "continue" ? ", and then goes on" : ", and is then skipped")),
         ),
         skip,
       );
@@ -1422,6 +1424,11 @@ function drawSchedules() {
               : s.enabled && !s.failed
                 ? "Held back by the mode"
                 : "Schedules are off",
+          row.online
+            ? "Players online: waits up to " +
+              hours(s.patience) +
+              (row.online === "continue" ? ", then goes on" : ", then skips")
+            : null,
           row.last ? "Last: " + moment(row.last.at) + " · " + row.last.result + lastReason(row.last) : null,
         ],
         action("Edit", () => openPlan(row)),
@@ -1440,10 +1447,7 @@ function drawSchedules() {
       node("p", "Nothing planned. Opening hours start and stop a map at fixed times.", "muted"),
     );
   $("schedules-note").textContent = s.players
-    ? "Before a scheduled stop or restart, players are warned in the game and every map is saved. With players online it waits up to " +
-      hours(s.patience) +
-      (s.force ? " and then continues." : " and is then skipped.") +
-      " A missed moment is not repeated."
+    ? "Before a scheduled stop or restart, players are warned in the game and every map is saved. Without a good save, nothing is stopped. A missed moment is not repeated."
     : "Scheduled stops and restarts need the player check. Set players.enabled to true in config/controller.json.";
 }
 const lastReason = (last) => (last.status === "skipped" || last.status === "failed" ? " (" + last.reason + ")" : "");
@@ -1455,6 +1459,9 @@ function openPlan(row, hours) {
   else $("plan-action-box").hidden = false;
   $("plan-time-label").textContent = hours ? "Opens" : "Time";
   $("plan-action").value = row ? row.action : "restart";
+  $("plan-online").value = (row && row.online) || (hours ? "skip" : "continue");
+  $("plan-online-label").textContent = (hours ? "At closing time, when" : "When") + " players are still online";
+  planOnline();
   $("plan-target").replaceChildren(
     ...schedules.targets
       .filter((t) => !hours || t !== "all" || schedules.targets.length > 2)
@@ -1486,12 +1493,23 @@ function openPlan(row, hours) {
   $("plan-error").textContent = "";
   $("plan").showModal();
 }
+const disruptive = () => planned.hours || ["stop", "restart", "update"].includes($("plan-action").value);
+const planOnline = () => ($("plan-online-box").hidden = !disruptive());
+$("plan-action").onchange = () => {
+  $("plan-online").value = $("plan-action").value === "stop" ? "skip" : "continue";
+  planOnline();
+};
 $("hours-new").onclick = () => schedules && openPlan(null, true);
 $("schedule-new").onclick = () => schedules && openPlan(null, false);
 $("plan-cancel").onclick = () => $("plan").close();
 $("plan-save").onclick = async () => {
   const days = [...$("plan-days").querySelectorAll("input:checked")].map((box) => Number(box.value)),
-    shared = { target: $("plan-target").value, days, timezone: planned.zone };
+    shared = {
+      target: $("plan-target").value,
+      days,
+      timezone: planned.zone,
+      online: disruptive() ? $("plan-online").value : null,
+    };
   if (!days.length || !$("plan-time").value || (planned.hours && !$("plan-close").value)) {
     $("plan-error").textContent = "Choose a time and at least one day.";
     return;

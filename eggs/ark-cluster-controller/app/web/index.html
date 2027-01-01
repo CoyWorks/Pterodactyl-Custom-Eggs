@@ -377,6 +377,13 @@
         <label><span id="plan-time-label">Time</span><input id="plan-time" type="time" required /></label>
         <label id="plan-close-box">Closes<input id="plan-close" type="time" required /></label>
       </div>
+      <div id="plan-online-box">
+        <label for="plan-online" id="plan-online-label">When players are still online</label>
+        <select id="plan-online">
+          <option value="continue">Wait, then warn, save and go on</option>
+          <option value="skip">Wait, then skip it this time</option>
+        </select>
+      </div>
       <fieldset id="plan-days"><legend>Days</legend></fieldset>
       <p id="plan-zone" class="muted"></p>
       <p id="plan-error" class="warning" role="status"></p>

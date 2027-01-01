@@ -8,7 +8,8 @@ All new features are disabled unless explicitly enabled in `config/controller.js
 
 - `policy`: `defer` (retry until deadline) or `skip` (skip occupied/unknown scheduled maintenance).
 - `max_defer_seconds`: maximum deferral (default 1800).
-- `force_after_deadline`: false by default; explicitly enabling it permits occupied/unknown maps to be stopped after the deadline and countdown.
+- `force_after_deadline`: false by default. Applies to scheduled stops without `when_online`: with true, occupied or unknown maps are stopped after the deadline and countdown.
+- `when_online` on a schedule: `continue` or `skip` when players are still there, or their number is unknown, after the deadline. Without it, a restart or update continues. See [Schedules](SCHEDULES.md#when-players-are-still-online).
 - `timeout_seconds`, `probe_interval_seconds`: RCON timeout and presence refresh interval.
 - `warnings_seconds`: remaining seconds for best-effort RCON Broadcast announcements (default 300, 60, 10); empty list disables countdown.
 - `manual_force_delay_seconds`: default duration for an explicitly requested manual forced countdown (default 300, range 1–3600).
