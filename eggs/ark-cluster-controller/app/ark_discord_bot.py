@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""A Discord bot for members of one server: see the maps, and start, stop or save them.
+"""A Discord bot for members of one server: see and join the maps, and start, stop, restart or save them.
 
 What somebody may do depends only on the roles that Discord sends with every command, and on one
 table per action in the configuration. The bot makes an outgoing connection, so nothing has to be
@@ -25,8 +25,9 @@ from ark_access import acting
 from ark_activity import title
 from ark_integrations import USER_AGENT
 from ark_maintenance import player_settings
+from ark_player_list import parse_online
 
-ACTIONS = ("start", "ask", "stop", "save")
+ACTIONS = ("start", "ask", "stop", "restart", "save", "players")
 DEFAULTS = {"enabled": False, "guild": None, "roles": {}}
 SNOWFLAKE = re.compile(r"[0-9]{15,22}")
 API = "https://discord.com/api/v10"
@@ -38,7 +39,7 @@ FOLLOW_SECONDS = 13 * 60  # Discord accepts answers for 15 minutes
 PER_MINUTE = 10
 REFUSED = {4004: "Discord does not accept the token; make a new one and put it in secrets/discord-bot.key"}
 HIDDEN = 64
-DONE = {"start": "starting", "stop": "stopped", "save": "saved"}
+DONE = {"start": "starting", "stop": "stopped", "restart": "restarting", "save": "saved"}
 
 
 def bot_settings(config):
@@ -51,7 +52,7 @@ def bot_settings(config):
     if value["guild"] is not None and not (isinstance(value["guild"], str) and SNOWFLAKE.fullmatch(value["guild"])):
         raise ValueError("discord_bot.guild must be the ID of a Discord server, between quotes")
     if not isinstance(value["roles"], dict) or set(value["roles"]) - set(ACTIONS):
-        raise ValueError("discord_bot.roles can only have start, ask, stop and save")
+        raise ValueError("discord_bot.roles can only have start, ask, stop, restart, save and players")
     for action, table in value["roles"].items():
         if not isinstance(table, dict) or len(table) > 50:
             raise ValueError(f"discord_bot.roles.{action} must be a table of roles, at most 50")
@@ -60,6 +61,11 @@ def bot_settings(config):
             if not SNOWFLAKE.fullmatch(role) or maps != "all" and not (isinstance(maps, list) and maps and all(isinstance(name, str) for name in maps)):
                 raise ValueError(f'discord_bot.roles.{action} needs role IDs, each with "all" or a list of maps')
     return value
+
+
+def plain(text):
+    """A name from elsewhere, without any meaning in Discord."""
+    return re.sub(r"([\\\\*_~`|>\[\]()<@#:])", r"\\\1", text)
 
 
 class Closed(RuntimeError):
@@ -180,9 +186,10 @@ class WebSocket:
 
 
 class Bot:
-    def __init__(self, ctl, monitor, key_path, store=None, *, connect=secure, opener=None, clock=time.monotonic, sleep=None):
+    def __init__(self, ctl, monitor, key_path, store=None, *, mods=None, addresses=dict, connect=secure, opener=None, clock=time.monotonic, sleep=None):
         self.ctl, self.monitor, self.key_path, self.store, self.connect, self.clock = ctl, monitor, key_path, store, connect, clock
         self.open = opener or urllib.request.build_opener(NoRedirect()).open
+        self.mods, self.addresses = mods, addresses
         self.stop_event, self.wake = threading.Event(), threading.Event()
         self.pause = sleep or self.stop_event.wait
         self.app = self.name = self.error = None
@@ -329,9 +336,12 @@ class Bot:
     @staticmethod
     def described(maps):
         choice = [{"type": 3, "name": "map", "description": "Which map", "required": True, "choices": [{"name": title(alias)[:100], "value": alias} for alias in maps]}]
-        texts = {"start": "Start a map, or ask for it", "stop": "Save and stop a map when nobody is online", "save": "Save the world of a running map"}
+        texts = {"start": "Start a map, or ask for it", "stop": "Save and stop a map when nobody is online",
+                 "restart": "Save and restart a map when nobody is online", "save": "Save the world of a running map"}
         return [{"name": "ark", "type": 1, "description": "The ARK maps of this server", "contexts": [0], "options": [
             {"type": 1, "name": "status", "description": "Which maps are running, and how many people play"},
+            {"type": 1, "name": "join", "description": "How to join a map"},
+            {"type": 1, "name": "players", "description": "Who is playing now"},
             *({"type": 1, "name": name, "description": text, "options": choice} for name, text in texts.items() if maps)]}]
 
     def spawn(self, data):
@@ -387,6 +397,13 @@ class Bot:
             part = data["data"]["options"][0]
             if part["name"] == "status":
                 self.reply(data, 4, self.status(), hidden=True)
+            elif part["name"] in ("join", "players"):
+                maps = [alias for alias in self.maps() if part["name"] == "join" or self.may("players", roles, alias)]
+                if not maps and part["name"] == "players":
+                    self.reply(data, 4, "You may not see who is playing. Ask an administrator for the right role.", hidden=True)
+                    return
+                self.reply(data, 5, "", hidden=True)  # asking the maps or Steam can take longer than Discord waits
+                self.edit(data, self.joining(maps) if part["name"] == "join" else self.playing(maps))
             elif part["name"] in DONE:
                 self.order(data, part["name"], part["options"][0]["value"], user, name, roles)
 
@@ -455,7 +472,7 @@ class Bot:
         ok, text = self.perform(action, alias, name)
         began = self.clock()
         self.edit(data, text)
-        if ok and action == "start":
+        if ok and action in ("start", "restart"):
             self.follow(data, alias, user, began, until)
 
     def perform(self, action, alias, name):
@@ -468,8 +485,8 @@ class Bot:
                 return False, f"{label}: not possible now, because of maintenance."
             if alias not in self.maps():
                 return False, "This map does not exist any more."
-            if action == "stop" and not player_settings(self.ctl.config)["enabled"]:
-                return False, f"{label}: stopping needs the player check, which is turned off."
+            if action in ("stop", "restart") and not player_settings(self.ctl.config)["enabled"]:
+                return False, f"{label}: a stop or restart needs the player check, which is turned off."
             state = self.state(alias)
             if state == "unknown":
                 return False, f"{label}: the panel does not answer. Try again later."
@@ -497,6 +514,8 @@ class Bot:
         if self.reasons is not None and event.get("kind") == "maintenance_blocked":
             self.reasons.append({"players present": "somebody is playing, so it stays on",
                                  "player count unknown": "the number of players is unknown, so it stays on"}.get(event.get("reason"), "it cannot stop now"))
+        elif self.reasons is not None and event.get("kind") == "restart_failed":
+            self.reasons.append("the restart did not finish, so the map can be offline now. An administrator has to look at it")
 
     def record(self, alias):
         with self.monitor.lock:
@@ -521,17 +540,60 @@ class Bot:
         if not self.stop_event.is_set():
             self.edit(data, f"**{title(alias)}** is still starting. Use `/ark status` to see when it is ready.")
 
-    def status(self):
+    def joining(self, maps):
+        addresses = self.addresses()
+        if not any(alias in addresses for alias in maps):
+            return "The addresses of the maps are not filled in yet. Ask an administrator."
+        try:
+            lists = {alias: item["mods"] for alias, item in self.mods.lists().items() if item["mods"] and alias in addresses}
+            names = self.mods.details(list(dict.fromkeys(number for mods in lists.values() for number in mods)))
+        except Exception:  # Steam or the panel does not answer; the address is what matters
+            lists, names = {}, {}
+        lines = ["**How to join**"]
+        for alias in maps:
+            if alias in addresses:
+                lines += [f"{self.line(alias)}", f"`{addresses[alias]}`"]
+        lines += ["", "In Steam, open View > Game Servers > Favorites and add the address. Then start ARK, choose Join ARK and filter on Favorites.",
+                  "Do you already have a survivor? Join the map where you left it, and travel through an obelisk."]
+        mods = {tuple(sorted(numbers)) for numbers in lists.values()}
+        for alias, numbers in lists.items():
+            text = ", ".join(plain((names.get(number) or {}).get("title") or number) for number in numbers)
+            lines.append(f"Mods{'' if len(mods) == 1 else ' of ' + title(alias)}: {text}")
+            if len(mods) == 1:
+                break
+        return "\n".join(lines)
+
+    def playing(self, maps):
+        """Names only, asked now and never stored. IDs stay here."""
+        lines = ["**Playing now**"]
+        for alias in maps:
+            try:
+                if self.ctl.state(alias) != "running":
+                    continue
+                reply = self.ctl.rcon.list_players(alias, self.ctl.servers[alias], timeout=5)
+                names = [plain(name) or "?" for _, name in parse_online(reply)]
+                rest = [row for row in reply.decode("utf-8", "replace").splitlines() if row.strip()]
+                if len(rest) != len(names) and not (len(rest) == 1 and rest[0].strip().casefold() == "no players connected"):
+                    raise RuntimeError("not recognized")
+                text = ", ".join(names) or "nobody"
+            except Exception:
+                text = "could not be read; the map may still be loading"
+            lines.append(f"**{title(alias)}**: {text}")
+        return "\n".join(lines) if len(lines) > 1 else "No map is running."
+
+    def line(self, alias):
         texts = {"ready": "🟢 ready", "running-unverified": "🟢 running", "starting": "🟡 starting", "stopping": "🟡 stopping", "offline": "⚪ offline",
                  "offline-unclassified": "⚪ offline", "unexpected-offline": "🔴 offline, unexpected", "unreachable": "🔴 does not respond", "degraded": "🟡 running, with a problem"}
-        lines = []
-        for alias in self.maps():
-            record = self.record(alias)
-            players, status = record.get("players"), record.get("status")
-            online = f", {players} online" if status in ("ready", "running-unverified") and type(players) is int else ""
-            asleep = status in ("offline", "offline-unclassified") and self.ctl.asleep(alias)
-            lines.append(f"**{title(alias)}**: {'💤 asleep; start it to play' if asleep else texts.get(status, 'unknown') + online}")
-        return "\n".join(lines) or "There are no maps."
+        record = self.record(alias)
+        players, status = record.get("players"), record.get("status")
+        online = f", {players} online" if status in ("ready", "running-unverified") and type(players) is int else ""
+        asleep = status in ("offline", "offline-unclassified") and self.ctl.asleep(alias)
+        return f"**{title(alias)}**: {'💤 asleep; start it to play' if asleep else texts.get(status, 'unknown') + online}"
+
+    def status(self):
+        lines = [self.line(alias) for alias in self.maps()]
+        # Discord puts the name of the bot before the first line, so the list starts on the next one.
+        return "\n".join(["**Status of the maps**", *lines]) if lines else "There are no maps."
 
     # --- Dashboard and console ---
 

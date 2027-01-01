@@ -4,6 +4,8 @@ One public page where players see the maps of your cluster and join one with a b
 
 The page shows the name, address, state and number of players of each map, plus a reminder to travel through an obelisk. It shows no player names, IDs, panel addresses or versions.
 
+The [Discord bot](DISCORD_BOT.md) can show the same addresses with `/ark join`.
+
 ## Set it up
 
 1. Give the controller a second allocation, for example port `65005`.

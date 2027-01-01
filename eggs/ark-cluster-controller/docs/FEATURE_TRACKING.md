@@ -72,7 +72,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#63](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/63) | Map switch workflow | Missing |  |
 | [#64](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/64) | Transfer activity tracking | Missing |  |
 | [#75](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/75) | Mod removal impact analysis | Missing |  |
-| [#77](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/77) | Discord integration | Done after 0.9.0 | Notifications, and a bot with status, start, ask, stop and save with a table of roles per action. No restart, backup or restore |
+| [#77](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/77) | Discord integration | Done after 0.9.0 | Notifications, and a bot with status, join, players, start, ask, stop, restart and save, with a table of roles per action. No backup or restore |
 | [#80](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/80) | Hosting provider abstraction | Missing |  |
 
 Evidence from real servers is in [STAGING_ACCEPTANCE.md](STAGING_ACCEPTANCE.md). An issue or an automated test alone does not prove that a function is safe on real maps.
