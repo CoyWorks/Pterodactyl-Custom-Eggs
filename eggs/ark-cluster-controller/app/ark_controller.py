@@ -2,7 +2,9 @@
 """Pterodactyl cluster controller. Python 3.12+, standard library only."""
 import concurrent.futures
 import datetime
+import io
 import math
+import secrets
 import socket
 import struct
 import copy
@@ -30,11 +32,13 @@ from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_mod_list import ModList, list_settings
 from ark_mods import Mods, mod_check_enabled, startup_mods
+from ark_offsite import Offsite
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_player_list import PlayerList
 from ark_profiles import Profiles
 from ark_recovery import CrashRecovery, restart_mode
 from ark_schedules import Schedules
+from ark_sleep import Sleep, sleep_minutes
 from ark_settings import SettingsReader, exclusive_join, expand_startup, read_mode, startup_overrides, startup_variable
 from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
@@ -195,6 +199,32 @@ class ApiClient:
         # truncate would delete every file of the server first; never use it.
         self.call(f"/servers/{server_id}/backups/{uuid}/restore", "backups/restore", {"truncate": False}, timeout=120)
 
+    def upload(self, server_id, name, stream, length, opener):
+        """Stream one new file to the root of a server; needs the permission file.create."""
+        url = self.request(server_id, "files/upload")["attributes"]["url"]  # contains its own key; never log it
+        if urllib.parse.urlsplit(url).scheme != "https":
+            raise RuntimeError("the upload address of the node does not use HTTPS")
+        mark = secrets.token_hex(16)
+        head = (f'--{mark}\r\nContent-Disposition: form-data; name="files"; filename="{name}"\r\nContent-Type: application/gzip\r\n\r\n').encode()
+        tail = f"\r\n--{mark}--\r\n".encode()
+        request = urllib.request.Request(url, data=Joined(head, stream, length, tail), method="POST", headers={
+            "Content-Type": f"multipart/form-data; boundary={mark}", "Content-Length": str(len(head) + length + len(tail)), "User-Agent": USER_AGENT})
+        try:
+            opener(request, timeout=300).close()
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise RuntimeError("the node refused the file; it can be larger than the upload limit of Wings" if exc.code in (400, 413)
+                               else f"the node refused the file (HTTP {exc.code})") from None
+        except OSError as exc:
+            raise RuntimeError(f"the file could not be sent to the node ({type(exc).__name__})") from None
+
+    def decompress(self, server_id, name):
+        self.request(server_id, "files/decompress", {"root": "/", "file": name}, timeout=900)
+
+    def delete_files(self, server_id, names):
+        """Only files in the root of the server; needs the permission file.delete."""
+        self.request(server_id, "files/delete", {"root": "/", "files": names})
+
     def server_status(self, server_id):
         """None when normal, or for example restoring_backup."""
         return self.call(f"/servers/{server_id}", "server", max_bytes=1024 * 1024)["attributes"].get("status")
@@ -210,6 +240,25 @@ class ApiClient:
 
     def command(self, server_id, command):
         self.request(server_id, "command", {"command": command})
+
+
+class Joined:
+    """A file between two pieces of text, read as one stream of a known length."""
+
+    def __init__(self, head, stream, length, tail):
+        self.parts, self.left = [io.BytesIO(head), stream, io.BytesIO(tail)], [len(head), length, len(tail)]
+
+    def read(self, amount=65536):
+        while self.parts:
+            if self.left[0]:
+                block = self.parts[0].read(min(amount, self.left[0]) if amount >= 0 else self.left[0])
+                if not block:
+                    raise RuntimeError("the download from the storage ended too early")
+                self.left[0] -= len(block)
+                return block
+            self.parts.pop(0)
+            self.left.pop(0)
+        return b""
 
 
 class RconClient:
@@ -431,6 +480,8 @@ def validate_config(data):
         read_mode(spec)
         if restart_mode(spec) == "on" and not (isinstance(data.get("health"), dict) and data["health"].get("enabled") is True):
             raise ValueError(f"{name}: crash_restart needs health.enabled=true")
+        if sleep_minutes(spec) is not None and not (player_settings(data)["enabled"] and spec.get("rcon_host") and health_settings(data)["enabled"]):
+            raise ValueError(f"{name}: sleep_after_minutes needs players.enabled, health.enabled and RCON")
         verification = verification_settings(spec)
         if verification["enabled"] and verification["method"] == "bridge" and not (backup_settings(data)["enabled"] and backup_settings(data)["method"] == "bridge"):
             raise ValueError(f"{name}: bridge verification requires backup.enabled")
@@ -515,6 +566,10 @@ class Controller:
             self.intent_version += 1
             self.intents[sid] = ("online", self.clock())
         self.journal.remember(sid, "online")
+
+    def asleep(self, name):
+        """True when this map is offline because nobody played on it."""
+        return self.journal.desired().get(self.sid(name)) == "offline" and self.journal.last_power(name) == ("sleep", "stop")
 
     def signal(self, name, signal):
         operation = self.operation[0] if self.operation else None
@@ -751,7 +806,7 @@ class Controller:
             return self.run(cmd, names, force_players=force_players, source=source)
 
     def run(self, cmd, names, *, force_players=False, source="console"):
-        """Source is a fixed audit label: console, web, scheduler, autostart, recovery or shutdown."""
+        """Source is a fixed audit label: console, web, scheduler, autostart, recovery, sleep or shutdown."""
         with self.lock:
             names, operation = list(names), None
             if cmd != "status" and self.update_pending():
@@ -762,7 +817,7 @@ class Controller:
                 ok = False
             elif cmd == "status":
                 ok = self._run(cmd, names)
-            elif source in ("scheduler", "recovery") and self.journal.failed:
+            elif source in ("scheduler", "recovery", "sleep") and self.journal.failed:
                 self.say("Action blocked: automatic actions need the operation journal.")
                 ok = False
             else:
@@ -1338,12 +1393,12 @@ class ConfigStore:
         seen = set()
         for option in options:
             key, sep, value = option.partition("=")
-            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port", "game_settings", "crash_restart") or key in seen:
+            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port", "game_settings", "crash_restart", "sleep_after_minutes") or key in seen:
                 raise ValueError("Invalid or duplicate map option")
             seen.add(key)
-            if value == "-" and key.startswith(("query_", "rcon_")):
+            if value == "-" and key.startswith(("query_", "rcon_", "sleep_")):
                 spec.pop(key, None)
-            elif key.endswith("_port"):
+            elif key.endswith(("_port", "_minutes")):
                 spec[key] = int(value)
             else:
                 spec[key] = value
@@ -1633,11 +1688,11 @@ def serve(journal):
         ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
-        ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID")
+        ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID | backup offsite")
         ctl.say("      mods (mods per map and updates on Steam) | game (version of the ARK server per map)")
         ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
-        ctl.say("      recovery (maps that crashed and their automatic start)")
+        ctl.say("      recovery (maps that crashed and their automatic start) | sleep (maps that stop when nobody plays)")
         ctl.say("      history (operations) | history events|problems [MAP]")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
@@ -1674,9 +1729,13 @@ def serve(journal):
     game = GameUpdates(ctl, monitor, mods)
     scheduler.outdated = game.due
     game.start()
+    sleep = Sleep(ctl, monitor, scheduler, store)
+    sleep.start()
+    offsite = Offsite(ctl, locate(ROOT, "offsite.key"))
+    offsite.start()
     if web:
         web.access.write = atomic_write
-        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list = store, activity, mods, schedules, game, ModList(ctl, store, mods)
+        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list, web.sleep = store, activity, mods, schedules, game, ModList(ctl, store, mods), sleep
     join = optional_join(ctl, monitor)
     for line in sys.stdin:
         try:
@@ -1712,6 +1771,9 @@ def serve(journal):
             if parts == ["mods"]:
                 mods.show()
                 continue
+            if parts == ["sleep"]:
+                sleep.show()
+                continue
             if parts == ["game"]:
                 game.show()
                 continue
@@ -1737,6 +1799,8 @@ def serve(journal):
             if parts == ["shutdown"]:
                 updates.close()
                 game.close()
+                sleep.close()
+                offsite.close()
                 inventory.close()
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
@@ -1848,6 +1912,8 @@ def serve(journal):
             ctl.say(f"ERROR: {exc}")
     updates.close()
     game.close()
+    sleep.close()
+    offsite.close()
     inventory.close()
     if web:
         web.close()

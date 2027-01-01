@@ -77,6 +77,8 @@ class JoinPage:
                 continue
             fresh = record.get("spec") == spec and now - record.get("sample_time", -1e20) <= health.get("stale_after_seconds", 180)
             state = STATES.get(record.get("status"), "Status unknown") if fresh else "Status unknown"
+            if state == "Offline" and self.ctl.asleep(alias):
+                state = "Asleep"
             rows.append({"name": title(alias), "address": address, "state": state, "players": record.get("players") if state == "Online" else None})
         return rows
 
@@ -86,7 +88,7 @@ class JoinPage:
         for row in self.rows():
             count = row["players"]
             state = row["state"] + ("" if count is None else f" · {count} player{'' if count == 1 else 's'}")
-            button = "" if row["state"] in ("Offline", "Starting") else f'<a href="steam://connect/{text(row["address"])}" aria-label="Join {text(row["name"])}">Join</a>'
+            button = "" if row["state"] in ("Offline", "Asleep", "Starting") else f'<a href="steam://connect/{text(row["address"])}" aria-label="Join {text(row["name"])}">Join</a>'
             cards.append(f'<article><div><h2>{text(row["name"])}</h2><p class="{"online" if row["state"] == "Online" else "state"}">{state}</p>'
                          f'<code>{text(row["address"])}</code></div>{button}</article>')
         heading = text(self.settings["title"])

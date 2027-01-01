@@ -610,3 +610,7 @@ select:focus-visible {
 #mods-maps:not(:empty) {
   margin-bottom: 20px;
 }
+
+#offsite-rows details {
+  padding-bottom: 12px;
+}

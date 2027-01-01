@@ -14,7 +14,7 @@ A backup contains the world folder of one map: the world, survivors and tribes. 
 
 **What these permissions mean:** somebody who steals the API key can download worlds with *Download*, remove unlocked backups with *Delete*, and replace or empty the files of the map with *Restore*. Give *Delete* and *Restore* only if you want to use them here; restoring in the panel works without them.
 
-By default backups are stored on the node itself. **When the disk of the node fails, they are gone too.** Pterodactyl can store backups in S3 storage instead, which is a setting of the panel (`APP_BACKUP_DRIVER=s3`). The controller works with both.
+By default backups are stored on the node itself. **When the disk of the node fails, they are gone too.** The controller can keep a second copy somewhere else: see [Copies outside the node](OFFSITE_BACKUPS.md). Pterodactyl can also store its backups in S3 storage instead of on the node (`APP_BACKUP_DRIVER=s3`). The controller works with both.
 
 ## Make backups
 

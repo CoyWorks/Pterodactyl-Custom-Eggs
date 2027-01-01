@@ -2,6 +2,7 @@
 """Narrow host-backup spool client and optional outbound Discord delivery."""
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -17,7 +18,7 @@ import urllib.request
 import uuid
 
 # The release build replaces this with the version of the release tag.
-CONTROLLER_VERSION = "0.9.0-dev"
+CONTROLLER_VERSION = "0.10.0-dev"
 USER_AGENT = f"CoyWorks-ARK-Cluster-Controller/{CONTROLLER_VERSION}"
 DISCORD_DRAIN_SECONDS = 5
 
@@ -27,7 +28,36 @@ class TransientMetadataError(RuntimeError):
 
 
 BACKUP_DEFAULTS = {"enabled": False, "method": "bridge", "verify": True, "retain": None, "spool_path": "/ark-backup-bridge", "timeout_seconds": 180,
-                   "policy": "off", "coordinated_restart": False}
+                   "policy": "off", "coordinated_restart": False, "offsite": None}
+
+
+def check_retain(retain, name):
+    if (not isinstance(retain, dict) or set(retain) != {"last", "daily", "weekly"}
+            or any(type(amount) is not int or not 0 <= amount <= 100 for amount in retain.values()) or retain["last"] < 1):
+        raise ValueError(f"{name} needs last (1 or more), daily and weekly, each at most 100")
+
+
+def offsite_settings(raw):
+    """Checked settings with defaults, or None."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"endpoint", "region", "bucket", "prefix", "retain"}:
+        raise ValueError("backup.offsite needs endpoint, region and bucket, and can have prefix and retain")
+    value = {"prefix": "ark-cluster", "retain": None, **raw}
+    try:
+        url = urllib.parse.urlsplit(value.get("endpoint") or "")
+        private = url.scheme == "http" and ipaddress.ip_address(url.hostname or "").is_private
+        bad = url.scheme != "https" and not private or not url.hostname or url.username or url.query or url.fragment or url.path not in ("", "/") or url.port == 0
+    except (ValueError, TypeError, AttributeError):
+        bad = True
+    if bad:
+        raise ValueError("backup.offsite.endpoint must be an https address without a path; http only for a private IP address")
+    for key, form in (("region", r"[a-z0-9-]{1,50}"), ("bucket", r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"), ("prefix", r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){0,5}")):
+        if not isinstance(value.get(key), str) or not re.fullmatch(form, value[key]) or len(value[key]) > 200:
+            raise ValueError(f"backup.offsite.{key} is missing or has characters that are not allowed")
+    if value["retain"] is not None:
+        check_retain(value["retain"], "backup.offsite.retain")
+    return value
 
 
 def backup_settings(config):
@@ -40,14 +70,14 @@ def backup_settings(config):
     if value["method"] not in ("bridge", "panel") or type(value["verify"]) is not bool:
         raise ValueError("backup.method must be bridge or panel, and backup.verify true or false")
     if value["retain"] is not None:
-        retain = value["retain"]
-        if (not isinstance(retain, dict) or set(retain) != {"last", "daily", "weekly"}
-                or any(type(amount) is not int or not 0 <= amount <= 100 for amount in retain.values()) or retain["last"] < 1):
-            raise ValueError("backup.retain needs last (1 or more), daily and weekly, each at most 100")
+        check_retain(value["retain"], "backup.retain")
         if value["method"] != "panel":
             raise ValueError("backup.retain only works with backup.method panel; the bridge has its own setting")
     if value["method"] == "panel" and value["coordinated_restart"]:
         raise ValueError("backup.coordinated_restart needs the bridge; the panel cannot include the shared cluster folder")
+    value["offsite"] = offsite_settings(value["offsite"])
+    if value["offsite"] and (value["method"] != "panel" or not value["verify"]):
+        raise ValueError("backup.offsite needs backup.method panel and backup.verify true")
     if value["policy"] not in ("off", "best-effort", "required"):
         raise ValueError("backup.policy must be off, best-effort or required")
     if not value["enabled"] and (value["policy"] != "off" or value["coordinated_restart"]):

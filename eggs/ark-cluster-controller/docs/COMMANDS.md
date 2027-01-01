@@ -26,7 +26,9 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | settings set MAP\|all NAME VALUE\|default | Change a game setting now, or at the next start when the map is running. |
 | settings changes / settings cancel ID / settings accept MAP | List changes, cancel a waiting one, or accept the current file after a failed write. |
 | backup enable\|disable / backup retain LAST DAILY WEEKLY\|off / backup restore MAP ID | Backups with the panel; see [Backups](PANEL_BACKUPS.md#console). |
+| backup offsite \[now\|verify MAP\|restore MAP ID\] | [Copies outside the node](OFFSITE_BACKUPS.md#console). |
 | schedule mode NAME [DAYSd] | Hold back scheduled actions: normal, keep-on, away or paused; see [Schedules](SCHEDULES.md). |
+| sleep | Show which maps stop when nobody plays; see [Sleep when empty](SLEEP.md). |
 | mods | Show the mods of every map and which were updated on Steam; see [Mods](MODS.md). |
 | game | Show the version of the ARK server per map; see [Game updates](GAME_UPDATES.md). |
 | whitelist / whitelist add ID NAME / whitelist remove ID | Show or change the list of allowed players; see [Players](PLAYERS.md). |

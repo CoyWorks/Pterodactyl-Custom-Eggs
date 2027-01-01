@@ -176,6 +176,14 @@ class Journal:
         return [self.record(row) for row in self.rows(
             "SELECT id, started, finished, source, action, maps, status FROM operations ORDER BY id DESC LIMIT ?", (limit,))]
 
+    def last_power(self, name):
+        """(source, action) of the last completed power action of this controller on a map, or None."""
+        for source, action, maps in self.rows("SELECT source, action, maps FROM operations WHERE status = 'completed' "
+                                              "AND action IN ('start', 'stop', 'restart') ORDER BY id DESC LIMIT 200", ()):
+            if name in json.loads(maps):
+                return source, action
+        return None
+
     def recovery_starts(self, name, since):
         """Times of automatic starts after a crash, newest first, since an operator last acted on this map."""
         found = []

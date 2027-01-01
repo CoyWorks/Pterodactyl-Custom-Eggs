@@ -109,6 +109,14 @@
           <div id="schedules-rows"></div>
         </section>
         <p id="schedules-note" class="muted"></p>
+        <section class="activity">
+          <h2>Sleep when empty</h2>
+          <p class="muted">
+            Saves and stops a map when nobody has played on it for this long. Press Start to wake it. The map stays on
+            when the number of players is unknown, and in the modes Keep on and Paused.
+          </p>
+          <div id="sleep-rows"></div>
+        </section>
       </section>
       <section id="mods-panel" hidden>
         <div class="sectionhead">
@@ -180,6 +188,14 @@
           <button id="backups-enable" class="primary">Turn on backups</button>
         </div>
         <div id="backups-maps"></div>
+        <section id="offsite" class="activity" hidden>
+          <div class="sectionhead">
+            <h2>Copies outside the node</h2>
+            <button id="offsite-now">Copy now</button>
+          </div>
+          <p id="offsite-message" class="warning"></p>
+          <div id="offsite-rows"></div>
+        </section>
         <section id="backups-rules" class="activity" hidden>
           <h2>Clean up old backups</h2>
           <p id="retain-now" class="muted"></p>
