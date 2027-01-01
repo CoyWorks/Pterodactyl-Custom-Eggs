@@ -6,6 +6,7 @@ It only shows what the operator typed in config/join.json plus the state and pla
 Requests never reach the panel or a map: the page is built from what health monitoring knows.
 """
 import html
+import ipaddress
 import http.server
 import json
 import re
@@ -16,6 +17,19 @@ from ark_paths import locate
 from ark_web import BoundedServer, RejectionLog, listener
 
 CACHE_SECONDS = 15
+SCRIPT = """document.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-address]");
+  if (!button) return;
+  try {
+    await navigator.clipboard.writeText(button.dataset.address);
+    button.textContent = "Copied";
+  } catch {
+    getSelection().selectAllChildren(button.closest("article").querySelector("code"));
+    button.textContent = "Press Ctrl+C";
+  }
+  setTimeout(() => (button.textContent = "Copy address"), 2500);
+});
+"""
 STATES = {"ready": "Online", "running-unverified": "Online", "starting": "Starting", "stopping": "Offline",
           "offline": "Offline", "offline-unclassified": "Offline", "unexpected-offline": "Offline"}
 HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
@@ -29,8 +43,14 @@ article{display:flex;gap:16px;align-items:center;justify-content:space-between;b
 .state{color:#a2afbf}
 .online{color:#70e1ae}
 code{color:#a2afbf;font-size:14px;overflow-wrap:anywhere}
-a{flex:none;background:#1c6b50;color:#fff;font-weight:600;text-decoration:none;border-radius:8px;padding:10px 20px}
-a:hover,a:focus-visible{background:#237f60}
+a,button{display:inline-block;background:#1c6b50;color:#fff;font:600 16px/1.5 system-ui,sans-serif;text-decoration:none;border:0;border-radius:8px;padding:10px 20px;cursor:pointer}
+a:hover,a:focus-visible,button:hover,button:focus-visible{background:#237f60}
+button{background:#303b49}
+button:hover,button:focus-visible{background:#3d4a5b}
+.do{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+ol{margin:0 0 12px;padding-left:22px}
+section{margin-top:28px}
+section h2{margin-bottom:8px}
 .tip{color:#a2afbf;margin-top:20px}
 """
 
@@ -46,12 +66,19 @@ def public_maps(maps):
     return dict(maps)
 
 
+def page_url(url):
+    if url is not None and (not isinstance(url, str) or not re.fullmatch(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]{0,200})?", url)):
+        raise ValueError("url must be the public https address of the page")
+    return url
+
+
 def join_addresses(root):
-    """The addresses for the Discord bot, also when the page itself is off. Empty when there are none."""
+    """(addresses, address of the page or None) for the Discord bot. The addresses also work when the page is off."""
     try:
-        return public_maps(json.loads(locate(root, "join.json").read_text(encoding="utf-8"))["maps"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return {}
+        raw = json.loads(locate(root, "join.json").read_text(encoding="utf-8"))
+        return public_maps(raw["maps"]), page_url(raw.get("url")) if raw.get("enabled") is True else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}, None
 
 
 def load_join(root):
@@ -59,7 +86,7 @@ def load_join(root):
     if not path.exists():
         return None
     raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or set(raw) - {"enabled", "bind", "port", "allowed_clients", "title", "maps"} or type(raw.get("enabled", False)) is not bool:
+    if not isinstance(raw, dict) or set(raw) - {"enabled", "bind", "port", "allowed_clients", "title", "maps", "url"} or type(raw.get("enabled", False)) is not bool:
         raise ValueError("Invalid config/join.json")
     if not raw.get("enabled", False):
         return None
@@ -68,6 +95,7 @@ def load_join(root):
     if not isinstance(heading, str) or not heading.strip() or len(heading) > 60 or not heading.isprintable():
         raise ValueError("title must be 1 to 60 characters")
     maps = public_maps(maps)
+    page_url(raw.get("url"))
     return {"bind": str(bind), "port": port, "clients": clients, "title": heading.strip(), "maps": maps}
 
 
@@ -102,17 +130,20 @@ class JoinPage:
         for row in self.rows():
             count = row["players"]
             state = row["state"] + ("" if count is None else f" · {count} player{'' if count == 1 else 's'}")
-            button = "" if row["state"] in ("Offline", "Asleep", "Starting") else f'<a href="steam://connect/{text(row["address"])}" aria-label="Join {text(row["name"])}">Join</a>'
+            button = "" if row["state"] in ("Offline", "Asleep", "Starting") or not numeric(row["address"]) else f'<a href="steam://connect/{text(row["address"])}" aria-label="Join {text(row["name"])}">Join</a>'
             cards.append(f'<article><div><h2>{text(row["name"])}</h2><p class="{"online" if row["state"] == "Online" else "state"}">{state}</p>'
-                         f'<code>{text(row["address"])}</code></div>{button}</article>')
+                         f'<code>{text(row["address"])}</code></div><div class="do">{button}<button data-address="{text(row["address"])}" aria-label="Copy the address of {text(row["name"])}">Copy address</button></div></article>')
         heading = text(self.settings["title"])
         return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-                f'<meta http-equiv="refresh" content="60"><title>{heading}</title><link rel="stylesheet" href="join.css"></head><body><main><h1>{heading}</h1>'
+                f'<meta http-equiv="refresh" content="60"><title>{heading}</title><link rel="stylesheet" href="join.css"><script src="join.js" defer></script></head><body><main><h1>{heading}</h1>'
                 + ("".join(cards) or "<p>No maps to show.</p>")
-                + '<p class="tip">Do you already have a survivor? Join the map where you left it, and travel to another map through an obelisk. '
+                + "<section><h2>Add a map once, then always find it</h2><ol><li>Copy the address of the map.</li><li>Open Favorites in the server window of Steam, "
+                  "choose the button to add a server, and paste the address.</li><li>Start ARK, choose Join ARK and filter on Favorites.</li></ol>"
+                  '<a href="steam://open/servers">Open Steam servers</a></section>'
+                  '<p class="tip">Do you already have a survivor? Join the map where you left it, and travel to another map through an obelisk. '
                   "Joining another map directly starts a new survivor there.</p>"
-                  '<p class="tip">Join does nothing or gives an error? In Steam, open View &gt; Game Servers &gt; Favorites and add the address of the map. '
-                  "Then start ARK, choose Join ARK and filter on Favorites.</p></main></body></html>").encode()
+                  '<p class="tip">Does the button do nothing? In Steam, open View &gt; Game Servers. '
+                  "Steam can refuse a Join button for ARK; the favorites always work.</p></main></body></html>").encode()
 
     def page(self):
         with self.lock:
@@ -139,12 +170,14 @@ class JoinPage:
                     code, body, kind = 200, join.page(), "text/html; charset=utf-8"
                 elif self.path == "/join.css":
                     code, body, kind = 200, STYLE.encode(), "text/css; charset=utf-8"
+                elif self.path == "/join.js":
+                    code, body, kind = 200, SCRIPT.encode(), "text/javascript; charset=utf-8"
                 else:
                     code, body, kind = 404, b"Not found", "text/plain; charset=utf-8"
                 self.send_response(code)
                 for name, value in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", f"max-age={CACHE_SECONDS}"),
                                     ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
-                                    ("Content-Security-Policy", "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")):
+                                    ("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")):
                     self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(body)
@@ -156,6 +189,15 @@ class JoinPage:
         if self.httpd:
             self.httpd.shutdown()
             self.httpd.server_close()
+
+
+def numeric(address):
+    """Steam stopped accepting names in its connect links, so those only get an address to copy."""
+    try:
+        ipaddress.ip_address(address.rpartition(":")[0])
+        return True
+    except ValueError:
+        return False
 
 
 def start_join(ctl, monitor, root):

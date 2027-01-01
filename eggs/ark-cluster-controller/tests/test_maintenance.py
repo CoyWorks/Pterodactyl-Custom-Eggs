@@ -24,6 +24,11 @@ class FakeRcon(FakeApi):
         if self.fail_warning == name:
             raise RuntimeError("Simulated broadcast failure")
         self.warnings.append((name, message))
+    def make_day(self, name, spec):
+        if self.fail_warning == name:
+            raise RuntimeError("Simulated failure")
+        self.events.append(("day", spec["id"]))
+        return [("ce stoprain", "")]
     def broadcast(self, name, spec, seconds, *, timeout):
         if self.fail_warning == name:
             raise RuntimeError("Simulated broadcast failure")
@@ -57,6 +62,20 @@ class DelayedForceTests(unittest.TestCase):
         self.assertEqual(self.api.warnings, [("island", "Hi")])
         self.assertEqual([(e["kind"], e["maps"], e["source"]) for e in events], [("announcement_sent", ["island"], "web")])
         self.assertEqual(self.api.events, [])  # no saves or power signals
+
+    def test_day_reaches_only_running_maps(self):
+        events = []
+        self.ctl.event_sink = events.append
+        self.api.states["89abcdef"] = "offline"
+        self.assertTrue(self.ctl.make_day(["island", "ragnarok"], source="web"))
+        self.assertEqual(self.api.events, [("day", self.ctl.sid("island"))])  # no saves or power signals
+        self.assertEqual([(e["kind"], e["maps"]) for e in events], [("day_set", ["island"])])
+        self.assertFalse(self.ctl.make_day(["ragnarok"]))
+        self.api.fail_warning = "island"
+        self.assertFalse(self.ctl.make_day(["island"]))
+        self.assertEqual(events[-1]["kind"], "day_failed")
+        self.ctl.enabled = False
+        self.assertFalse(self.ctl.make_day(["island"]))
 
     def test_announcement_failures_are_reported(self):
         events = []

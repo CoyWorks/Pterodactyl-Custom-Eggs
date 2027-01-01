@@ -46,7 +46,7 @@ class JoinTests(unittest.TestCase):
 
     def test_refuses_wrong_configuration(self):
         for change in ({"maps": {}}, {"maps": {ISLAND: "203.0.113.10"}}, {"maps": {ISLAND: "a b:1"}}, {"maps": {ISLAND: 'x"><script>:1'}},
-                       {"maps": {ISLAND: "203.0.113.10:70000"}}, {"title": ""}, {"extra": 1}, {"allowed_clients": ["8.8.8.8"]}, {"bind": "8.8.8.8"}):
+                       {"maps": {ISLAND: "203.0.113.10:70000"}}, {"title": ""}, {"extra": 1}, {"url": "http://play.example.com"}, {"url": 'https://x"><script>'}, {"url": 1}, {"allowed_clients": ["8.8.8.8"]}, {"bind": "8.8.8.8"}):
             with self.subTest(change):
                 self.write(**change)
                 with self.assertRaises(ValueError):
@@ -64,6 +64,15 @@ class JoinTests(unittest.TestCase):
         self.assertIn("steam://connect/203.0.113.10:27015", text)
         self.assertNotIn("steam://connect/play.example.org", text)
         self.assertNotIn("4 player", text)
+
+    def test_copy_button_and_names_without_join_button(self):
+        """Steam does not accept names in connect links any more."""
+        for alias in (ISLAND, RAGNAROK):
+            self.record(alias, "ready")
+        text = self.page().render().decode()
+        self.assertEqual(text.count("steam://connect/"), 1)
+        self.assertIn('data-address="play.example.org:27017"', text)
+        self.assertEqual(text.count("steam://open/servers"), 1)
 
     def test_private_fields_never_reach_the_page(self):
         self.record(ISLAND, "ready", players=2, reason="PRIVATE", names=["PRIVATE"], metrics={"uptime": 424242}, last_api_success="PRIVATE")
@@ -97,6 +106,8 @@ class JoinTests(unittest.TestCase):
         with opener.open(base + "/", timeout=5) as answer:
             self.assertIn("default-src 'none'", answer.headers["Content-Security-Policy"])
             self.assertNotIn("Python", answer.headers["Server"])
+        with opener.open(base + "/join.js", timeout=5) as answer:
+            self.assertIn("javascript", answer.headers["Content-Type"])
         for path, data, code in (("/api/state", None, 404), ("/api/action", b"{}", 501), ("/?x=1", None, 404), ("/app.js", None, 404)):
             with self.subTest(path), self.assertRaises(urllib.error.HTTPError) as caught:
                 opener.open(base + path, data=data, timeout=5)

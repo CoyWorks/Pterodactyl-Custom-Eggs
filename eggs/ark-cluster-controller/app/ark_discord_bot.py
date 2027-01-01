@@ -27,7 +27,7 @@ from ark_integrations import USER_AGENT
 from ark_maintenance import player_settings
 from ark_player_list import parse_online
 
-ACTIONS = ("start", "ask", "stop", "restart", "save", "players")
+ACTIONS = ("start", "ask", "stop", "restart", "save", "day", "players")
 DEFAULTS = {"enabled": False, "guild": None, "roles": {}}
 SNOWFLAKE = re.compile(r"[0-9]{15,22}")
 API = "https://discord.com/api/v10"
@@ -39,7 +39,7 @@ FOLLOW_SECONDS = 13 * 60  # Discord accepts answers for 15 minutes
 PER_MINUTE = 10
 REFUSED = {4004: "Discord does not accept the token; make a new one and put it in secrets/discord-bot.key"}
 HIDDEN = 64
-DONE = {"start": "starting", "stop": "stopped", "restart": "restarting", "save": "saved"}
+DONE = {"start": "starting", "stop": "stopped", "restart": "restarting", "save": "saved", "day": "set to morning. Rain and fog should stop too, but not every map listens to that"}
 
 
 def bot_settings(config):
@@ -52,7 +52,7 @@ def bot_settings(config):
     if value["guild"] is not None and not (isinstance(value["guild"], str) and SNOWFLAKE.fullmatch(value["guild"])):
         raise ValueError("discord_bot.guild must be the ID of a Discord server, between quotes")
     if not isinstance(value["roles"], dict) or set(value["roles"]) - set(ACTIONS):
-        raise ValueError("discord_bot.roles can only have start, ask, stop, restart, save and players")
+        raise ValueError("discord_bot.roles can only have start, ask, stop, restart, save, day and players")
     for action, table in value["roles"].items():
         if not isinstance(table, dict) or len(table) > 50:
             raise ValueError(f"discord_bot.roles.{action} must be a table of roles, at most 50")
@@ -186,7 +186,7 @@ class WebSocket:
 
 
 class Bot:
-    def __init__(self, ctl, monitor, key_path, store=None, *, mods=None, addresses=dict, connect=secure, opener=None, clock=time.monotonic, sleep=None):
+    def __init__(self, ctl, monitor, key_path, store=None, *, mods=None, addresses=lambda: ({}, None), connect=secure, opener=None, clock=time.monotonic, sleep=None):
         self.ctl, self.monitor, self.key_path, self.store, self.connect, self.clock = ctl, monitor, key_path, store, connect, clock
         self.open = opener or urllib.request.build_opener(NoRedirect()).open
         self.mods, self.addresses = mods, addresses
@@ -337,7 +337,8 @@ class Bot:
     def described(maps):
         choice = [{"type": 3, "name": "map", "description": "Which map", "required": True, "choices": [{"name": title(alias)[:100], "value": alias} for alias in maps]}]
         texts = {"start": "Start a map, or ask for it", "stop": "Save and stop a map when nobody is online",
-                 "restart": "Save and restart a map when nobody is online", "save": "Save the world of a running map"}
+                 "restart": "Save and restart a map when nobody is online", "save": "Save the world of a running map",
+                 "day": "Make it morning on a running map, and stop rain and fog"}
         return [{"name": "ark", "type": 1, "description": "The ARK maps of this server", "contexts": [0], "options": [
             {"type": 1, "name": "status", "description": "Which maps are running, and how many people play"},
             {"type": 1, "name": "join", "description": "How to join a map"},
@@ -363,8 +364,8 @@ class Bot:
             body["data"] = {"content": text[:1900], "allowed_mentions": {"parse": []}, "components": buttons or [], **({"flags": HIDDEN} if hidden else {})}
         self.call("POST", f"/interactions/{data['id']}/{data['token']}/callback", body, token=False)
 
-    def edit(self, data, text):
-        self.call("PATCH", f"/webhooks/{self.app}/{data['token']}/messages/@original", {"content": text[:1900], "components": [], "allowed_mentions": {"parse": []}}, token=False)
+    def edit(self, data, text, buttons=()):
+        self.call("PATCH", f"/webhooks/{self.app}/{data['token']}/messages/@original", {"content": text[:1900], "components": list(buttons), "allowed_mentions": {"parse": []}}, token=False)
 
     def tell(self, data, user, text):
         """A new message that gives this person a notification."""
@@ -403,7 +404,12 @@ class Bot:
                     self.reply(data, 4, "You may not see who is playing. Ask an administrator for the right role.", hidden=True)
                     return
                 self.reply(data, 5, "", hidden=True)  # asking the maps or Steam can take longer than Discord waits
-                self.edit(data, self.joining(maps) if part["name"] == "join" else self.playing(maps))
+                if part["name"] == "players":
+                    self.edit(data, self.playing(maps))
+                    return
+                addresses, page = self.addresses()
+                button = [{"type": 1, "components": [{"type": 2, "style": 5, "label": "Open join page", "url": page}]}] if page else []
+                self.edit(data, self.joining(maps, addresses), button)
             elif part["name"] in DONE:
                 self.order(data, part["name"], part["options"][0]["value"], user, name, roles)
 
@@ -417,7 +423,7 @@ class Bot:
             self.ask(data, alias, user, name)
         else:
             self.ctl.say(f"Discord bot: {name} may not {action} {alias}.")
-            self.reply(data, 4, f"You may not {action} {title(alias)}. Ask an administrator for the right role.", hidden=True)
+            self.reply(data, 4, f"You may not {'make it day on' if action == 'day' else action} {title(alias)}. Ask an administrator for the right role.", hidden=True)
 
     # --- Asking for a start ---
 
@@ -498,7 +504,7 @@ class Bot:
             self.reasons = []
             with acting(name):
                 try:
-                    ok = self.ctl.run(action, [alias], source="discord")
+                    ok = self.ctl.make_day([alias], source="discord") if action == "day" else self.ctl.run(action, [alias], source="discord")
                 except (RuntimeError, OSError, ValueError, KeyError) as exc:
                     self.ctl.say(f"Discord bot: {action} {alias} failed ({type(exc).__name__}).")
                     ok = False
@@ -540,8 +546,7 @@ class Bot:
         if not self.stop_event.is_set():
             self.edit(data, f"**{title(alias)}** is still starting. Use `/ark status` to see when it is ready.")
 
-    def joining(self, maps):
-        addresses = self.addresses()
+    def joining(self, maps, addresses):
         if not any(alias in addresses for alias in maps):
             return "The addresses of the maps are not filled in yet. Ask an administrator."
         try:

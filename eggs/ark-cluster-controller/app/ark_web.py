@@ -258,6 +258,8 @@ def event_text(payload):
         "maintenance_cancelled": ("Countdown cancelled", "warning"),
         "maintenance_failed": ("Action after a countdown failed or was refused", "error"),
         "maintenance_completed": ("Action after a countdown completed", "success"),
+        "day_set": ("It is morning on this map; rain and fog were asked to stop", "success"),
+        "day_failed": ("Time not changed; see the console", "error"),
         "announcement_sent": ("Message to players accepted", "success"),
         "announcement_failed": ("Message to players not confirmed", "error"),
         "update_available": ("A newer controller version is available", "info"),
@@ -920,7 +922,7 @@ class WebConsole:
         """delay: warn players in the game first and act after this many seconds, even if they stay."""
         if type(force) is not bool or type(delay) is not int or delay not in (0, *DELAYS) or (force or delay) and action not in CONFIRMED:
             raise ValueError("Invalid request")
-        if action not in ("start", "save", "backup", *CONFIRMED) and not (action == "broadcast" and message is not None):
+        if action not in ("start", "save", "backup", "day", *CONFIRMED) and not (action == "broadcast" and message is not None):
             raise ValueError("Unsupported action")
         if not self.ctl.lock.acquire(blocking=False):
             raise ValueError("Controller busy; try again")
@@ -967,6 +969,9 @@ class WebConsole:
             self.ctl.say(f"Web console: {label} requested for {', '.join(names)}{by}")
             if action == "broadcast":
                 ok = self.ctl.announce(names, message, source="web")
+                return
+            if action == "day":
+                ok = self.ctl.make_day(names, source="web")
                 return
             if action == "restart" or delay or action == "save" and target == "all":
                 # Skip maps that are offline: a save would fail, and a restart would start them.

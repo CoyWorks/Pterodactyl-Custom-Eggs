@@ -59,6 +59,20 @@ class RconTests(unittest.TestCase):
             self.assertEqual(sent[0], (1, 3, b"test-password"))
             return sent
 
+    def test_day_goes_on_when_the_weather_does_not_listen(self):
+        sent = []
+
+        def request(name, spec, command, *, timeout, allow_empty):
+            sent.append(command)
+            if command == b"ce stopfog":
+                raise RuntimeError("no answer")
+            return b"Server received,\nBut no response!! \x07"
+        self.rcon._request = request
+        answers = dict(self.rcon.make_day("island", {}))
+        self.assertEqual(sent[0], b"SetTimeOfDay 08:00")
+        self.assertEqual(len(sent), 7)
+        self.assertEqual((answers["ce stopfog"], answers["ce stoprain"]), ("no answer", "Server received, But no response!!"))
+
     def test_positive_response_new_session(self):
         def respond(sock, deadline, sent):
             # Some servers send an empty response before the auth response.

@@ -21,6 +21,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | restart all force in 5m / stop island force in 60s | Announce a one-off forced operation, wait, then use the existing safe workflow even if players remain online. |
 | restart all force countdown | Use the configured manual force delay (default 300 seconds). |
 | maintenance status / maintenance cancel | Show or cancel an outstanding manual countdown before its shutdown phase. |
+| day all / day island | Make it morning on running maps and try to stop rain and fog; see [Day, rain and fog](DAYTIME.md). |
 | broadcast all MESSAGE / broadcast island MESSAGE | Show a message in the game on selected running maps, through RCON. At most 200 characters on one line; accents become plain letters, and emoji and the pipe character are refused. |
 | settings / settings MAP | Show the differences in game settings between the maps, or what one map changes from the defaults; see [Game settings](GAME_SETTINGS.md). |
 | settings set MAP\|all NAME VALUE\|default | Change a game setting now, or at the next start when the map is running. |

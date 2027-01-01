@@ -14,6 +14,7 @@ This is separate from the [notifications](DISCORD.md), which use a webhook and o
 | `/ark stop MAP` | Saves and stops a map | Roles in the **Stop** table |
 | `/ark restart MAP` | Saves and restarts a map, and sends a message when it can be joined | Roles in the **Restart** table |
 | `/ark save MAP` | Saves the world of a running map | Roles in the **Save** table |
+| `/ark day MAP` | Makes it morning and tries to stop rain and fog, also while people play; see [Day, rain and fog](DAYTIME.md) | Roles in the **Make it day** table |
 
 A question is open for 30 minutes. Only somebody from the **Start** table can agree, and the first answer counts. Questions are forgotten when the controller restarts.
 
@@ -31,7 +32,7 @@ To let maps stop by themselves when nobody plays, use [Sleep when empty](SLEEP.m
 }
 ```
 
-Use the names from your own configuration and the public address with the **query port**. Changes work at once.
+Use the names from your own configuration and the public address with the **query port**. Changes work at once. When the page is on and has a `url`, the answer also gets a button that opens it.
 
 ## Set it up
 
@@ -73,6 +74,7 @@ The dashboard writes this for you:
     "stop": {"234567890123456789": ["island", "ragnarok"]},
     "restart": {"234567890123456789": "all"},
     "save": {"234567890123456789": "all"},
+    "day": {"345678901234567890": "all"},
     "players": {"345678901234567890": "all"}
   }
 }
