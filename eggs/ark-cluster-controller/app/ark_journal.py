@@ -267,6 +267,9 @@ class Journal:
         cursor = self.execute("UPDATE changes SET status = 'cancelled', finished = ? WHERE id = ? AND status = 'waiting'", (self.wall(), number))
         return bool(cursor and cursor.rowcount == 1)
 
+    def known(self, kind, item):
+        return bool(self.rows("SELECT 1 FROM seen WHERE kind = ? AND item = ?", (kind, item)))
+
     def first_time(self, kind, item):
         """True once per item, also across restarts. False when that cannot be recorded."""
         cursor = self.execute("INSERT OR IGNORE INTO seen VALUES (?, ?, ?)", (kind, item, self.wall()))

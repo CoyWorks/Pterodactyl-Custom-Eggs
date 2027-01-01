@@ -3,7 +3,7 @@
 Open **Schedules** in the dashboard to start, stop, restart, save or back up maps at fixed times.
 
 - **Opening hours** makes two schedules: one that starts the map and one that stops it. A closing time before the opening time falls on the next day.
-- **New schedule** is one action at one time on the days you choose.
+- **New schedule** is one action at one time on the days you choose. **Restart to update** restarts only maps that have an update waiting; see [Game updates](GAME_UPDATES.md).
 
 The times follow the time zone of your browser, also in summer and winter time. The first schedule turns **Run schedules** on.
 

@@ -142,6 +142,24 @@ class ScheduleTests(unittest.TestCase):
                 mode_settings({"scheduler": {"mode": mode}})
         self.assertEqual(active_mode({}, None), "normal")
 
+    def test_update_restarts_only_maps_with_something_new(self):
+        asked = []
+        self.scheduler.outdated = lambda names, done=False: asked.append((list(names), done)) or [name for name in names if name == "island"]
+        self.schedules.save(None, "update", "all", "13:00", DAILY, "UTC")
+        self.at("2027-01-04T13:00:05+00:00")
+        self.assertEqual([event[0] for event in self.api.events], ["save", "stop", "start"])
+        self.assertEqual({event[1] for event in self.api.events}, {ISLAND})
+        self.assertEqual(asked, [(["island", "ragnarok"], False), (["island"], True)])
+        self.scheduler.outdated = lambda names, done=False: []
+        self.at("2027-01-05T13:00:05+00:00")
+        self.assertEqual(len(self.api.events), 3)
+        self.assertEqual(self.rows()["all-update-1300"]["last"]["reason"], "nothing to update at the last check")
+        self.schedules.mode("away")
+        self.assertIsNone(self.rows()["all-update-1300"]["next"])
+        self.ctl.config["players"] = {}
+        with self.assertRaisesRegex(ValueError, "player check"):
+            self.schedules.save(None, "update", "all", "05:00", DAILY, "UTC")
+
     def test_console(self):
         said = []
         self.ctl.log = said.append

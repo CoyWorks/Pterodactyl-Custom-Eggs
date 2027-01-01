@@ -112,20 +112,36 @@
       </section>
       <section id="mods-panel" hidden>
         <div class="sectionhead">
-          <h2>Mods</h2>
+          <h2>Mods and updates</h2>
           <div class="actions">
             <button id="mods-refresh">Read again</button><button class="back">Back to dashboard</button>
           </div>
         </div>
         <div id="mods-messages"></div>
-        <section class="activity"><div id="mods-rows"></div></section>
+        <section class="activity" id="game-box" hidden>
+          <h2>Game version</h2>
+          <p id="game-newest" class="muted"></p>
+          <div id="game-rows"></div>
+        </section>
+        <section class="activity">
+          <h2>Mods</h2>
+          <div id="mods-rows"></div>
+        </section>
+        <label class="check"
+          ><input id="game-watch" type="checkbox" /><span
+            >Tell me when there is a new version of the ARK server (checked every 3 hours)</span
+          ></label
+        >
         <label class="check"
           ><input id="mods-watch" type="checkbox" /><span
-            >Tell me when a mod is updated on Steam and a running map still uses the old version (checked every 6
+            >Tell me when a mod is updated on Steam and a running map still uses the old version (checked every 3
             hours)</span
           ></label
         >
-        <p class="muted">Names and dates come from the Steam Workshop. Nothing is installed or changed here.</p>
+        <p class="muted">
+          A map updates while it starts. To do that at night, and only when there is something new, add a schedule with
+          the action "Restart to update". Dates come from Steam.
+        </p>
       </section>
       <section id="backups-panel" hidden>
         <div class="sectionhead">
@@ -286,6 +302,7 @@
         <label for="plan-action">Action</label>
         <select id="plan-action">
           <option value="restart">Restart</option>
+          <option value="update">Restart to update (only when there is an update)</option>
           <option value="start">Start</option>
           <option value="stop">Stop</option>
           <option value="save">Save</option>

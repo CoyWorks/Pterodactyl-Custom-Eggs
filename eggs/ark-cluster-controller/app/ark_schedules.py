@@ -3,7 +3,7 @@
 import datetime as dt
 import re
 
-from ark_maintenance import DISRUPTIVE, MODES, mode_settings, next_allowed, player_settings, schedule_settings
+from ark_maintenance import DISRUPTIVE, MODES, mode_settings, next_allowed, player_settings, real_action, schedule_settings
 
 LONGEST_MODE_DAYS = 365
 RESULTS = {"claimed": "due", "deferred": "waiting for players", "countdown": "countdown", "completed": "done", "failed": "failed or refused", "skipped": "skipped"}
@@ -33,7 +33,7 @@ class Schedules:
         self.store.change(run)
 
     def guard(self, config, action):
-        if action in DISRUPTIVE and not player_settings(config)["enabled"]:
+        if real_action({"action": action}) in DISRUPTIVE and not player_settings(config)["enabled"]:
             raise ValueError("Stop, restart and update by schedule need the player check; set players.enabled to true first")
 
     @staticmethod

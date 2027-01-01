@@ -78,6 +78,16 @@ def internal(file, section):
     return (file, section) not in SHOWN_SECTIONS and (section.startswith("/script/") or section == "scalabilitygroups")
 
 
+def startup_variable(item, name):
+    """The value of one variable under Startup, or None when this account cannot see it."""
+    for variable in ((item.get("relationships") or {}).get("variables") or {}).get("data") or []:
+        variable = variable["attributes"]
+        if variable.get("env_variable") == name:
+            value = variable.get("server_value")
+            return str((variable.get("default_value") if value is None else value) or "")
+    return None
+
+
 def expand_startup(item, *, spaces=False):
     """The start command with the values of its variables, for a server from the panel.
 

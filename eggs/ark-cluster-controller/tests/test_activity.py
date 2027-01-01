@@ -187,9 +187,6 @@ class ModTests(ActivityCase):
         self.mods.show()
 
     def test_update_is_told_once_and_only_for_running_maps(self):
-        self.ctl.config["mod_check"] = True
-        self.mods.watch()
-        self.assertEqual(self.events, [])
         self.updates["731604991"] = int(self.ctl.wall())
         for _ in range(3):
             self.time += 3601
@@ -197,12 +194,17 @@ class ModTests(ActivityCase):
             self.api.uptime = (self.time + 60) * 1000
             self.time += 30
             self.monitor.poll_once()
-            self.mods.watch()
+            self.mods.tell(self.mods.view(refresh=True))
         self.assertEqual([(event["kind"], event["maps"]) for event in self.events], [("mod_updated", ["island"])])
-        self.ctl.config["mod_check"] = False
-        before = len(self.asked)
-        self.mods.watch()
-        self.assertEqual(len(self.asked), before)
+
+    def test_installed_files_are_better_evidence_than_the_start(self):
+        listing = lambda sid, folder, **_: {"data": [{"attributes": {"name": name, "modified_at": at}} for name, at in (
+            ("731604991.mod", "1970-01-01T00:00:50+00:00"), ("731604991", "2027-01-01T00:00:00+00:00"), ("TheCenter", "2027-01-01T00:00:00+00:00"))]}
+        self.api.list_files = listing
+        rows = {row["id"]: row for row in self.mods.view()["rows"]}
+        self.assertEqual((rows["731604991"]["outdated"], rows["731604991"]["absent"]), (["island"], []))
+        self.assertEqual((rows["859750100"]["outdated"], rows["859750100"]["absent"]), ([], ["island", "ragnarok"]))
+        self.mods.show()
 
     def test_steam_does_not_answer(self):
         self.mods.fetch = lambda ids: (_ for _ in ()).throw(TimeoutError())

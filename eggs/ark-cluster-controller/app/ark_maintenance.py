@@ -12,17 +12,22 @@ import unicodedata
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-ACTIONS = ("start", "stop", "restart", "save", "backup")
+ACTIONS = ("start", "stop", "restart", "save", "backup", "update")
 DISRUPTIVE = ("stop", "restart")
 POWER_ACTIONS = ("start", *DISRUPTIVE)
 # An operating mode only holds back scheduled actions. It never starts or stops a map by itself.
 MODES = {"normal": {"skips": (), "text": "all schedules run"},
          "keep-on": {"skips": ("stop",), "text": "scheduled stops are skipped"},
-         "away": {"skips": ("start", "restart"), "text": "scheduled starts and restarts are skipped"},
+         "away": {"skips": ("start", "restart", "update"), "text": "scheduled starts and restarts are skipped"},
          "paused": {"skips": ACTIONS, "text": "no schedule runs"}}
 PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
                    "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10, "max_sample_age_seconds": 15,
                    "warnings_seconds": [300, 60, 10], "manual_force_delay_seconds": 300, "track": False, "join_hint": False}
+
+
+def real_action(item):
+    """The scheduled action update is a restart of only the maps that have something to update."""
+    return "restart" if item["action"] == "update" else item["action"]
 
 
 def player_settings(config):
@@ -360,6 +365,7 @@ class Scheduler:
         self.ctl, self.path, self.atomic_write, self.wall = ctl, pathlib.Path(path), atomic_write, wall
         self.pending = {}
         self.manual = DelayedMaintenance(ctl)
+        self.outdated = None  # set by the update check: maps of a list that need a restart
         self.history = {}
         self.failed = False
         self.stop_event = threading.Event()
@@ -521,16 +527,22 @@ class Scheduler:
                     return
 
             reserved = {name for job in self.pending.values()
-                        if job["schedule"]["action"] in POWER_ACTIONS for name in job["names"]}
+                        if real_action(job["schedule"]) in POWER_ACTIONS for name in job["names"]}
             for key, item, selected in due:
                 names = list(selected)
                 if item["action"] in MODES[self.mode()]["skips"]:
                     self.mark(key, "skipped", f"mode is {self.mode()}")
                     continue
-                if item["action"] in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
+                action = real_action(item)
+                if action in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
                     self.mark(key, "skipped", "player awareness must be enabled for scheduled stop/restart")
                     continue
-                if item["action"] == "restart":
+                if item["action"] == "update":
+                    names = self.outdated(names) if self.outdated else []
+                    if not names:
+                        self.mark(key, "skipped", "nothing to update at the last check")
+                        continue
+                if action == "restart":
                     try:
                         states = {name: self.ctl.state(name) for name in names}
                     except Exception:
@@ -543,7 +555,7 @@ class Scheduler:
                 if not names:
                     self.mark(key, "skipped", "no eligible maps")
                     continue
-                if item["action"] in POWER_ACTIONS:
+                if action in POWER_ACTIONS:
                     if reserved.intersection(names):
                         self.mark(key, "skipped", "overlapping scheduled power operation; earlier claim takes precedence")
                         continue
@@ -567,6 +579,7 @@ class Scheduler:
 
     def advance(self, key, job, now):
         names, item = job["names"], job["schedule"]
+        action = real_action(item)
         def finish(status, reason):
             self.mark(key, status, reason)
             self.pending.pop(key, None)
@@ -582,10 +595,10 @@ class Scheduler:
             finish("skipped", "backup policy changed")
             return
         forced = False
-        if item["action"] in POWER_ACTIONS and self.ctl.map_intent_versions(names) != job["intent_versions"]:
+        if action in POWER_ACTIONS and self.ctl.map_intent_versions(names) != job["intent_versions"]:
             finish("skipped", "target map power intent changed during maintenance wait")
             return
-        if item["action"] in DISRUPTIVE:
+        if action in DISRUPTIVE:
             settings = player_settings(self.ctl.config)
             if not settings["enabled"]:
                 finish("skipped", "player awareness disabled")
@@ -621,7 +634,7 @@ class Scheduler:
                     self.ctl.players.warn(names, max(1, int(remaining)))
                     job["warned"].update(due)
                 return
-            if item["action"] == "restart":
+            if action == "restart":
                 try:
                     if any(self.ctl.state(n) != "running" for n in names):
                         finish("skipped", "restart target no longer running")
@@ -631,8 +644,10 @@ class Scheduler:
                     return
         if self.failed or self.stop_event.is_set():
             return
+        if item["action"] == "update":
+            self.outdated(names, done=True)
         try:
-            ok = self.ctl.run(item["action"], names, force_players=forced, source="scheduler")
+            ok = self.ctl.run(action, names, force_players=forced, source="scheduler")
         except Exception:
             ok = False
         finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
@@ -651,7 +666,7 @@ class Scheduler:
                     targets = ", ".join(self.ctl.selected(item["target"])) or "(none)"
                     self.ctl.say(f"{item['name']}: {item['action']} {item['target']} [{targets}] | "
                                  f"timezone={item['timezone']} | next {due.isoformat() if due else 'disabled' if not item.get('enabled', True) else 'skipped by mode ' + self.mode()}")
-                    if item["action"] in DISRUPTIVE:
+                    if real_action(item) in DISRUPTIVE:
                         policy = player_settings(self.ctl.config)
                         self.ctl.say(f"  players={'enabled' if policy['enabled'] else 'disabled (job blocked)'} "
                                      f"policy={policy['policy']} max_defer={policy['max_defer_seconds']}s "

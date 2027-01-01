@@ -47,7 +47,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | [#71](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/71) | Safe mod deployment | Missing |  |
 | [#72](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/72) | Mod version monitoring | Done after 0.7.0 | Update dates from Steam and an optional notice |
 | [#73](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/73) | Cluster-wide mod policies | Missing |  |
-| [#74](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/74) | Game server update management | Missing |  |
+| [#74](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/74) | Game server update management | Done after 0.8.0 | Version per map and a restart only when needed; never reinstalls |
 | [#3](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/3) | Player-aware maintenance and safe shutdown policies | Partial | Player checks, deferral and warnings exist |
 | [#29](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/29) | Delayed forced stop/restart with in-game warnings | Partial | Countdown with warnings and cancellation, also in the dashboard |
 | [#76](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/76) | Player activity dashboard | Done after 0.7.0 | Survivors per map; optional visits and play time, no charts |

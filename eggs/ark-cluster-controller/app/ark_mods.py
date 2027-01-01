@@ -4,6 +4,7 @@
 Reads only: the list comes from the settings of the map or its start command, names and update times
 come from the public Steam Web API without a key. Nothing is downloaded or installed.
 """
+import datetime as dt
 import json
 import re
 import threading
@@ -16,7 +17,7 @@ STEAM = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetail
 ARK_APP = 346110
 MAX_MODS, MAX_BYTES = 100, 4 * 1024 * 1024
 CACHE_SECONDS = 3600
-WATCH_SECONDS, FIRST_WATCH_SECONDS = 6 * 3600, 120
+FOLDER = "ShooterGame/Content/Mods"
 
 
 def mod_check_enabled(config):
@@ -60,8 +61,7 @@ class Mods:
         self.ctl, self.reader, self.monitor, self.fetch = ctl, reader, monitor, fetch
         self.lock = threading.Lock()
         self.cached = None  # (time, IDs, details)
-        self.stop_event = threading.Event()
-        self.thread = self.problem = None
+        self.problem = None
 
     def lists(self, *, refresh=False):
         """{map: {"mods": [IDs], "source"}}; a list in the start command wins over the file."""
@@ -96,6 +96,15 @@ class Mods:
             self.cached = (now, ids, found)
             return found
 
+    def files(self, alias):
+        """{ID: time} of the mods that are installed on a map, or None when that cannot be read."""
+        try:
+            entries = [item["attributes"] for item in self.ctl.api.list_files(self.ctl.sid(alias), FOLDER)["data"]]
+            return {item["name"].removesuffix(".mod"): dt.datetime.fromisoformat(item["modified_at"]).timestamp()
+                    for item in entries if re.fullmatch(r"\d{3,12}\.mod", item["name"])}
+        except Exception:
+            return None
+
     def started(self, alias):
         """Time when a running map started, or None."""
         with self.monitor.lock:
@@ -113,44 +122,32 @@ class Mods:
             details, error = {}, f"Steam did not answer ({type(exc).__name__}); names and updates are missing"
         starts = {alias: self.started(alias) for alias in lists}
         readable = [alias for alias, item in lists.items() if item["mods"] is not None]
+        files = {alias: self.files(alias) for alias in readable if lists[alias]["mods"]}
+
+        def old(alias, number, updated):
+            """A running map still has the version from before the last update on Steam."""
+            if not updated or not starts[alias]:
+                return False
+            return updated > (files[alias][number] if files[alias] and number in files[alias] else starts[alias])
         rows = []
         for number in ids:
             info = details.get(number, {})
             used = [alias for alias in readable if number in lists[alias]["mods"]]
             rows.append({"id": number, "title": info.get("title"), "updated": info.get("updated"), "gone": info.get("gone", False), "maps": used,
                          "missing": [alias for alias in readable if alias not in used],
-                         "outdated": [alias for alias in used if info.get("updated") and starts[alias] and info["updated"] > starts[alias]]})
+                         "outdated": [alias for alias in used if old(alias, number, info.get("updated"))],
+                         "absent": [alias for alias in used if files[alias] is not None and number not in files[alias]]})
         orders = {tuple(number for number in lists[alias]["mods"]) for alias in readable}
         same = len({frozenset(order) for order in orders}) <= 1
         return {"rows": rows, "maps": list(lists), "unread": [alias for alias in lists if alias not in readable and not lists[alias]["source"]],
                 "hidden": [alias for alias in lists if alias not in readable and lists[alias]["source"]], "error": self.problem or error,
                 "order_differs": same and len(orders) > 1}
 
-    # --- Telling about updates ---
-
-    def start(self):
-        self.thread = threading.Thread(target=self.loop, name="ark-mods", daemon=True)
-        self.thread.start()
-
-    def close(self):
-        self.stop_event.set()
-
-    def loop(self):
-        delay = FIRST_WATCH_SECONDS
-        while not self.stop_event.wait(delay):
-            delay = WATCH_SECONDS
-            try:
-                self.watch()
-            except Exception as exc:
-                self.ctl.say(f"Mod updates not checked ({type(exc).__name__}); trying again later.")
-
-    def watch(self):
+    def tell(self, view):
         """One event per update that a running map does not have yet."""
-        if not mod_check_enabled(self.ctl.config):
-            return
-        for row in self.view(refresh=True)["rows"]:
+        for row in view["rows"]:
             if row["outdated"] and self.ctl.journal.first_time("mod", f"{row['id']}:{row['updated']}"):
-                self.ctl.say(f"Mod {row['title'] or row['id']} was updated on Steam after {', '.join(row['outdated'])} started.")
+                self.ctl.say(f"Mod {row['title'] or row['id']} was updated on Steam; old version on {', '.join(row['outdated'])}.")
                 self.ctl.emit("mod_updated", maps=row["outdated"], reason=f"mod {row['id']}")
 
     def show(self):
@@ -159,7 +156,7 @@ class Mods:
             self.ctl.say(view["error"] + ".")
         for row in view["rows"]:
             notes = ([f"not on {', '.join(row['missing'])}"] if row["missing"] else []) + (["not found on Steam"] if row["gone"] else []) + (
-                [f"updated after {', '.join(row['outdated'])} started"] if row["outdated"] else [])
+                [f"old version on {', '.join(row['outdated'])}"] if row["outdated"] else []) + ([f"not installed on {', '.join(row['absent'])}"] if row["absent"] else [])
             self.ctl.say(f"{row['id']} {row['title'] or ''}: {', '.join(row['maps'])}" + (f" | {'; '.join(notes)}" if notes else ""))
         if not view["rows"] and not view["hidden"] and not view["unread"]:
             self.ctl.say("No mods found.")

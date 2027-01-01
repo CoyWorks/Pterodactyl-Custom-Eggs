@@ -51,7 +51,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 ### Steps for 0.9
 
 1. Schedules and modes in the dashboard (#78). Done.
-2. Game updates: which maps run an old version, and a restart only when needed (#74).
+2. Game updates: which maps run an old version, and a restart only when needed (#74). Done.
 3. One mod list for all maps, with a preview and a backup before a mod is removed (#71, #73).
 4. More dashboard users with their own rights (#79).
 5. Player check, countdown and join page, checked in the game (#3, #29, #112).

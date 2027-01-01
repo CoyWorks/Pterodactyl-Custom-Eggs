@@ -27,6 +27,7 @@ from ark_maintenance import MODES, announcement_text, next_allowed, player_setti
 from ark_paths import locate
 from ark_save_verification import verification_settings
 from ark_backups import switch
+from ark_game import game_check_enabled
 from ark_mods import mod_check_enabled
 from ark_recovery import restart_mode
 from ark_settings import SECRET
@@ -227,6 +228,8 @@ def event_text(payload):
         "shutdown_failed": ("Shutdown incomplete", "error"),
         "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
         "map_discovered": ("New ARK server found in the panel; see Status", "info"),
+        "game_update_available": ("A new version of the ARK server is available; restart these maps to use it", "info"),
+        "game_updated": ("The ARK server of this map was updated", "success"),
         "mod_updated": ("A mod was updated on Steam; restart these maps to use it", "info"),
         "join_hint_sent": ("Player told about a survivor on another map", "info"),
         "player_list_written": ("Player list updated", "success"),
@@ -287,7 +290,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.schedules = self.store = self.restore_plan = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.game = self.schedules = self.store = self.restore_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -378,6 +381,7 @@ class WebConsole:
                                  "uptime": round(metrics["uptime"] / 60000) if metrics.get("uptime") is not None else None,
                                  "players": rec.get("players") if active else None,
                                  "players_at": rec.get("players_at") if active else None,
+                                 "update": bool(self.game and active and self.game.waiting(alias)),
                                  "note": self.recovery.note(alias) if self.recovery and fresh else None,
                                  "expected": rec.get("expected") if fresh and rec.get("alarm") else None,
                                  "state": rec.get("panel_state", "unknown") if fresh else "unknown",
@@ -555,11 +559,17 @@ class WebConsole:
     def mod_page(self, *, refresh=False):
         if not self.mods:
             return {"rows": [], "maps": [], "unread": [], "error": None, "watch": False}
+        game = None
         try:
-            view = self.mods.view(refresh=refresh)
+            if self.game:
+                game, view = self.game.check(refresh=refresh)
+                game = {**game, "newest": game["newest"] and self.iso(game["newest"]["at"]), "watch": game_check_enabled(self.ctl.config),
+                        "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in game["rows"]]}
+            else:
+                view = self.mods.view(refresh=refresh)
         except Exception as exc:
             return {"rows": [], "maps": [], "unread": [], "watch": False, "error": f"The mods could not be read ({type(exc).__name__}); try again"}
-        return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config)}
+        return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config), "game": game}
 
     def schedule_page(self):
         if not self.schedules:
@@ -941,9 +951,9 @@ class WebConsole:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
                     elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
                         self.send(200, console.plan_undo(data["ids"]))
-                    elif self.path == "/api/mods/watch" and set(data) == {"on"} and type(data["on"]) is bool and console.store:
+                    elif self.path == "/api/mods/watch" and set(data) == {"what", "on"} and data["what"] in ("mod_check", "game_check") and type(data["on"]) is bool and console.store:
                         console.changeable(files=False)
-                        console.store_change(lambda config: config.update(mod_check=data["on"]))
+                        console.store_change(lambda config: config.update({data["what"]: data["on"]}))
                         self.send(200, {"accepted": True})
                     elif self.path.startswith("/api/schedules/") and (answer := console.schedule_post(self.path, data)) is not None:
                         self.send(200, answer)

@@ -28,6 +28,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | backup enable\|disable / backup retain LAST DAILY WEEKLY\|off / backup restore MAP ID | Backups with the panel; see [Backups](PANEL_BACKUPS.md#console). |
 | schedule mode NAME [DAYSd] | Hold back scheduled actions: normal, keep-on, away or paused; see [Schedules](SCHEDULES.md). |
 | mods | Show the mods of every map and which were updated on Steam; see [Mods](MODS.md). |
+| game | Show the version of the ARK server per map; see [Game updates](GAME_UPDATES.md). |
 | whitelist / whitelist add ID NAME / whitelist remove ID | Show or change the list of allowed players; see [Players](PLAYERS.md). |
 | whitelist sync MAP on\|off / whitelist resolve MAP add\|overwrite | Keep the list of a map equal to the main list, or choose after somebody changed the file. |
 | profiles / profiles show NAME | List settings profiles and how much each map differs, or show one; see [Game settings](GAME_SETTINGS.md#profiles). |

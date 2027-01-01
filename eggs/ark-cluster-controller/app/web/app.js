@@ -168,6 +168,7 @@ function render() {
         facts.append(box);
       }
       if (m.enabled && m.state !== "offline") card.append(facts);
+      if (m.update) card.append(node("div", "Update available; restart to install it", "save warning"));
       card.append(node("div", "Last verified save: " + date(m.last_save), "save"));
       const a = node("div", "", "actions");
       a.append(
@@ -923,6 +924,37 @@ $("survivors-read").onclick = async () => {
   }
   $("survivors-read").disabled = false;
 };
+function drawGame(game) {
+  $("game-box").hidden = !game;
+  if (!game) return;
+  $("game-watch").checked = game.watch;
+  $("game-newest").textContent =
+    (game.newest ? "Newest version: " + new Date(game.newest).toLocaleDateString() + "." : "") +
+    (game.error ? " " + game.error + "." : "") +
+    (game.differs ? " The maps do not have the same version." : "");
+  $("game-rows").replaceChildren(
+    ...game.rows.map((g) => {
+      const item = line(title(g.map), [
+          g.state === "current"
+            ? "Newest version"
+            : g.state === "old"
+              ? null
+              : "Version unknown" + (g.note ? ": " + g.note : ""),
+          g.updated ? "Last updated " + new Date(g.updated).toLocaleDateString() : null,
+        ]),
+        old =
+          g.auto === false
+            ? "Old version. This map does not update at a start: set AUTO_UPDATE to 1 under Startup"
+            : g.stuck
+              ? "Still the old version after the last start; look at the console of the map"
+              : g.running
+                ? "Old version; restart to update"
+                : "Old version; updates at the next start";
+      if (g.state === "old") item.firstChild.append(node("small", old, "warning"));
+      return item;
+    }),
+  );
+}
 async function loadMods(refresh) {
   const box = $("mods-messages");
   box.replaceChildren(node("p", "Reading…", "muted"));
@@ -966,6 +998,7 @@ async function loadMods(refresh) {
         ),
       );
     $("mods-watch").checked = view.watch;
+    drawGame(view.game);
     $("mods-rows").replaceChildren(
       ...view.rows.map((m) => {
         const item = line(m.title || "Mod " + m.id, [
@@ -979,13 +1012,11 @@ async function loadMods(refresh) {
         ]);
         const text = item.firstChild;
         if (m.missing.length) text.append(node("small", "Not on " + m.missing.map(title).join(", "), "warning"));
+        if (m.absent.length)
+          text.append(node("small", "Not installed yet on " + m.absent.map(title).join(", "), "warning"));
         if (m.outdated.length)
           text.append(
-            node(
-              "small",
-              "Updated after " + m.outdated.map(title).join(", ") + " started; restart to use it",
-              "warning",
-            ),
+            node("small", "Old version on " + m.outdated.map(title).join(", ") + "; restart to update", "warning"),
           );
         return item;
       }),
@@ -998,16 +1029,27 @@ async function loadMods(refresh) {
   $("mods-refresh").disabled = false;
 }
 $("mods-refresh").onclick = () => loadMods(true);
-$("mods-watch").onchange = async () => {
-  try {
-    await post("/api/mods/watch", { on: $("mods-watch").checked });
-  } catch (e) {
-    $("mods-watch").checked = !$("mods-watch").checked;
-    alert(e.message);
-  }
-};
+for (const [id, what] of [
+  ["mods-watch", "mod_check"],
+  ["game-watch", "game_check"],
+])
+  $(id).onchange = async () => {
+    try {
+      await post("/api/mods/watch", { what, on: $(id).checked });
+    } catch (e) {
+      $(id).checked = !$(id).checked;
+      alert(e.message);
+    }
+  };
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const verbs = { start: "Start", stop: "Stop", restart: "Restart", save: "Save", backup: "Back up" };
+const verbs = {
+  update: "Restart to update",
+  start: "Start",
+  stop: "Stop",
+  restart: "Restart",
+  save: "Save",
+  backup: "Back up",
+};
 const zoneHere = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const mapsText = (target) => (target === "all" ? "all maps" : title(target));
 let schedules = null,
