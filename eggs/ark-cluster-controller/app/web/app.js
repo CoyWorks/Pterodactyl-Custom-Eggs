@@ -25,6 +25,7 @@ const sources = {
   scheduler: "schedule",
   autostart: "autostart",
   recovery: "crash recovery",
+  sleep: "sleep",
 };
 function eventText(e) {
   const targets = e.targets.length ? e.targets.map(title).join(", ") + " · " : "";
@@ -146,7 +147,9 @@ function render() {
       let status = !m.enabled
         ? "Disabled"
         : m.state === "offline"
-          ? "Offline"
+          ? m.asleep
+            ? "Asleep · nobody was playing"
+            : "Offline"
           : m.health === "ready"
             ? "Online"
             : m.state === "running"
@@ -1446,11 +1449,37 @@ function drawSchedules() {
     $("schedules-rows").append(
       node("p", "Nothing planned. Opening hours start and stop a map at fixed times.", "muted"),
     );
+  drawSleep(s.sleep);
   $("schedules-note").textContent = s.players
     ? "Before a scheduled stop or restart, players are warned in the game and every map is saved. Without a good save, nothing is stopped. A missed moment is not repeated."
     : "Scheduled stops and restarts need the player check. Set players.enabled to true in config/controller.json.";
 }
 const lastReason = (last) => (last.status === "skipped" || last.status === "failed" ? " (" + last.reason + ")" : "");
+const sleepTime = (minutes) =>
+  minutes % 60 ? minutes + " minutes" : minutes / 60 + (minutes === 60 ? " hour" : " hours");
+function drawSleep(rows) {
+  if ($("sleep-rows").contains(document.activeElement)) return;
+  $("sleep-rows").replaceChildren(
+    ...rows.map((row) => {
+      const select = node("select"),
+        choices = [15, 30, 60, 120, 240, 480];
+      if (row.minutes && !choices.includes(row.minutes)) choices.push(row.minutes);
+      select.setAttribute("aria-label", "Sleep " + title(row.map));
+      for (const minutes of [null, ...choices.sort((a, b) => a - b)]) {
+        const option = node("option", minutes ? "After " + sleepTime(minutes) : "Never");
+        option.value = minutes ?? "";
+        select.append(option);
+      }
+      select.value = row.minutes ?? "";
+      select.onchange = () => {
+        const minutes = select.value ? Number(select.value) : null;
+        select.blur();
+        changeSchedule("sleep", { map: row.map, minutes });
+      };
+      return line(title(row.map), row.asleep ? "Asleep now" : null, select);
+    }),
+  );
+}
 function openPlan(row, hours) {
   planned = { name: row ? row.name : null, hours: !!hours, zone: row ? row.timezone : zoneHere };
   $("plan-title").textContent = hours ? "Opening hours" : row ? "Edit schedule" : "New schedule";

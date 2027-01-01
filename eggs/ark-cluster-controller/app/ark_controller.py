@@ -35,6 +35,7 @@ from ark_player_list import PlayerList
 from ark_profiles import Profiles
 from ark_recovery import CrashRecovery, restart_mode
 from ark_schedules import Schedules
+from ark_sleep import Sleep, sleep_minutes
 from ark_settings import SettingsReader, exclusive_join, expand_startup, read_mode, startup_overrides, startup_variable
 from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
@@ -431,6 +432,8 @@ def validate_config(data):
         read_mode(spec)
         if restart_mode(spec) == "on" and not (isinstance(data.get("health"), dict) and data["health"].get("enabled") is True):
             raise ValueError(f"{name}: crash_restart needs health.enabled=true")
+        if sleep_minutes(spec) is not None and not (player_settings(data)["enabled"] and spec.get("rcon_host") and health_settings(data)["enabled"]):
+            raise ValueError(f"{name}: sleep_after_minutes needs players.enabled, health.enabled and RCON")
         verification = verification_settings(spec)
         if verification["enabled"] and verification["method"] == "bridge" and not (backup_settings(data)["enabled"] and backup_settings(data)["method"] == "bridge"):
             raise ValueError(f"{name}: bridge verification requires backup.enabled")
@@ -515,6 +518,10 @@ class Controller:
             self.intent_version += 1
             self.intents[sid] = ("online", self.clock())
         self.journal.remember(sid, "online")
+
+    def asleep(self, name):
+        """True when this map is offline because nobody played on it."""
+        return self.journal.desired().get(self.sid(name)) == "offline" and self.journal.last_power(name) == ("sleep", "stop")
 
     def signal(self, name, signal):
         operation = self.operation[0] if self.operation else None
@@ -751,7 +758,7 @@ class Controller:
             return self.run(cmd, names, force_players=force_players, source=source)
 
     def run(self, cmd, names, *, force_players=False, source="console"):
-        """Source is a fixed audit label: console, web, scheduler, autostart, recovery or shutdown."""
+        """Source is a fixed audit label: console, web, scheduler, autostart, recovery, sleep or shutdown."""
         with self.lock:
             names, operation = list(names), None
             if cmd != "status" and self.update_pending():
@@ -762,7 +769,7 @@ class Controller:
                 ok = False
             elif cmd == "status":
                 ok = self._run(cmd, names)
-            elif source in ("scheduler", "recovery") and self.journal.failed:
+            elif source in ("scheduler", "recovery", "sleep") and self.journal.failed:
                 self.say("Action blocked: automatic actions need the operation journal.")
                 ok = False
             else:
@@ -1338,12 +1345,12 @@ class ConfigStore:
         seen = set()
         for option in options:
             key, sep, value = option.partition("=")
-            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port", "game_settings", "crash_restart") or key in seen:
+            if not sep or key not in ("id", "save_command", "query_host", "query_port", "rcon_host", "rcon_port", "game_settings", "crash_restart", "sleep_after_minutes") or key in seen:
                 raise ValueError("Invalid or duplicate map option")
             seen.add(key)
-            if value == "-" and key.startswith(("query_", "rcon_")):
+            if value == "-" and key.startswith(("query_", "rcon_", "sleep_")):
                 spec.pop(key, None)
-            elif key.endswith("_port"):
+            elif key.endswith(("_port", "_minutes")):
                 spec[key] = int(value)
             else:
                 spec[key] = value
@@ -1637,7 +1644,7 @@ def serve(journal):
         ctl.say("      mods (mods per map and updates on Steam) | game (version of the ARK server per map)")
         ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
-        ctl.say("      recovery (maps that crashed and their automatic start)")
+        ctl.say("      recovery (maps that crashed and their automatic start) | sleep (maps that stop when nobody plays)")
         ctl.say("      history (operations) | history events|problems [MAP]")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
         ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
@@ -1674,9 +1681,11 @@ def serve(journal):
     game = GameUpdates(ctl, monitor, mods)
     scheduler.outdated = game.due
     game.start()
+    sleep = Sleep(ctl, monitor, scheduler, store)
+    sleep.start()
     if web:
         web.access.write = atomic_write
-        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list = store, activity, mods, schedules, game, ModList(ctl, store, mods)
+        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list, web.sleep = store, activity, mods, schedules, game, ModList(ctl, store, mods), sleep
     join = optional_join(ctl, monitor)
     for line in sys.stdin:
         try:
@@ -1712,6 +1721,9 @@ def serve(journal):
             if parts == ["mods"]:
                 mods.show()
                 continue
+            if parts == ["sleep"]:
+                sleep.show()
+                continue
             if parts == ["game"]:
                 game.show()
                 continue
@@ -1737,6 +1749,7 @@ def serve(journal):
             if parts == ["shutdown"]:
                 updates.close()
                 game.close()
+                sleep.close()
                 inventory.close()
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
@@ -1848,6 +1861,7 @@ def serve(journal):
             ctl.say(f"ERROR: {exc}")
     updates.close()
     game.close()
+    sleep.close()
     inventory.close()
     if web:
         web.close()

@@ -54,7 +54,7 @@ The `players`, `scheduler`, `backup` and `discord` sections are optional and dis
 
 Each server entry can set `game_settings` to `read` to compare its game settings with other maps, or to `write` to change them as well; the default is `off`. See [Game settings](GAME_SETTINGS.md).
 
-Each server entry can set `crash_restart` to `on` to start the map again after a crash, with a limit; the default is `off`. It needs `health.enabled`. See [Crashes](HEALTH.md#crashes).
+Each server entry can set `crash_restart` to `on` to start the map again after a crash, with a limit; the default is `off`. It needs `health.enabled`. See [Crashes](HEALTH.md#crashes). `sleep_after_minutes` stops the map when nobody plays; see [Sleep when empty](SLEEP.md).
 
 `players.track` and `players.join_hint` remember visits and send a hint; see [Players](PLAYERS.md#survivors-and-visits). `mod_check` tells about updated mods; see [Mods](MODS.md). `mod_list` is the list of the Mods page. `game_check` does the same for the ARK server; see [Game updates](GAME_UPDATES.md). All of them are `false` by default and can be changed in the dashboard.
 

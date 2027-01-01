@@ -239,6 +239,7 @@ def event_text(payload):
         "player_list_written": ("Player list updated", "success"),
         "player_list_failed": ("Player list not updated; see the console", "error"),
         "player_list_conflict": ("Player list was changed outside the controller; see Players", "warning"),
+        "map_asleep": ("Nobody played, so this map went to sleep; start it to play", "info"),
         "map_crashed": ("Map went down without being stopped", "error"),
         "map_crash_restarted": ("Map crashed and was started again by the panel", "warning"),
         "map_stopped_outside": ("Map was stopped outside this controller", "info"),
@@ -279,7 +280,7 @@ HISTORY_TEXTS = {
     "health_state_changed": ("Map state changed", "info"),
     "health_alert_suppressed": ("Health alert closed: map stopped or disabled", "info"),
 }
-SOURCES = ("console", "web", "scheduler", "autostart", "recovery", "shutdown")
+SOURCES = ("console", "web", "scheduler", "autostart", "recovery", "sleep", "shutdown")
 HISTORY_PAGE = 50
 DELAYS = (60, 300, 600, 900, 1800, 3600)  # seconds of warning offered in the stop dialog
 
@@ -296,7 +297,7 @@ class WebConsole:
         self.access = Access(settings.get("users"), lambda: self.settings.get("authorization"), ctl.say)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.mod_list = self.game = self.schedules = self.store = self.restore_plan = self.mod_plan = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.mod_list = self.game = self.sleep = self.schedules = self.store = self.restore_plan = self.mod_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -448,6 +449,7 @@ class WebConsole:
                                  "players": rec.get("players") if active else None,
                                  "players_at": rec.get("players_at") if active else None,
                                  "update": bool(self.game and active and self.game.waiting(alias)),
+                                 "asleep": bool(self.sleep and not active and self.ctl.asleep(alias)),
                                  "note": self.recovery.note(alias) if self.recovery and fresh else None,
                                  "expected": rec.get("expected") if fresh and rec.get("alarm") else None,
                                  "state": rec.get("panel_state", "unknown") if fresh else "unknown",
@@ -701,6 +703,7 @@ class WebConsole:
             row["last"] = row["last"] and {**row["last"], "at": self.iso(row["last"]["at"])}
         for item in view["waiting"]:
             item["until"] = self.iso(item["until"])
+        view["sleep"] = self.sleep.view() if self.sleep else []
         view["mode"]["until"] = view["mode"]["until"] and self.iso(view["mode"]["until"])
         return view
 
@@ -714,9 +717,10 @@ class WebConsole:
                    "remove": (("name",), lambda: self.schedules.remove(data["name"])),
                    "switch": (("on",), lambda: self.schedules.switch(data["on"])),
                    "skip": (("name",), lambda: self.scheduler.skip(data["name"])),
+                   "sleep": (("map", "minutes"), lambda: self.sleep.set(data["map"], data["minutes"])),
                    "mode": (("name", "days"), lambda: self.schedules.mode(data["name"], data["days"]))}
         fields, run = actions.get(path.removeprefix("/api/schedules/"), (None, None))
-        if not self.schedules or fields is None or set(data) != set(fields) or type(data.get("on", True)) is not bool:
+        if not self.schedules or fields is None or path.endswith("/sleep") and not self.sleep or set(data) != set(fields) or type(data.get("on", True)) is not bool:
             return None
         if not path.endswith("/skip"):
             self.changeable(files=False)

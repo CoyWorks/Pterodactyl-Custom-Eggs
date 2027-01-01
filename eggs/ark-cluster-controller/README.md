@@ -40,6 +40,7 @@ The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature inde
 - [Players](docs/PLAYERS.md)
 - [Dashboard users](docs/USERS.md)
 - [Schedules](docs/SCHEDULES.md)
+- [Sleep when empty](docs/SLEEP.md)
 - [Mods](docs/MODS.md)
 - [Game updates](docs/GAME_UPDATES.md)
 - [Join page](docs/JOIN_PAGE.md)

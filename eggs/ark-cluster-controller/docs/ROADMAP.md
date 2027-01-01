@@ -21,7 +21,8 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 | 0.7.x | 2 | Game settings and profiles from the dashboard, crash recovery, transfer checks |
 | 0.8.x | 3 | Verified backups that can be restored, checked and cleaned up |
 | 0.9.x | 4 and 5 | Mods, game updates, players, schedules and roles |
-| 1.0.0 | 6 and 7 | Hibernation, offsite backups and full certification |
+| 0.10.x | 6 | Maps that sleep when empty, and backups outside the node |
+| 1.0.0 | 7 | No new functions: a full review, tests of every risk on a test map, and two weeks of normal use |
 
 ### Steps for 0.6 (complete)
 
@@ -56,7 +57,16 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 4. More dashboard users with their own rights (#79). Done.
 5. Player check, countdown and join page, checked in the game (#3, #29, #112).
 
-Later versions are split into steps when they are next in line.
+### Steps for 0.10
+
+1. Maps that sleep when nobody plays (#58). Done.
+2. Backups outside the node, and restoring from them (#69).
+
+### Steps for 1.0
+
+1. Review all code for security and reliability, and remove what is not needed.
+2. Test list for a map that may break: new installation, upgrade, panel or RCON that fails, failed save, full restore (#86).
+3. Two weeks of normal use with the release candidate.
 
 ### Parked
 
