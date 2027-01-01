@@ -1617,6 +1617,15 @@ def optional_join(ctl, monitor):
     return start_join(ctl, monitor, ROOT)
 
 
+def public_addresses():
+    """Like the join page, this is optional and must not stop the controller when its file is missing."""
+    try:
+        from ark_join import join_addresses
+    except (ImportError, SyntaxError):
+        return {}
+    return join_addresses(ROOT)
+
+
 def check_setup(ctl):
     try:
         from ark_web import load_settings
@@ -1735,7 +1744,7 @@ def serve(journal):
     sleep.start()
     offsite = Offsite(ctl, locate(ROOT, "offsite.key"))
     offsite.start()
-    bot = Bot(ctl, monitor, locate(ROOT, "discord-bot.key"), store)
+    bot = Bot(ctl, monitor, locate(ROOT, "discord-bot.key"), store, mods=mods, addresses=public_addresses)
     sink = ctl.event_sink
 
     def heard(event):

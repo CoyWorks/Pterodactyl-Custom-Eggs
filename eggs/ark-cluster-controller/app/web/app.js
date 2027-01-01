@@ -558,7 +558,9 @@ const grants = {
   start: ["Start", "Starts a map at once. May also agree when somebody asks."],
   ask: ["Ask for a start", "Posts a question with a button. Somebody from the Start table decides."],
   stop: ["Stop", "Saves and stops a map, only when nobody is online."],
+  restart: ["Restart", "Saves and restarts a map, only when nobody is online."],
   save: ["Save", "Saves the world of a running map."],
+  players: ["See players", "Shows the names of the people who play now, only to the person who asks."],
 };
 let discord = null,
   discordTimer,

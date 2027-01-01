@@ -35,6 +35,25 @@ a:hover,a:focus-visible{background:#237f60}
 """
 
 
+def public_maps(maps):
+    """{map: public address}, as typed in config/join.json."""
+    if not isinstance(maps, dict) or not maps or len(maps) > 32:
+        raise ValueError("maps must contain the public address of 1 to 32 maps")
+    for alias, address in maps.items():
+        host, _, number = address.rpartition(":") if isinstance(address, str) else ("", "", "")
+        if not HOST.fullmatch(host) or not re.fullmatch(r"[1-9][0-9]{0,4}", number) or int(number) > 65535:
+            raise ValueError(f"The address of {alias} must look like 203.0.113.10:27015")
+    return dict(maps)
+
+
+def join_addresses(root):
+    """The addresses for the Discord bot, also when the page itself is off. Empty when there are none."""
+    try:
+        return public_maps(json.loads(locate(root, "join.json").read_text(encoding="utf-8"))["maps"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
 def load_join(root):
     path = locate(root, "join.json")
     if not path.exists():
@@ -48,13 +67,8 @@ def load_join(root):
     heading, maps = raw.get("title", "ARK cluster"), raw.get("maps")
     if not isinstance(heading, str) or not heading.strip() or len(heading) > 60 or not heading.isprintable():
         raise ValueError("title must be 1 to 60 characters")
-    if not isinstance(maps, dict) or not maps or len(maps) > 32:
-        raise ValueError("maps must contain the public address of 1 to 32 maps")
-    for alias, address in maps.items():
-        host, _, number = address.rpartition(":") if isinstance(address, str) else ("", "", "")
-        if not HOST.fullmatch(host) or not re.fullmatch(r"[1-9][0-9]{0,4}", number) or int(number) > 65535:
-            raise ValueError(f"The address of {alias} must look like 203.0.113.10:27015")
-    return {"bind": str(bind), "port": port, "clients": clients, "title": heading.strip(), "maps": dict(maps)}
+    maps = public_maps(maps)
+    return {"bind": str(bind), "port": port, "clients": clients, "title": heading.strip(), "maps": maps}
 
 
 class JoinPage:

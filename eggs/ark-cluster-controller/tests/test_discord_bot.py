@@ -14,6 +14,7 @@ import urllib.error
 
 import paths  # noqa: F401
 from ark_discord_bot import API, Bot, Closed, WebSocket, bot_settings
+from ark_join import join_addresses
 from test_controller import CONFIG, module
 from test_maintenance import FakeRcon
 
@@ -206,6 +207,98 @@ class ActionTests(BotCase):
         self.assertEqual(self.discord.last()["flags"], 64)
 
 
+class RestartTests(BotCase):
+    def setUp(self):
+        super().setUp()
+        self.ctl.config["discord_bot"]["roles"]["restart"] = {CREW: ["ragnarok"]}
+
+    def test_saves_restarts_and_tells(self):
+        self.press("restart", "island", roles=[CREW])
+        self.assertIn("may not restart", self.discord.last()["content"])
+        self.later = [lambda: self.see("ragnarok", status="ready")]
+        self.press("restart", "ragnarok", roles=[CREW])
+        self.assertEqual(self.signals(), [("save", RAGNAROK), ("stop", RAGNAROK), ("start", RAGNAROK)])
+        self.assertIn("is ready", self.discord.last()["content"])
+
+    def test_refused_with_players_or_when_offline(self):
+        self.api.players["ragnarok"] = b"0. Somebody, 76561190000000000"
+        self.press("restart", "ragnarok", roles=[CREW])
+        self.assertIn("somebody is playing", self.discord.last()["content"])
+        self.api.states[RAGNAROK] = "offline"
+        self.press("restart", "ragnarok", roles=[CREW])
+        self.assertIn("is offline", self.discord.last()["content"])
+        self.assertEqual(self.signals(), [])
+
+    def test_a_restart_that_stops_halfway_is_told(self):
+        power = self.api.power
+
+        def no_start(sid, signal):
+            if signal == "start":
+                raise RuntimeError("Simulated start error")
+            power(sid, signal)
+        self.api.power = no_start
+        self.press("restart", "ragnarok", roles=[CREW])
+        self.assertIn("can be offline now", self.discord.last()["content"])
+
+
+class LookTests(BotCase):
+    def test_players_need_a_role_and_ids_stay_out(self):
+        self.press("players", roles=[CREW])
+        self.assertIn("may not see", self.discord.last()["content"])
+        self.ctl.config["discord_bot"]["roles"]["players"] = {PLAYER: ["island"]}
+        self.api.players.update(island=b"0. @everyone_*x*, 76561190000000000\n1. Ben, 76561190000000001", ragnarok=b"0. Hidden, 76561190000000002")
+        self.press("players", roles=[PLAYER])
+        text = self.discord.last()["content"]
+        self.assertEqual(text, "**Playing now**\n**Island**: \\@everyone\\_\\*x\\*, Ben")
+        self.assertEqual(self.discord.calls[-2][2]["data"]["flags"], 64)
+        self.assertNotIn("7656", str(self.discord.calls))
+        self.api.players["island"] = b"something else"
+        self.press("players", roles=[PLAYER])
+        self.assertIn("could not be read", self.discord.last()["content"])
+        self.api.players["island"] = b"No Players Connected"
+        self.press("players", roles=[PLAYER])
+        self.assertIn("nobody", self.discord.last()["content"])
+        self.api.states[ISLAND] = "offline"
+        self.press("players", roles=[PLAYER])
+        self.assertEqual(self.discord.last()["content"], "No map is running.")
+
+    def test_join(self):
+        self.press("join")
+        self.assertIn("not filled in", self.discord.last()["content"])
+
+        class Mods:
+            order = {"island": ["1", "2"], "ragnarok": ["2", "1"]}
+
+            def lists(self):
+                return {alias: {"mods": mods} for alias, mods in self.order.items()}
+
+            def details(self, ids):
+                return {"1": {"title": "S+ [x](http://e)"}}
+        self.bot.addresses, self.bot.mods = lambda: {"ragnarok": "203.0.113.10:27017", "island": "203.0.113.10:27015", "gone": "203.0.113.10:1"}, Mods()
+        self.see("ragnarok", status="ready", players=1)
+        self.press("join")
+        text = self.discord.last()["content"]
+        self.assertIn("**Ragnarok**: 🟢 ready, 1 online\n`203.0.113.10:27017`", text)
+        self.assertEqual(text.count("Mods"), 1)
+        self.assertIn(r"S+ \[x\]\(http\://e\), 2", text)
+        self.assertNotIn("one:1", text)
+        self.bot.mods.order = {"island": ["1"], "ragnarok": ["2"]}
+        self.press("join")
+        self.assertIn("Mods of Ragnarok: 2", self.discord.last()["content"])
+        self.bot.mods = None  # Steam or the panel is down
+        self.press("join")
+        self.assertIn("203.0.113.10:27017", self.discord.last()["content"])
+
+    def test_addresses_also_without_the_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            self.assertEqual(join_addresses(root), {})
+            (root / "config").mkdir()
+            for text, expected in (('{"enabled": false, "maps": {"island": "203.0.113.10:27015"}}', {"island": "203.0.113.10:27015"}), ('{"maps": {"island": "x"}}', {}), ("[]", {}), ("{", {})):
+                (root / "config/join.json").write_text(text)
+                self.assertEqual(join_addresses(root), expected)
+
+
 class AskTests(BotCase):
     def setUp(self):
         super().setUp()
@@ -252,7 +345,7 @@ class SettingsTests(BotCase):
     def test_validation(self):
         self.assertEqual(bot_settings({}), {"enabled": False, "guild": None, "roles": {}})
         bot_settings({"discord_bot": {"roles": {"stop": {CREW: ["a-map-that-was-removed"]}}}})
-        for wrong in ([], {"x": 1}, {"enabled": 1}, {"guild": 100000000000000000}, {"roles": {"restart": {}}}, {"roles": {"stop": {"Crew": "all"}}},
+        for wrong in ([], {"x": 1}, {"enabled": 1}, {"guild": 100000000000000000}, {"roles": {"restore": {}}}, {"roles": {"stop": {"Crew": "all"}}},
                       {"roles": {"stop": {CREW: []}}}, {"roles": {"stop": {CREW: "island"}}}, {"roles": {"stop": []}}):
             with self.subTest(wrong), self.assertRaises(ValueError):
                 bot_settings({"discord_bot": wrong})
@@ -265,7 +358,7 @@ class SettingsTests(BotCase):
         self.assertEqual(self.bot.settings()["roles"]["stop"], {CREW: ["island"], PLAYER: ["ragnarok"]})
         self.bot.allow("stop", CREW, [])
         self.assertEqual(self.bot.settings()["roles"]["stop"], {PLAYER: ["ragnarok"]})
-        for wrong in (("restart", CREW, "all"), ("stop", OTHER, "all"), ("stop", CREW, ["nowhere"]), ("stop", CREW, None), ("stop", None, "all")):
+        for wrong in (("restore", CREW, "all"), ("stop", OTHER, "all"), ("stop", CREW, ["nowhere"]), ("stop", CREW, None), ("stop", None, "all")):
             with self.assertRaises(ValueError):
                 self.bot.allow(*wrong)
         with self.assertRaises(ValueError):
@@ -282,8 +375,8 @@ class SettingsTests(BotCase):
         self.bot.commands(GUILD, self.bot.described(self.bot.maps()))
         method, path, body, header = self.discord.calls[-1]
         self.assertEqual((method, path, header), ("PUT", f"/applications/900/guilds/{GUILD}/commands", "Bot " + TOKEN))
-        self.assertEqual([option["name"] for option in body[0]["options"]], ["status", "start", "stop", "save"])
-        self.assertEqual(body[0]["options"][1]["options"][0]["choices"], [{"name": "Island", "value": "island"}, {"name": "Ragnarok", "value": "ragnarok"}])
+        self.assertEqual([option["name"] for option in body[0]["options"]], ["status", "join", "players", "start", "stop", "restart", "save"])
+        self.assertEqual(body[0]["options"][3]["options"][0]["choices"], [{"name": "Island", "value": "island"}, {"name": "Ragnarok", "value": "ragnarok"}])
 
 
 class Gateway:
