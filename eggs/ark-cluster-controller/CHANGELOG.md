@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A Schedules page: opening hours per map, other schedules, what happened the last time, and skipping an action that waits for players. See [Schedules](docs/SCHEDULES.md).
+- A planned restart now goes on when players are still online after the wait (30 minutes by default): players are told at once, get the normal countdown, and every map is saved first. Before, it was skipped. A planned stop is still skipped, and you can choose this per schedule. See [Schedules](docs/SCHEDULES.md#when-players-are-still-online).
 - Modes that hold back scheduled actions for a while: keep on, away and paused.
 - See which maps run an old version of the ARK server, with an optional notice. A schedule with **Restart to update** restarts only maps that have a game or mod update waiting. See [Game updates](docs/GAME_UPDATES.md).
 - The Mods page looks at the installed mod files, so it also shows mods that are not installed yet.

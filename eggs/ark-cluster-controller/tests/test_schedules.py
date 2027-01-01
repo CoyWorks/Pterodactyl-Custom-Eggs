@@ -160,6 +160,43 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "player check"):
             self.schedules.save(None, "update", "all", "05:00", DAILY, "UTC")
 
+    def test_a_planned_restart_goes_on_when_players_stay(self):
+        self.ctl.config["players"]["warnings_seconds"] = [300, 60]
+        self.schedules.store.raw = module.json.dumps(self.ctl.config).encode()
+        self.schedules.store.path.write_bytes(self.schedules.store.raw)
+        self.api.players = {"island": b"0. Player, 123"}
+        self.schedules.save(None, "restart", "island", "13:00", DAILY, "UTC")
+        self.assertEqual(self.rows()["island-restart-1300"]["online"], "continue")
+        warned = []
+        warn = self.ctl.players.warn
+        self.ctl.players.warn = lambda names, seconds, **options: warned.append(seconds) or warn(names, seconds, **options)
+        start = moment("2027-01-04T13:00:05+00:00")
+        for second in range(0, 2090, 10):
+            self.now = start + second
+            self.scheduler.tick()
+        self.assertEqual(self.api.events, [])  # 30 minutes of waiting and 5 minutes of countdown
+        self.assertEqual(warned, [2100, 300, 60])
+        for second in range(2090, 2120, 10):
+            self.now = start + second
+            self.scheduler.tick()
+        self.assertEqual([event[0] for event in self.api.events], ["save", "stop", "start"])
+        self.assertEqual(self.rows()["island-restart-1300"]["last"]["status"], "completed")
+
+    def test_choice_for_players_who_stay(self):
+        self.schedules.hours("island", "10:00", "23:00", DAILY, "UTC")
+        self.schedules.hours("ragnarok", "10:00", "23:00", DAILY, "UTC", "continue")
+        self.schedules.save(None, "restart", "all", "05:00", DAILY, "UTC", "skip")
+        self.schedules.save(None, "save", "all", "06:00", DAILY, "UTC", "continue")
+        self.assertEqual({name: row["online"] for name, row in self.rows().items()}, {
+            "island-start-1000": None, "island-stop-2300": "skip", "ragnarok-start-1000": None, "ragnarok-stop-2300": "continue",
+            "all-restart-0500": "skip", "all-save-0600": None})
+        self.ctl.config["players"]["force_after_deadline"] = True  # the older setting still counts for a stop without a choice
+        self.assertEqual(self.rows()["island-stop-2300"]["online"], "continue")
+        self.assertEqual(self.rows()["all-restart-0500"]["online"], "skip")
+        for bad in ("force", True, ""):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.schedules.save(None, "restart", "all", "05:00", DAILY, "UTC", bad)
+
     def test_console(self):
         said = []
         self.ctl.log = said.append

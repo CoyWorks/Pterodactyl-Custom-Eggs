@@ -706,10 +706,10 @@ class WebConsole:
 
     def schedule_post(self, path, data):
         """Answer for /api/schedules/..., or None for an unknown request."""
-        actions = {"save": (("name", "action", "target", "time", "days", "timezone"),
-                            lambda: self.schedules.save(data["name"], data["action"], data["target"], data["time"], data["days"], data["timezone"])),
-                   "hours": (("target", "opens", "closes", "days", "timezone"),
-                             lambda: self.schedules.hours(data["target"], data["opens"], data["closes"], data["days"], data["timezone"])),
+        actions = {"save": (("name", "action", "target", "time", "days", "timezone", "online"),
+                            lambda: self.schedules.save(data["name"], data["action"], data["target"], data["time"], data["days"], data["timezone"], data["online"])),
+                   "hours": (("target", "opens", "closes", "days", "timezone", "online"),
+                             lambda: self.schedules.hours(data["target"], data["opens"], data["closes"], data["days"], data["timezone"], data["online"])),
                    "toggle": (("name", "on"), lambda: self.schedules.toggle(data["name"], data["on"])),
                    "remove": (("name",), lambda: self.schedules.remove(data["name"])),
                    "switch": (("on",), lambda: self.schedules.switch(data["on"])),

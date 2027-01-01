@@ -365,6 +365,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(next(iter(restarted.history.values()))["status"], "skipped")
 
     def test_skip_at_deadline_without_force(self):
+        self.config["scheduler"]["schedules"][0]["when_online"] = "skip"
         self.api.players["island"] = b"bad reply"
         self.scheduler.tick()
         self.now += 61

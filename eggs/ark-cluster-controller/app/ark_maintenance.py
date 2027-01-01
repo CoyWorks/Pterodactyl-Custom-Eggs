@@ -32,6 +32,17 @@ def real_action(item):
     return "restart" if item["action"] == "update" else item["action"]
 
 
+def goes_on(item, config):
+    """Whether a scheduled action goes on when players are still online after the wait.
+
+    A restart does, because players can come back at once. A stop only when asked for.
+    """
+    choice = item.get("when_online")
+    if choice is None:
+        return real_action(item) == "restart" or player_settings(config)["force_after_deadline"]
+    return choice == "continue"
+
+
 def player_settings(config):
     raw = config.get("players", {})
     if not isinstance(raw, dict) or set(raw) - set(PLAYER_DEFAULTS):
@@ -102,7 +113,7 @@ def schedule_settings(config):
     ids = set()
     targets = {"all", *config["servers"], *config.get("groups", {})}
     for item in schedules:
-        if not isinstance(item, dict) or set(item) - {"name", "action", "target", "time", "timezone", "days", "enabled"}:
+        if not isinstance(item, dict) or set(item) - {"name", "action", "target", "time", "timezone", "days", "enabled", "when_online"}:
             raise ValueError("Invalid schedule")
         name = item.get("name")
         if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_-]+", name) or name in ids:
@@ -118,6 +129,8 @@ def schedule_settings(config):
             raise ValueError(f"{name}: days must be unique ISO weekdays (1=Monday)")
         if type(item.get("enabled", True)) is not bool:
             raise ValueError(f"{name}: enabled must be boolean")
+        if item.get("when_online", "skip") not in ("continue", "skip"):
+            raise ValueError(f"{name}: when_online must be continue or skip")
         try:
             timezone(item["timezone"])
         except (KeyError, TypeError, ZoneInfoNotFoundError, ValueError):
@@ -614,7 +627,7 @@ class Scheduler:
                 job["present"] = present
                 job["sample_at"] = now
                 job["next_probe"] = now + settings["probe_interval_seconds"]
-            forced = present and now >= job["deadline"] and settings["force_after_deadline"]
+            forced = present and now >= job["deadline"] and goes_on(item, self.ctl.config)
             if present and not forced:
                 if settings["policy"] == "skip" or now >= job["deadline"]:
                     finish("skipped", "players present or unknown")
@@ -623,6 +636,10 @@ class Scheduler:
                     job["warned"].clear()
                     if self.history[key]["status"] != "deferred":
                         self.mark(key, "deferred", "players present or unknown")
+                        latest = job["deadline"] - now + max(settings["warnings_seconds"], default=0)
+                        if goes_on(item, self.ctl.config) and latest <= 3600:
+                            # Players know at once that it comes; the real countdown follows after the wait.
+                            self.ctl.players.warn(names, max(1, math.ceil(latest / 60)) * 60)
                 return
             warnings = sorted(settings["warnings_seconds"], reverse=True)
             if job["countdown"] is None:
@@ -673,5 +690,5 @@ class Scheduler:
                         policy = player_settings(self.ctl.config)
                         self.ctl.say(f"  players={'enabled' if policy['enabled'] else 'disabled (job blocked)'} "
                                      f"policy={policy['policy']} max_defer={policy['max_defer_seconds']}s "
-                                     f"force={policy['force_after_deadline']} warnings={policy['warnings_seconds']} "
+                                     f"then={'continue' if goes_on(item, self.ctl.config) else 'skip'} warnings={policy['warnings_seconds']} "
                                      f"backup={self.ctl.config.get('backup', {}).get('policy', 'off')}")
