@@ -262,6 +262,11 @@ class Joined:
         return b""
 
 
+# The names of weather events differ per map and were never documented by the makers of the game.
+# A map ignores a name that it does not have, so every known form is sent.
+CLEAR_WEATHER = (b"ce stoprain", b"ce stopfog", b"ce stop_rain", b"ce stop_fog", b'ce "stop rain"', b'ce "stop fog"')
+
+
 class RconClient:
     """Fresh, private-network-only Source RCON session for each ASE SaveWorld."""
     def __init__(self, root, *, clock=time.monotonic):
@@ -331,6 +336,18 @@ class RconClient:
         if not re.fullmatch(r"\d{17,19}", player):
             raise ValueError("Invalid player ID")
         self._request(name, spec, f'ServerChatTo "{player}" '.encode("ascii") + announcement_text(message).encode("ascii"), timeout=timeout, allow_empty=True)
+
+    def make_day(self, name, spec, *, timeout=5):
+        """Morning, then an attempt to stop rain and fog. Returns [(command, answer or error)] of the attempt."""
+        self._request(name, spec, b"SetTimeOfDay 08:00", timeout=timeout, allow_empty=True)
+        answers = []
+        for command in CLEAR_WEATHER:
+            try:
+                answer = self._request(name, spec, command, timeout=timeout, allow_empty=True).decode("utf-8", "replace")
+            except (RuntimeError, ValueError) as exc:
+                answer = str(exc)
+            answers.append((command.decode(), " ".join("".join(char for char in answer if char.isprintable() or char.isspace()).split())[:80]))
+        return answers
 
     def announce(self, name, spec, message, *, timeout=5):
         # Validated again here: this is the only caller-supplied text sent over RCON.
@@ -873,6 +890,28 @@ class Controller:
                 self.emit("announcement_sent", maps=delivered, source=source)
             if failed:
                 self.emit("announcement_failed", maps=failed, source=source, reason="message not confirmed")
+            return ok and not failed
+
+    def make_day(self, names, *, source="console"):
+        """Set the time to morning on running maps and try to stop rain and fog. Never changes power state."""
+        with self.lock:
+            if not self.enabled:
+                self.say("TEST MODE: action blocked. Configure enabled=true and reload to activate.")
+                return False
+            names = [name for name in names if self.servers[name].get("enabled", True)]
+            ok, states = self.parallel(self.state, names)
+            running = [name for name in names if states.get(name) == "running"]
+            if not running:
+                self.say("Time not changed: no selected map is confirmed running.")
+                return False
+            _, answers = self.parallel(lambda name: self.rcon.make_day(name, self.servers[name]), running)
+            done, failed = [name for name in running if name in answers], [name for name in running if name not in answers]
+            for name in done:
+                self.say(f"{name}: time set to 08:00. Weather: " + "; ".join(f"{command}: {answer or 'no answer'}" for command, answer in answers[name]))
+            if done:
+                self.emit("day_set", maps=done, source=source)
+            if failed:
+                self.emit("day_failed", maps=failed, source=source)
             return ok and not failed
 
     def _run(self, cmd, names, *, force_players=False, source="console"):
@@ -1622,7 +1661,7 @@ def public_addresses():
     try:
         from ark_join import join_addresses
     except (ImportError, SyntaxError):
-        return {}
+        return {}, None
     return join_addresses(ROOT)
 
 
@@ -1696,7 +1735,7 @@ def serve(journal):
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
-        ctl.say("      broadcast all|alias|group MESSAGE | version")
+        ctl.say("      broadcast all|alias|group MESSAGE | day all|alias|group (morning, without rain and fog) | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
         ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID | backup offsite")
@@ -1769,6 +1808,11 @@ def serve(journal):
             if not parts:
                 continue
             parts[0] = parts[0].lower()
+            if parts[0] == "day":
+                if len(parts) != 2:
+                    raise ValueError("Use day all|alias|group")
+                ctl.make_day(ctl.selected(parts[1]))
+                continue
             if parts == ["version"]:
                 show_version()
                 continue

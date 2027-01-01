@@ -207,6 +207,21 @@ class ActionTests(BotCase):
         self.assertEqual(self.discord.last()["flags"], 64)
 
 
+class DayTests(BotCase):
+    def test_day_has_its_own_table(self):
+        self.press("day", "island", roles=[CREW])
+        self.assertIn("may not make it day", self.discord.last()["content"])
+        self.ctl.config["discord_bot"]["roles"]["day"] = {PLAYER: "all"}
+        self.api.players["island"] = b"0. Somebody, 76561190000000000"
+        self.press("day", "island", roles=[PLAYER])  # players do not stop this
+        self.assertIn(("day", ISLAND), self.api.events)
+        self.assertIn("set to morning", self.discord.last()["content"])
+        self.assertEqual(self.events[-1]["user"], "anna (Discord)")
+        self.api.states[ISLAND] = "offline"
+        self.press("day", "island", roles=[PLAYER])
+        self.assertEqual(self.discord.last()["content"], "**Island** is offline.")
+
+
 class RestartTests(BotCase):
     def setUp(self):
         super().setUp()
@@ -274,7 +289,8 @@ class LookTests(BotCase):
 
             def details(self, ids):
                 return {"1": {"title": "S+ [x](http://e)"}}
-        self.bot.addresses, self.bot.mods = lambda: {"ragnarok": "203.0.113.10:27017", "island": "203.0.113.10:27015", "gone": "203.0.113.10:1"}, Mods()
+        known = {"ragnarok": "203.0.113.10:27017", "island": "203.0.113.10:27015", "gone": "203.0.113.10:1"}
+        self.bot.addresses, self.bot.mods = lambda: (known, None), Mods()
         self.see("ragnarok", status="ready", players=1)
         self.press("join")
         text = self.discord.last()["content"]
@@ -282,6 +298,10 @@ class LookTests(BotCase):
         self.assertEqual(text.count("Mods"), 1)
         self.assertIn(r"S+ \[x\]\(http\://e\), 2", text)
         self.assertNotIn("one:1", text)
+        self.assertEqual(self.discord.last()["components"], [])
+        self.bot.addresses = lambda: (known, "https://play.example.com/")
+        self.press("join")
+        self.assertEqual(self.discord.last()["components"][0]["components"], [{"type": 2, "style": 5, "label": "Open join page", "url": "https://play.example.com/"}])
         self.bot.mods.order = {"island": ["1"], "ragnarok": ["2"]}
         self.press("join")
         self.assertIn("Mods of Ragnarok: 2", self.discord.last()["content"])
@@ -292,11 +312,13 @@ class LookTests(BotCase):
     def test_addresses_also_without_the_page(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
-            self.assertEqual(join_addresses(root), {})
+            self.assertEqual(join_addresses(root), ({}, None))
             (root / "config").mkdir()
             for text, expected in (('{"enabled": false, "maps": {"island": "203.0.113.10:27015"}}', {"island": "203.0.113.10:27015"}), ('{"maps": {"island": "x"}}', {}), ("[]", {}), ("{", {})):
                 (root / "config/join.json").write_text(text)
-                self.assertEqual(join_addresses(root), expected)
+                self.assertEqual(join_addresses(root), (expected, None))
+            (root / "config/join.json").write_text('{"enabled": true, "url": "https://play.example.com", "maps": {"island": "203.0.113.10:27015"}}')
+            self.assertEqual(join_addresses(root)[1], "https://play.example.com")
 
 
 class AskTests(BotCase):
@@ -375,7 +397,7 @@ class SettingsTests(BotCase):
         self.bot.commands(GUILD, self.bot.described(self.bot.maps()))
         method, path, body, header = self.discord.calls[-1]
         self.assertEqual((method, path, header), ("PUT", f"/applications/900/guilds/{GUILD}/commands", "Bot " + TOKEN))
-        self.assertEqual([option["name"] for option in body[0]["options"]], ["status", "join", "players", "start", "stop", "restart", "save"])
+        self.assertEqual([option["name"] for option in body[0]["options"]], ["status", "join", "players", "start", "stop", "restart", "save", "day"])
         self.assertEqual(body[0]["options"][3]["options"][0]["choices"], [{"name": "Island", "value": "island"}, {"name": "Ragnarok", "value": "ragnarok"}])
 
 

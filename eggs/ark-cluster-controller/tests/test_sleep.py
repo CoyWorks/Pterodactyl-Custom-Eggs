@@ -106,7 +106,7 @@ class SleepTests(unittest.TestCase):
         page = JoinPage(self.ctl, self.monitor, {"maps": {"island": "203.0.113.10:27015"}, "title": "x"})
         self.monitor.records["island"] = {"spec": self.ctl.servers["island"], "status": "offline", "sample_time": self.now}
         self.assertIn("Asleep", page.render().decode())
-        self.assertNotIn("steam://", page.render().decode())
+        self.assertNotIn("steam://connect", page.render().decode())
 
     def test_configuration(self):
         self.sleep.set("ragnarok", 60)

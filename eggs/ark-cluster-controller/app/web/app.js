@@ -197,6 +197,7 @@ function render() {
         button("save", m.alias, "Save", "primary"),
         button("restart", m.alias, "Restart"),
         button("stop", m.alias, "Stop", "danger"),
+        button("day", m.alias, "Make it day", "quiet"),
       );
       if (operate) card.append(a);
       $("maps").append(card);
@@ -560,6 +561,7 @@ const grants = {
   stop: ["Stop", "Saves and stops a map, only when nobody is online."],
   restart: ["Restart", "Saves and restarts a map, only when nobody is online."],
   save: ["Save", "Saves the world of a running map."],
+  day: ["Make it day", "Sets the time to morning for everyone on the map, and tries to stop rain and fog."],
   players: ["See players", "Shows the names of the people who play now, only to the person who asks."],
 };
 let discord = null,
