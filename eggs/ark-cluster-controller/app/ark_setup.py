@@ -272,6 +272,8 @@ def run_check(ctl, root, say, *, probe, load_web=None):
         else:
             report.add([(item["level"], describe(item)) for item in findings if item["code"] != "missing"])  # reported per map above
 
+    if config.get("discord_bot", {}).get("enabled") and getattr(ctl, "bot", None):
+        report.add([ctl.bot.check_row()])
     if config.get("discord", {}).get("enabled"):
         for name in config["discord"].get("destinations", {}):
             try:

@@ -9,7 +9,7 @@ import pathlib
 import stat
 import urllib.parse
 
-KEY_GLOBS = ("api.key", "backup.key", "webui.key", "webui-users.key", "offsite.key", "rcon.*.key", "discord.*.key")
+KEY_GLOBS = ("api.key", "backup.key", "webui.key", "webui-users.key", "offsite.key", "discord-bot.key", "rcon.*.key", "discord.*.key")
 CONFIG_FILES = ("controller.json", "controller.json.previous", "webui.json", "settings-profiles.json", "player-list.json", "join.json")
 DATA_FILES = ("scheduler-state.json", ".shutdown-incomplete", ".update-prepared")
 FOLDERS = {"config": 0o755, "secrets": 0o700, "data": 0o700}

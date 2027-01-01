@@ -13,7 +13,7 @@ A lightweight Pterodactyl server that operates other servers through the **Clien
 - **[Dashboard](docs/WEB_UI.md):** Start, Save, Stop and messages to players from your browser. Private and optional.
 - **[Player protection and schedules](docs/MAINTENANCE.md):** wait for players to leave, warn them in the game, and restart at fixed times.
 - **[Health monitoring](docs/HEALTH.md):** notice maps that are down or no longer respond.
-- **[Discord notifications](docs/DISCORD.md)** for health, maintenance, backups and updates.
+- **[Discord notifications](docs/DISCORD.md)** for health, maintenance, backups and updates, and a **[Discord bot](docs/DISCORD_BOT.md)** with rights per role.
 - **[Backups](docs/BACKUP.md) (experimental):** verified restore points through a separate service on the node.
 - **Safe to try:** read-only until you activate it, with a limited API account and no root or Docker access.
 - **Easy updates:** reports new versions and updates while the maps keep running.
@@ -33,7 +33,7 @@ The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature inde
 - [Player awareness and scheduled maintenance](docs/MAINTENANCE.md)
 - [Backup bridge and restore points](docs/BACKUP.md)
 - [Standalone host backup and restore tools](backup/host_tools/README.md)
-- [Discord notifications](docs/DISCORD.md)
+- [Discord notifications](docs/DISCORD.md) and the [Discord bot](docs/DISCORD_BOT.md)
 - [Health monitoring](docs/HEALTH.md)
 - [Discovery and cluster check](docs/DISCOVERY.md)
 - [Game settings](docs/GAME_SETTINGS.md)

@@ -21,7 +21,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 | 0.7.x | 2 | Game settings and profiles from the dashboard, crash recovery, transfer checks |
 | 0.8.x | 3 | Verified backups that can be restored, checked and cleaned up |
 | 0.9.x | 4 and 5 | Mods, game updates, players, schedules and roles |
-| 0.10.x | 6 | Maps that sleep when empty, and backups outside the node |
+| 0.10.x | 6 | Maps that sleep when empty, backups outside the node, and a Discord bot |
 | 1.0.0 | 7 | No new functions: a full review, tests of every risk on a test map, and two weeks of normal use |
 
 ### Steps for 0.6 (complete)
@@ -61,6 +61,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 
 1. Maps that sleep when nobody plays (#58). Done.
 2. Backups outside the node, and restoring from them (#69). Done.
+3. A Discord bot with rights per role (#77). Done.
 
 ### Steps for 1.0
 
@@ -75,7 +76,6 @@ Not planned for a version, but kept open with the label `parked`:
 - #62 transfer checks: the shared folder is most likely not visible through the panel, and a normal stop is already refused while players are online. Look again with the backups of 0.8.
 - #63 map switch workflow and #64 transfer tracking: the evidence cannot prove that a transfer finished.
 - #75 mod removal impact analysis: much work for an uncertain result; a verified backup protects better.
-- #77 commands from Discord: a second way to control the servers, which needs roles first.
 - #80 other hosting platforms: only worth designing when a second platform is planned.
 
 Merged: #57 map templates into #61, and #60 coordinated operations into #55. The phase epics #87–#94 were replaced by the milestones.

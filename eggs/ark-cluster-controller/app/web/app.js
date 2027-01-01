@@ -26,6 +26,7 @@ const sources = {
   autostart: "autostart",
   recovery: "crash recovery",
   sleep: "sleep",
+  discord: "Discord",
 };
 function eventText(e) {
   const targets = e.targets.length ? e.targets.map(title).join(", ") + " · " : "";
@@ -552,6 +553,163 @@ $("user-save").onclick = async () => {
     $("user-error").textContent = e.message;
   }
   $("user-save").disabled = false;
+};
+const grants = {
+  start: ["Start", "Starts a map at once. May also agree when somebody asks."],
+  ask: ["Ask for a start", "Posts a question with a button. Somebody from the Start table decides."],
+  stop: ["Stop", "Saves and stops a map, only when nobody is online."],
+  save: ["Save", "Saves the world of a running map."],
+};
+let discord = null,
+  discordTimer,
+  grantAction = null;
+async function loadDiscord() {
+  clearTimeout(discordTimer);
+  if ($("discord-panel").hidden) return;
+  try {
+    const r = await fetch("/api/discord", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!r.ok) throw Error();
+    discord = await r.json();
+    drawDiscord();
+  } catch {
+    $("discord-state").textContent = "Could not read the Discord settings. Trying again…";
+  }
+  clearTimeout(discordTimer);
+  discordTimer = setTimeout(loadDiscord, 5000);
+}
+function drawDiscord() {
+  const d = discord;
+  $("discord-turn").disabled = !d.token && !d.enabled;
+  $("discord-turn").textContent = d.enabled ? "Turn off" : "Turn on";
+  $("discord-state").textContent = d.error
+    ? d.error + "."
+    : !d.token
+      ? "Make a bot in the Discord Developer Portal and put its token in secrets/discord-bot.key. The steps are in docs/DISCORD_BOT.md."
+      : !d.enabled
+        ? "Off. The token is in place."
+        : !d.connected
+          ? "Connecting…"
+          : "Connected as " +
+            d.name +
+            (!d.guilds.length
+              ? ". Invite the bot to your Discord server first."
+              : d.guild
+                ? "."
+                : ". Choose your Discord server.");
+  $("discord-state").className = d.error ? "warning" : "muted";
+  $("discord-invite").hidden = !d.invite || !d.enabled;
+  if (d.invite) $("discord-invite").href = d.invite;
+  $("discord-server").hidden = !d.guilds.length;
+  if (document.activeElement !== $("discord-guild")) {
+    const none = node("option", "Choose…");
+    none.value = "";
+    $("discord-guild").replaceChildren(
+      ...(d.guild ? [] : [none]),
+      ...d.guilds.map((g) => {
+        const option = node("option", g.name);
+        option.value = g.id;
+        return option;
+      }),
+    );
+    $("discord-guild").value = d.guild || "";
+  }
+  const roleName = (id) => (d.roles.find((r) => r.id === id) || { name: d.connected ? "Removed role " + id : id }).name;
+  $("discord-tables").replaceChildren(
+    ...(d.guild
+      ? Object.entries(grants).map(([what, [heading, text]]) => {
+          const box = node("section", undefined, "activity"),
+            head = node("div", undefined, "sectionhead"),
+            add = action("Add role", () => openGrant(what, null)),
+            rows = Object.entries(d.tables[what]);
+          add.disabled = !d.roles.length;
+          head.append(node("h2", heading), add);
+          box.append(head, node("p", text, "muted"));
+          if (!rows.length) box.append(node("p", "No roles yet, so nobody may do this."));
+          for (const [role, maps] of rows)
+            box.append(
+              line(
+                roleName(role),
+                maps === "all" ? "All maps" : maps.map(title).join(", "),
+                action("Edit", () => openGrant(what, role)),
+                action("Remove", () => changeDiscord("role", { action: what, role, maps: [] })),
+              ),
+            );
+          return box;
+        })
+      : []),
+  );
+}
+async function changeDiscord(what, data) {
+  try {
+    await post("/api/discord/" + what, data);
+    $("discord-message").textContent = "";
+  } catch (e) {
+    $("discord-message").textContent = e.message;
+  }
+  loadDiscord();
+}
+function openGrant(what, role) {
+  grantAction = what;
+  const maps = role ? discord.tables[what][role] : "all";
+  $("grant-title").textContent = grants[what][0];
+  $("grant-role").replaceChildren(
+    ...discord.roles
+      .filter((r) => r.id === role || (!role && !(r.id in discord.tables[what])))
+      .map((r) => {
+        const option = node("option", r.name);
+        option.value = r.id;
+        return option;
+      }),
+  );
+  $("grant-maps").replaceChildren(
+    $("grant-maps").firstElementChild,
+    ...discord.maps.map((map) => {
+      const label = node("label", undefined, "check"),
+        box = node("input");
+      box.type = "checkbox";
+      box.value = map;
+      box.checked = maps === "all" || maps.includes(map);
+      label.append(box, node("span", title(map)));
+      return label;
+    }),
+  );
+  $("grant-error").textContent = "";
+  $("grant").showModal();
+}
+$("discord-turn").onclick = () => changeDiscord("turn", { on: !discord.enabled });
+$("discord-guild").onchange = () => {
+  const guild = $("discord-guild").value;
+  if (discord.guild && !confirm("Use another Discord server? All roles below are removed.")) {
+    $("discord-guild").value = discord.guild;
+    return;
+  }
+  $("discord-guild").blur();
+  changeDiscord("server", { guild });
+};
+$("grant-cancel").onclick = () => $("grant").close();
+$("grant-save").onclick = async () => {
+  const chosen = [...$("grant-maps").querySelectorAll("input:checked")].map((box) => box.value);
+  if (!chosen.length) {
+    $("grant-error").textContent = "Choose at least one map.";
+    return;
+  }
+  $("grant-save").disabled = true;
+  try {
+    await post("/api/discord/role", {
+      action: grantAction,
+      role: $("grant-role").value,
+      maps: chosen.length === discord.maps.length ? "all" : chosen,
+    });
+    $("grant").close();
+    loadDiscord();
+  } catch (e) {
+    $("grant-error").textContent = e.message;
+  }
+  $("grant-save").disabled = false;
 };
 let historyBefore = null,
   historyRequest = 0;
@@ -2045,6 +2203,7 @@ function show(page) {
     "players-panel",
     "settings-panel",
     "history-panel",
+    "discord-panel",
     "status-panel",
   ])
     $(name).hidden = name !== page;
@@ -2060,6 +2219,8 @@ function show(page) {
     if (draft) editMods(false);
     loadMods();
   }
+  clearTimeout(discordTimer);
+  if (page === "discord-panel") loadDiscord();
   if (page === "schedules-panel") loadSchedules();
   if (page === "players-panel") {
     $("online-rows").replaceChildren();

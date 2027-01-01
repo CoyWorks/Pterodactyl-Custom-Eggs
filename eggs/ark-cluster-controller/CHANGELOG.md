@@ -4,6 +4,7 @@
 
 - Let a map sleep when nobody plays on it, after a time you choose per map. Press Start to wake it. Off by default. See [Sleep when empty](docs/SLEEP.md).
 - Keep a copy of every good backup in S3 storage outside the node, read back after the upload, with its own rule for cleaning up, and restore a world from it, also when the node was lost. Off by default. See [Copies outside the node](docs/OFFSITE_BACKUPS.md).
+- A Discord bot: see, start, stop and save maps from Discord, with a table per action that says which roles may do it on which maps. Members can also ask for a start, which somebody else agrees to with a button. A map never stops from Discord while somebody plays. Off by default. See [Discord bot](docs/DISCORD_BOT.md).
 
 ## 0.9.0
 

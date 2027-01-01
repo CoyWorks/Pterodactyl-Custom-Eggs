@@ -44,6 +44,7 @@ It asks for the panel address and API key, lists your servers, and asks for the 
 | `secrets/api.key` | The API key from step 2 |
 | `secrets/rcon.MAP.key` | The RCON (server admin) password of that map |
 | `secrets/discord.NAME.key` | A Discord webhook URL, only with [Discord](DISCORD.md) enabled |
+| `secrets/discord-bot.key` | The token of your Discord bot, only with the [Discord bot](DISCORD_BOT.md) |
 | `secrets/webui.key` | Created automatically for the [dashboard](WEB_UI.md) |
 
 ## 4. Check
