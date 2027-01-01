@@ -11,13 +11,14 @@ class HealthApi(FakeApi):
     def __init__(self):
         super().__init__()
         self.fail = False
+        self.uptime = 3000
         self.calls = []
     def resources(self, sid, *, timeout):
         self.calls.append((sid, timeout))
         if self.fail:
             raise TimeoutError("simulated failure")
         return {"current_state": self.states[sid],
-                "resources": {"memory_bytes": 1048576, "cpu_absolute": 42.5, "disk_bytes": 2097152, "uptime": 3000}}
+                "resources": {"memory_bytes": 1048576, "cpu_absolute": 42.5, "disk_bytes": 2097152, "uptime": self.uptime}}
 
 
 class HealthTests(unittest.TestCase):
@@ -52,6 +53,21 @@ class HealthTests(unittest.TestCase):
 
     def kinds(self):
         return [event["kind"] for event in self.events]
+
+    def test_a_restart_between_two_samples_gets_the_full_start_time(self):
+        sid = self.spec["id"]
+        self.api.states[sid] = "running"
+        self.poll()
+        self.assertEqual(self.poll(1000), "ready")
+        self.api.states[sid], self.probe_fails = "starting", True
+        self.assertEqual(self.poll(10), "starting")
+        self.assertEqual(self.poll(10), "starting")
+        self.assertEqual(self.poll(10), "degraded")  # this start really takes too long
+        self.api.states[sid], self.probe_fails = "running", False
+        self.assertEqual(self.poll(10), "ready")
+        # The panel already says running again, but the game is still loading.
+        self.api.uptime, self.probe_fails = 1000, True
+        self.assertEqual(self.poll(1000), "starting")
 
     def test_a_map_started_by_somebody_else_is_expected_online(self):
         sid = self.spec["id"]

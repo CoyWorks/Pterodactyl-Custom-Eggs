@@ -7,6 +7,7 @@
 - A Discord bot: see, join, start, stop, restart and save maps from Discord, and see who is playing, with a table per action that says which roles may do it on which maps. Members can also ask for a start, which somebody else agrees to with a button. A map never stops or restarts from Discord while somebody plays. Off by default. See [Discord bot](docs/DISCORD_BOT.md).
 - **Make it day** in the dashboard, `/ark day` in Discord and `day` in the console: morning on a running map, and an attempt to stop rain and fog. See [Day, rain and fog](docs/DAYTIME.md).
 - The join page has a button to copy an address and one to open the server window of Steam. The Join button is only shown for IP addresses, because Steam does not accept names any more. `/ark join` can open the page. See [Join page](docs/JOIN_PAGE.md).
+- A map that is restarted in the panel is no longer called degraded right away. The controller missed the moment that it was offline, and counted the start from the previous one.
 
 ## 0.9.0
 
