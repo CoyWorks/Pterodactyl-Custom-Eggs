@@ -31,6 +31,7 @@ from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_player_list import PlayerList
 from ark_profiles import Profiles
 from ark_recovery import CrashRecovery, restart_mode
+from ark_schedules import Schedules
 from ark_settings import SettingsReader, exclusive_join, expand_startup, read_mode, startup_overrides
 from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
@@ -1599,6 +1600,7 @@ def serve(journal):
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
         ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
         ctl.say("      schedule list/history/enable/disable NAME | backup status|verify | backup all|alias|group | discord test")
+        ctl.say("      schedule mode [normal|keep-on|away|paused [DAYSd]] (hold back scheduled actions)")
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
@@ -1642,10 +1644,10 @@ def serve(journal):
     profiles = Profiles(ctl, settings, editor, locate(ROOT, "settings-profiles.json"), atomic_write)
     whitelist = PlayerList(ctl, editor, locate(ROOT, "player-list.json"), atomic_write)
     web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
-    activity, mods = Activity(ctl, monitor), Mods(ctl, settings, monitor)
+    activity, mods, schedules = Activity(ctl, monitor), Mods(ctl, settings, monitor), Schedules(ctl, store, scheduler)
     mods.start()
     if web:
-        web.store, web.activity, web.mods = store, activity, mods
+        web.store, web.activity, web.mods, web.schedules = store, activity, mods, schedules
     join = optional_join(ctl, monitor)
     for line in sys.stdin:
         try:
@@ -1733,6 +1735,8 @@ def serve(journal):
                     raise ValueError("Use players [all|alias|group]")
                 ctl.players.show(parts[1] if len(parts) == 2 else "all")
                 continue
+            if parts[0] == "schedule" and schedules.command(parts[1:]):
+                continue
             if parts[0] == "schedule":
                 if parts == ["schedule", "list"] or parts == ["schedule", "preview"]:
                     scheduler.show()
@@ -1747,7 +1751,7 @@ def serve(journal):
                         raise ValueError("Unknown schedule")
                     store.change(edit)
                 else:
-                    raise ValueError("Use schedule list/history/preview or schedule enable/disable NAME")
+                    raise ValueError("Use schedule list/history/preview, schedule enable/disable NAME or schedule mode")
                 continue
             if parts[0] == "update":
                 if parts in (["update", "prepare"], ["update", "prepare", "rollback"]):

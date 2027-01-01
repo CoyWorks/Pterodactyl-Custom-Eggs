@@ -15,6 +15,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 ACTIONS = ("start", "stop", "restart", "save", "backup")
 DISRUPTIVE = ("stop", "restart")
 POWER_ACTIONS = ("start", *DISRUPTIVE)
+# An operating mode only holds back scheduled actions. It never starts or stops a map by itself.
+MODES = {"normal": {"skips": (), "text": "all schedules run"},
+         "keep-on": {"skips": ("stop",), "text": "scheduled stops are skipped"},
+         "away": {"skips": ("start", "restart"), "text": "scheduled starts and restarts are skipped"},
+         "paused": {"skips": ACTIONS, "text": "no schedule runs"}}
 PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
                    "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10, "max_sample_age_seconds": 15,
                    "warnings_seconds": [300, 60, 10], "manual_force_delay_seconds": 300, "track": False, "join_hint": False}
@@ -48,10 +53,41 @@ def timezone(name):
     return ZoneInfo(name)
 
 
+def mode_settings(config):
+    """{"name", "until"}: the chosen mode and when it ends by itself (a time with zone, or None)."""
+    raw = (config.get("scheduler") or {}).get("mode", {})
+    if not isinstance(raw, dict) or set(raw) - {"name", "until"} or raw.get("name", "normal") not in MODES:
+        raise ValueError("scheduler.mode must have a known name")
+    until = raw.get("until")
+    if until is not None:
+        try:
+            until = dt.datetime.fromisoformat(until)
+        except (TypeError, ValueError):
+            until = None
+        if until is None or until.tzinfo is None:
+            raise ValueError("scheduler.mode.until must be a date and time with a time zone, such as 2027-01-10T08:00:00+00:00")
+    return {"name": raw.get("name", "normal"), "until": until}
+
+
+def active_mode(config, when):
+    mode = mode_settings(config)
+    return "normal" if mode["until"] and when >= mode["until"] else mode["name"]
+
+
+def next_allowed(item, now, config):
+    """The next time a schedule really runs, given the mode. None when the mode has no end."""
+    due = next_run(item, now)
+    if due and item["action"] in MODES[active_mode(config, due)]["skips"]:
+        until = mode_settings(config)["until"]
+        return next_run(item, until - dt.timedelta(seconds=1)) if until else None
+    return due
+
+
 def schedule_settings(config):
     raw = config.get("scheduler", {})
-    if not isinstance(raw, dict) or set(raw) - {"enabled", "schedules"}:
+    if not isinstance(raw, dict) or set(raw) - {"enabled", "schedules", "mode"}:
         raise ValueError("Invalid scheduler configuration")
+    mode_settings(config)
     enabled = raw.get("enabled", False)
     schedules = raw.get("schedules", [])
     if type(enabled) is not bool or not isinstance(schedules, list) or len(schedules) > 100:
@@ -367,6 +403,19 @@ class Scheduler:
                           reason=reason, maps=extra.get("maps", previous.get("maps", [])), status=status)
         return True
 
+    def mode(self):
+        return active_mode(self.ctl.config, dt.datetime.fromtimestamp(self.wall(), dt.timezone.utc))
+
+    def skip(self, name):
+        """Drop an action that is waiting for players or counting down. The schedule itself stays."""
+        with self.ctl.lock:
+            for key, job in list(self.pending.items()):
+                if job["schedule"]["name"] == name:
+                    self.mark(key, "skipped", "operator skipped it")
+                    self.pending.pop(key, None)
+                    return
+        raise ValueError("This action is not waiting any more")
+
     def start(self):
         self.thread = threading.Thread(target=self.loop, name="ark-scheduler", daemon=True)
         self.thread.start()
@@ -462,6 +511,9 @@ class Scheduler:
                 if schedules.get(job["schedule"]["name"]) != job["schedule"]:
                     self.mark(key, "skipped", "schedule changed or disabled")
                     self.pending.pop(key, None)
+                elif job["schedule"]["action"] in MODES[self.mode()]["skips"]:
+                    self.mark(key, "skipped", f"mode is {self.mode()}")
+                    self.pending.pop(key, None)
                 elif player_settings(self.ctl.config) != job["policy"]:
                     self.mark(key, "skipped", "player policy changed")
                     self.pending.pop(key, None)
@@ -472,6 +524,9 @@ class Scheduler:
                         if job["schedule"]["action"] in POWER_ACTIONS for name in job["names"]}
             for key, item, selected in due:
                 names = list(selected)
+                if item["action"] in MODES[self.mode()]["skips"]:
+                    self.mark(key, "skipped", f"mode is {self.mode()}")
+                    continue
                 if item["action"] in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
                     self.mark(key, "skipped", "player awareness must be enabled for scheduled stop/restart")
                     continue
@@ -592,10 +647,10 @@ class Scheduler:
                 self.ctl.say(f"Scheduler: {'enabled' if settings['enabled'] and not self.failed else 'disabled'}")
                 now = dt.datetime.fromtimestamp(self.wall(), dt.timezone.utc)
                 for item in settings["schedules"]:
-                    due = next_run(item, now) if item.get("enabled", True) else None
+                    due = next_allowed(item, now, self.ctl.config) if item.get("enabled", True) else None
                     targets = ", ".join(self.ctl.selected(item["target"])) or "(none)"
                     self.ctl.say(f"{item['name']}: {item['action']} {item['target']} [{targets}] | "
-                                 f"timezone={item['timezone']} | next {due.isoformat() if due else 'disabled'}")
+                                 f"timezone={item['timezone']} | next {due.isoformat() if due else 'disabled' if not item.get('enabled', True) else 'skipped by mode ' + self.mode()}")
                     if item["action"] in DISRUPTIVE:
                         policy = player_settings(self.ctl.config)
                         self.ctl.say(f"  players={'enabled' if policy['enabled'] else 'disabled (job blocked)'} "

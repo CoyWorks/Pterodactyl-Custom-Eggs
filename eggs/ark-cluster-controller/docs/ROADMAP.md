@@ -48,6 +48,14 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 1. World backups with the panel: make, check, lock and restore, and clean up old ones (#66, #67, #68). Done.
 2. A restore on a real map, checked in the game (#5, #13).
 
+### Steps for 0.9
+
+1. Schedules and modes in the dashboard (#78). Done.
+2. Game updates: which maps run an old version, and a restart only when needed (#74).
+3. One mod list for all maps, with a preview and a backup before a mod is removed (#71, #73).
+4. More dashboard users with their own rights (#79).
+5. Player check, countdown and join page, checked in the game (#3, #29, #112).
+
 Later versions are split into steps when they are next in line.
 
 ### Parked

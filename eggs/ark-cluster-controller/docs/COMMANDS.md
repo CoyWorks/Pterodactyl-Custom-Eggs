@@ -26,6 +26,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | settings set MAP\|all NAME VALUE\|default | Change a game setting now, or at the next start when the map is running. |
 | settings changes / settings cancel ID / settings accept MAP | List changes, cancel a waiting one, or accept the current file after a failed write. |
 | backup enable\|disable / backup retain LAST DAILY WEEKLY\|off / backup restore MAP ID | Backups with the panel; see [Backups](PANEL_BACKUPS.md#console). |
+| schedule mode NAME [DAYSd] | Hold back scheduled actions: normal, keep-on, away or paused; see [Schedules](SCHEDULES.md). |
 | mods | Show the mods of every map and which were updated on Steam; see [Mods](MODS.md). |
 | whitelist / whitelist add ID NAME / whitelist remove ID | Show or change the list of allowed players; see [Players](PLAYERS.md). |
 | whitelist sync MAP on\|off / whitelist resolve MAP add\|overwrite | Keep the list of a map equal to the main list, or choose after somebody changed the file. |

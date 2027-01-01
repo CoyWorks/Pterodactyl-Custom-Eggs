@@ -23,7 +23,7 @@ import urllib.parse
 
 from ark_integrations import CONTROLLER_VERSION, backup_settings, discord_settings
 from ark_inventory import discovery_enabled
-from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
+from ark_maintenance import MODES, announcement_text, next_allowed, player_settings, schedule_settings
 from ark_paths import locate
 from ark_save_verification import verification_settings
 from ark_backups import switch
@@ -200,6 +200,8 @@ def event_text(payload):
         label = f"forced {action}" if payload.get("mode") == "forced" else action
         return (f"{label.capitalize()} {'request completed' if kind == 'operation_completed' else 'failed or refused'}",
                 "success" if kind == "operation_completed" else "error")
+    if kind == "mode_changed":
+        return f"Mode for schedules: {payload.get('mode') if payload.get('mode') in MODES else 'changed'}", "info"
     if kind in SETTING_TEXTS:
         name = str(payload.get("setting", ""))
         return SETTING_TEXTS[kind][0] + (f": {name}" if (SAFE_NAME.fullmatch(name) or re.fullmatch(r"\d{1,4} settings", name)) and not SECRET.search(name) else ""), SETTING_TEXTS[kind][1]
@@ -285,7 +287,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.store = self.restore_plan = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.schedules = self.store = self.restore_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -415,7 +417,7 @@ class WebConsole:
             for job in list(self.scheduler.pending.values()):
                 return {"action": job["schedule"]["action"], "target": job["schedule"]["target"], "at": None}
             now = dt.datetime.now(dt.timezone.utc)
-            due = [(next_run(item, now), item) for item in settings["schedules"] if item.get("enabled", True)]
+            due = [(next_allowed(item, now, self.ctl.config), item) for item in settings["schedules"] if item.get("enabled", True)]
             due = [(at, item) for at, item in due if at]
             if not due:
                 return None
@@ -471,17 +473,9 @@ class WebConsole:
 
         if self.inventory:
             groups.append({"title": "Cluster", "rows": self.cluster_rows(row, config)})
-        settings = schedule_settings(config)
-        now, schedules = dt.datetime.now(dt.timezone.utc), []
-        for item in settings["schedules"]:
-            active = settings["enabled"] and item.get("enabled", True) and not (scheduler and scheduler.failed)
-            due = next_run(item, now) if active else None
-            schedules.append({"name": item["name"], "action": item["action"], "target": item["target"],
-                              "next": due.astimezone(dt.timezone.utc).isoformat() if due else None})
-        schedules.sort(key=lambda item: (item["next"] is None, item["next"] or "", item["name"]))
         if scheduler and scheduler.failed:
             groups[2]["rows"].append(row("Scheduler", "Stopped after an error; see the console", "error"))
-        return {"groups": groups, "schedules": schedules, "started": self.started.isoformat()}
+        return {"groups": groups, "started": self.started.isoformat()}
 
     def game_settings(self, *, refresh=False):
         """Settings per map. Passwords were already removed while reading."""
@@ -566,6 +560,40 @@ class WebConsole:
         except Exception as exc:
             return {"rows": [], "maps": [], "unread": [], "watch": False, "error": f"The mods could not be read ({type(exc).__name__}); try again"}
         return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config)}
+
+    def schedule_page(self):
+        if not self.schedules:
+            return {"rows": [], "waiting": [], "error": "Not available"}
+        view = self.schedules.view()
+        for row in view["rows"]:
+            row["next"] = row["next"] and self.iso(row["next"])
+            row["last"] = row["last"] and {**row["last"], "at": self.iso(row["last"]["at"])}
+        for item in view["waiting"]:
+            item["until"] = self.iso(item["until"])
+        view["mode"]["until"] = view["mode"]["until"] and self.iso(view["mode"]["until"])
+        return view
+
+    def schedule_post(self, path, data):
+        """Answer for /api/schedules/..., or None for an unknown request."""
+        actions = {"save": (("name", "action", "target", "time", "days", "timezone"),
+                            lambda: self.schedules.save(data["name"], data["action"], data["target"], data["time"], data["days"], data["timezone"])),
+                   "hours": (("target", "opens", "closes", "days", "timezone"),
+                             lambda: self.schedules.hours(data["target"], data["opens"], data["closes"], data["days"], data["timezone"])),
+                   "toggle": (("name", "on"), lambda: self.schedules.toggle(data["name"], data["on"])),
+                   "remove": (("name",), lambda: self.schedules.remove(data["name"])),
+                   "switch": (("on",), lambda: self.schedules.switch(data["on"])),
+                   "skip": (("name",), lambda: self.scheduler.skip(data["name"])),
+                   "mode": (("name", "days"), lambda: self.schedules.mode(data["name"], data["days"]))}
+        fields, run = actions.get(path.removeprefix("/api/schedules/"), (None, None))
+        if not self.schedules or fields is None or set(data) != set(fields) or type(data.get("on", True)) is not bool:
+            return None
+        if not path.endswith("/skip"):
+            self.changeable(files=False)
+        try:
+            run()
+        except (RuntimeError, OSError) as exc:
+            raise ValueError(str(exc) if type(exc) is RuntimeError else "The configuration could not be stored") from None
+        return {"accepted": True}
 
     def backup_page(self):
         settings = backup_settings(self.ctl.config)
@@ -868,6 +896,8 @@ class WebConsole:
                     self.send(200, console.game_settings(refresh=self.path.endswith("=1")))
                 elif self.path in ("/api/mods", "/api/mods?refresh=1"):
                     self.send(200, console.mod_page(refresh=self.path.endswith("=1")))
+                elif self.path == "/api/schedules":
+                    self.send(200, console.schedule_page())
                 elif self.path == "/api/backups":
                     self.send(200, console.backup_page())
                 elif self.path in ("/api/players", "/api/players?refresh=1"):
@@ -915,6 +945,8 @@ class WebConsole:
                         console.changeable(files=False)
                         console.store_change(lambda config: config.update(mod_check=data["on"]))
                         self.send(200, {"accepted": True})
+                    elif self.path.startswith("/api/schedules/") and (answer := console.schedule_post(self.path, data)) is not None:
+                        self.send(200, answer)
                     elif self.path.startswith("/api/backups/") and (answer := console.backup_post(self.path, data)) is not None:
                         self.send(200, answer)
                     elif self.path.startswith("/api/players/") and (answer := console.player_post(self.path, data)) is not None:

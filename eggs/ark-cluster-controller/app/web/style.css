@@ -225,7 +225,6 @@ input {
 .row span:last-child {
   text-align: right;
 }
-#schedules li,
 #history-events li {
   display: grid;
   grid-template-columns: 150px 1fr;
@@ -293,7 +292,6 @@ select:focus-visible {
   overflow: visible;
 }
 @media (max-width: 600px) {
-  #schedules li,
   #history-events li {
     grid-template-columns: 96px 1fr;
   }
@@ -569,4 +567,27 @@ select:focus-visible {
   #pages button {
     padding: 8px 12px;
   }
+}
+#plan label {
+  display: block;
+  margin-top: 12px;
+}
+#plan select {
+  margin-top: 6px;
+  width: 100%;
+}
+#plan fieldset {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 16px 0 0;
+  padding: 0;
+}
+#plan fieldset .check {
+  display: flex;
+  margin: 4px 0;
+}
+#schedules-panel .sectionhead .check {
+  margin: 0;
 }

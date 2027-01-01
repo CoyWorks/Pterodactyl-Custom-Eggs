@@ -391,8 +391,7 @@ async function loadStatus() {
     });
     if (!r.ok) throw 0;
     const data = await r.json(),
-      box = $("status-groups"),
-      list = $("schedules");
+      box = $("status-groups");
     box.replaceChildren();
     for (const group of data.groups) {
       const card = node("article", undefined, group.title === "Cluster" ? "map wide" : "map");
@@ -408,36 +407,6 @@ async function loadStatus() {
         card.append(line);
       }
       box.append(card);
-    }
-    list.replaceChildren();
-    if (!data.schedules.length) list.append(node("li", "No schedules configured.", "muted"));
-    for (const item of data.schedules) {
-      const li = node("li");
-      li.append(
-        node(
-          "time",
-          item.next
-            ? new Date(item.next).toLocaleString([], {
-                weekday: "short",
-                day: "numeric",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            : "Off",
-        ),
-        node(
-          "span",
-          item.action[0].toUpperCase() +
-            item.action.slice(1) +
-            " " +
-            (item.target === "all" ? "all maps" : title(item.target)) +
-            " · " +
-            item.name,
-          item.next ? "" : "muted",
-        ),
-      );
-      list.append(li);
     }
   } catch (_) {
     $("status-groups").replaceChildren(node("p", "Status is not available. Trying again…", "warning"));
@@ -1037,6 +1006,193 @@ $("mods-watch").onchange = async () => {
     alert(e.message);
   }
 };
+const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const verbs = { start: "Start", stop: "Stop", restart: "Restart", save: "Save", backup: "Back up" };
+const zoneHere = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const mapsText = (target) => (target === "all" ? "all maps" : title(target));
+let schedules = null,
+  planned = null,
+  schedulesTimer;
+function daysText(days) {
+  if (days.length === 7) return "Every day";
+  if (days.join() === "1,2,3,4,5") return "Weekdays";
+  if (days.join() === "6,7") return "Weekends";
+  return days.map((d) => weekdays[d - 1]).join(", ");
+}
+async function loadSchedules() {
+  clearTimeout(schedulesTimer);
+  if ($("schedules-panel").hidden) return;
+  try {
+    const r = await fetch("/api/schedules", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw Error();
+    schedules = await r.json();
+    drawSchedules();
+  } catch {
+    $("schedules-message").textContent = "Could not read the schedules. Trying again…";
+  }
+  schedulesTimer = setTimeout(loadSchedules, 10000);
+}
+async function changeSchedule(what, data) {
+  $("schedules-message").textContent = "";
+  try {
+    await post("/api/schedules/" + what, data);
+  } catch (e) {
+    $("schedules-message").textContent = e.message;
+  }
+  loadSchedules();
+}
+function drawSchedules() {
+  const s = schedules;
+  $("schedules-message").textContent = s.failed ? "Schedules stopped after an error; see the console." : "";
+  $("schedules-on").checked = s.enabled;
+  $("schedules-on").disabled = !s.rows.length;
+  $("schedules-waiting").replaceChildren(
+    ...s.waiting.map((w) => {
+      const box = node("div", undefined, "countdown"),
+        skip = action("Skip this time", () => changeSchedule("skip", { name: w.name }));
+      box.append(
+        node(
+          "span",
+          verbs[w.action] +
+            " of " +
+            w.maps.map(title).join(", ") +
+            (w.countdown
+              ? " is counting down"
+              : " waits until nobody is online, until " + time(w.until) + (s.force ? ", and then continues" : "")),
+        ),
+        skip,
+      );
+      return box;
+    }),
+  );
+  if (document.activeElement !== $("mode-name") && document.activeElement !== $("mode-days")) {
+    $("mode-name").value = s.mode.name;
+    $("mode-days").disabled = s.mode.name === "normal";
+  }
+  $("mode-now").textContent =
+    s.mode.name === "normal"
+      ? "All schedules run. A mode only holds back scheduled actions; it never starts or stops a map by itself."
+      : "Active" +
+        (s.mode.until ? " until " + moment(s.mode.until) : " until you change it") +
+        "." +
+        (s.mode.name === "keep-on" ? "" : " Crashed maps are not started automatically either.");
+  $("schedules-rows").replaceChildren(
+    ...s.rows.map((row) =>
+      line(
+        verbs[row.action] + " " + mapsText(row.target),
+        [
+          daysText(row.days) + " at " + row.time + (row.timezone === zoneHere ? "" : " · " + row.timezone),
+          !row.enabled
+            ? "Off"
+            : row.next
+              ? "Next: " + moment(row.next)
+              : s.enabled && !s.failed
+                ? "Held back by the mode"
+                : "Schedules are off",
+          row.last ? "Last: " + moment(row.last.at) + " · " + row.last.result + lastReason(row.last) : null,
+        ],
+        action("Edit", () => openPlan(row)),
+        action(row.enabled ? "Turn off" : "Turn on", () =>
+          changeSchedule("toggle", { name: row.name, on: !row.enabled }),
+        ),
+        action("Remove", () => {
+          if (confirm("Remove: " + verbs[row.action] + " " + mapsText(row.target) + " at " + row.time + "?"))
+            changeSchedule("remove", { name: row.name });
+        }),
+      ),
+    ),
+  );
+  if (!s.rows.length)
+    $("schedules-rows").append(
+      node("p", "Nothing planned. Opening hours start and stop a map at fixed times.", "muted"),
+    );
+  $("schedules-note").textContent = s.players
+    ? "Before a scheduled stop or restart, players are warned in the game and every map is saved. With players online it waits up to " +
+      hours(s.patience) +
+      (s.force ? " and then continues." : " and is then skipped.") +
+      " A missed moment is not repeated."
+    : "Scheduled stops and restarts need the player check. Set players.enabled to true in config/controller.json.";
+}
+const lastReason = (last) => (last.status === "skipped" || last.status === "failed" ? " (" + last.reason + ")" : "");
+function openPlan(row, hours) {
+  planned = { name: row ? row.name : null, hours: !!hours, zone: row ? row.timezone : zoneHere };
+  $("plan-title").textContent = hours ? "Opening hours" : row ? "Edit schedule" : "New schedule";
+  $("plan-action-box").hidden = $("plan-close-box").hidden = true;
+  if (hours) $("plan-close-box").hidden = false;
+  else $("plan-action-box").hidden = false;
+  $("plan-time-label").textContent = hours ? "Opens" : "Time";
+  $("plan-action").value = row ? row.action : "restart";
+  $("plan-target").replaceChildren(
+    ...schedules.targets
+      .filter((t) => !hours || t !== "all" || schedules.targets.length > 2)
+      .map((t) => {
+        const option = node("option", t === "all" ? "All maps" : title(t));
+        option.value = t;
+        return option;
+      }),
+  );
+  if (row) $("plan-target").value = row.target;
+  else if (hours && schedules.targets.length > 1) $("plan-target").value = schedules.targets[1];
+  $("plan-time").value = row ? row.time : hours ? "16:00" : "05:00";
+  $("plan-close").value = "23:30";
+  const legend = $("plan-days").firstElementChild;
+  $("plan-days").replaceChildren(
+    legend,
+    ...weekdays.map((name, index) => {
+      const label = node("label", undefined, "check"),
+        box = node("input");
+      box.type = "checkbox";
+      box.value = index + 1;
+      box.checked = row ? row.days.includes(index + 1) : true;
+      label.append(box, node("span", name));
+      return label;
+    }),
+  );
+  $("plan-zone").textContent =
+    "Time zone: " + planned.zone + (hours ? ". A closing time before the opening time falls on the next day." : "");
+  $("plan-error").textContent = "";
+  $("plan").showModal();
+}
+$("hours-new").onclick = () => schedules && openPlan(null, true);
+$("schedule-new").onclick = () => schedules && openPlan(null, false);
+$("plan-cancel").onclick = () => $("plan").close();
+$("plan-save").onclick = async () => {
+  const days = [...$("plan-days").querySelectorAll("input:checked")].map((box) => Number(box.value)),
+    shared = { target: $("plan-target").value, days, timezone: planned.zone };
+  if (!days.length || !$("plan-time").value || (planned.hours && !$("plan-close").value)) {
+    $("plan-error").textContent = "Choose a time and at least one day.";
+    return;
+  }
+  $("plan-save").disabled = true;
+  try {
+    if (planned.hours)
+      await post("/api/schedules/hours", { ...shared, opens: $("plan-time").value, closes: $("plan-close").value });
+    else
+      await post("/api/schedules/save", {
+        ...shared,
+        name: planned.name,
+        action: $("plan-action").value,
+        time: $("plan-time").value,
+      });
+    $("plan").close();
+    loadSchedules();
+  } catch (e) {
+    $("plan-error").textContent = e.message;
+  }
+  $("plan-save").disabled = false;
+};
+$("schedules-on").onchange = () => changeSchedule("switch", { on: $("schedules-on").checked });
+$("mode-name").onchange = () => ($("mode-days").disabled = $("mode-name").value === "normal");
+$("mode-save").onclick = () => {
+  const name = $("mode-name").value,
+    days = $("mode-days").value;
+  $("mode-save").focus();
+  changeSchedule("mode", { name, days: name !== "normal" && days ? Number(days) : null });
+};
 let playerNames = {};
 function drawPlayers(view) {
   playerNames = Object.fromEntries(view.players.map((p) => [p.id, p.name]));
@@ -1464,6 +1620,7 @@ function drawSettings() {
 function show(page) {
   for (const name of [
     "dashboard",
+    "schedules-panel",
     "mods-panel",
     "backups-panel",
     "players-panel",
@@ -1478,6 +1635,7 @@ function show(page) {
   if (page === "settings-panel") loadSettings();
   if (page === "backups-panel") loadBackups();
   if (page === "mods-panel") loadMods();
+  if (page === "schedules-panel") loadSchedules();
   if (page === "players-panel") {
     $("online-rows").replaceChildren();
     $("survivor-rows").replaceChildren();

@@ -7,6 +7,8 @@ to a start. Wings restarts most crashes itself; this handles the ones that stay 
 """
 import datetime
 
+from ark_maintenance import active_mode
+
 CONFIRM_SECONDS = 180  # Wings delivers clicks in the panel to the activity log with a delay
 UNREADABLE_SECONDS = 900
 PAUSES = (180, 600, 1800)  # before the first, second and third attempt
@@ -145,8 +147,14 @@ class CrashRecovery:
         due = incident["since"] + PAUSES[0]
         return len(attempts), max(due, attempts[0] + PAUSES[len(attempts)]) if attempts else due
 
+    def held(self):
+        """In the modes away and paused nothing starts by itself."""
+        return active_mode(self.ctl.config, datetime.datetime.fromtimestamp(self.ctl.wall(), datetime.timezone.utc)) in ("away", "paused")
+
     def restart(self, name, sid, seen):
         incident = seen["incident"]
+        if self.held():
+            return
         if not self.ctl.lock.acquire(blocking=False):
             return
         try:
@@ -192,6 +200,8 @@ class CrashRecovery:
             return f"Crashed; not started again after {attempts} attempts"
         if not self.ctl.enabled or self.ctl.reserved() or self.ctl.journal.failed:
             return "Crashed; automatic start is waiting"
+        if self.held():
+            return "Crashed; automatic start is held back by the mode"
         minutes = max(0, round((due - self.ctl.wall()) / 60))
         return f"Crashed; automatic start {attempts + 1} of {len(PAUSES)} " + (f"in about {minutes} min" if minutes else "soon")
 

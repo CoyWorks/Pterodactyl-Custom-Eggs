@@ -15,6 +15,7 @@
         <span id="version" class="muted"></span>
       </div>
       <nav id="pages" class="actions">
+        <button data-page="schedules" class="quiet">Schedules</button>
         <button data-page="backups" class="quiet">Backups</button>
         <button data-page="mods" class="quiet">Mods</button>
         <button data-page="players" class="quiet">Players</button>
@@ -66,6 +67,48 @@
           </div>
           <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
         </section>
+      </section>
+      <section id="schedules-panel" hidden>
+        <div class="sectionhead">
+          <h2>Schedules</h2>
+          <div class="actions">
+            <button id="hours-new" class="primary">Opening hours</button><button id="schedule-new">New schedule</button
+            ><button class="back">Back to dashboard</button>
+          </div>
+        </div>
+        <p id="schedules-message" class="warning" role="status"></p>
+        <div id="schedules-waiting"></div>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Mode</h2>
+            <div class="actions">
+              <select id="mode-name" aria-label="Mode">
+                <option value="normal">Normal</option>
+                <option value="keep-on">Keep on: no scheduled stops</option>
+                <option value="away">Away: no scheduled starts or restarts</option>
+                <option value="paused">Paused: nothing runs by schedule</option>
+              </select>
+              <select id="mode-days" aria-label="How long">
+                <option value="">Until I change it</option>
+                <option value="1">1 day</option>
+                <option value="3">3 days</option>
+                <option value="7">1 week</option>
+                <option value="14">2 weeks</option>
+                <option value="28">4 weeks</option>
+              </select>
+              <button id="mode-save">Set mode</button>
+            </div>
+          </div>
+          <p id="mode-now" class="muted"></p>
+        </section>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Planned</h2>
+            <label class="check"><input id="schedules-on" type="checkbox" /><span>Run schedules</span></label>
+          </div>
+          <div id="schedules-rows"></div>
+        </section>
+        <p id="schedules-note" class="muted"></p>
       </section>
       <section id="mods-panel" hidden>
         <div class="sectionhead">
@@ -217,10 +260,6 @@
           <button class="back">Back to dashboard</button>
         </div>
         <div id="status-groups" class="groups"><p class="muted">Loading…</p></div>
-        <section class="activity">
-          <h2>Schedules</h2>
-          <ol id="schedules"></ol>
-        </section>
         <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
       </section>
     </main>
@@ -239,6 +278,31 @@
       <div class="actions end">
         <button id="restore-cancel">Cancel</button
         ><button id="restore-go" class="danger" disabled>Restore world</button>
+      </div>
+    </dialog>
+    <dialog id="plan" aria-labelledby="plan-title">
+      <h2 id="plan-title">New schedule</h2>
+      <div id="plan-action-box">
+        <label for="plan-action">Action</label>
+        <select id="plan-action">
+          <option value="restart">Restart</option>
+          <option value="start">Start</option>
+          <option value="stop">Stop</option>
+          <option value="save">Save</option>
+          <option value="backup">Back up</option>
+        </select>
+      </div>
+      <label for="plan-target">Maps</label>
+      <select id="plan-target"></select>
+      <div class="retain">
+        <label><span id="plan-time-label">Time</span><input id="plan-time" type="time" required /></label>
+        <label id="plan-close-box">Closes<input id="plan-close" type="time" required /></label>
+      </div>
+      <fieldset id="plan-days"><legend>Days</legend></fieldset>
+      <p id="plan-zone" class="muted"></p>
+      <p id="plan-error" class="warning" role="status"></p>
+      <div class="actions end">
+        <button id="plan-cancel">Cancel</button><button id="plan-save" class="primary">Save</button>
       </div>
     </dialog>
     <dialog id="player" aria-labelledby="player-title">
