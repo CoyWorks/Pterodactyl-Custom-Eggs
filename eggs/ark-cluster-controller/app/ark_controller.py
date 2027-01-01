@@ -27,6 +27,7 @@ from ark_access import actor
 from ark_activity import Activity
 from ark_backups import BackupMethod, PanelBackups, switch
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
+from ark_discord_bot import Bot, bot_settings
 from ark_game import GameUpdates, game_check_enabled
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
@@ -489,6 +490,7 @@ def validate_config(data):
     player_settings(data)
     backup_settings(data)
     discord_settings(data)
+    bot_settings(data)
     update_check_enabled(data)
     mod_check_enabled(data)
     game_check_enabled(data)
@@ -806,7 +808,7 @@ class Controller:
             return self.run(cmd, names, force_players=force_players, source=source)
 
     def run(self, cmd, names, *, force_players=False, source="console"):
-        """Source is a fixed audit label: console, web, scheduler, autostart, recovery, sleep or shutdown."""
+        """Source is a fixed audit label: console, web, scheduler, autostart, recovery, sleep, discord or shutdown."""
         with self.lock:
             names, operation = list(names), None
             if cmd != "status" and self.update_pending():
@@ -1680,7 +1682,7 @@ def serve(journal):
         ctl.say("      map list | map add ALIAS ID [key=value ...] | map edit ALIAS key=value ...")
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
         ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
-        ctl.say("      schedule list/history/enable/disable NAME | backup status|verify | backup all|alias|group | discord test")
+        ctl.say("      schedule list/history/enable/disable NAME | backup status|verify | backup all|alias|group | discord test | discord bot")
         ctl.say("      schedule mode [normal|keep-on|away|paused [DAYSd]] (hold back scheduled actions)")
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
@@ -1733,9 +1735,17 @@ def serve(journal):
     sleep.start()
     offsite = Offsite(ctl, locate(ROOT, "offsite.key"))
     offsite.start()
+    bot = Bot(ctl, monitor, locate(ROOT, "discord-bot.key"), store)
+    sink = ctl.event_sink
+
+    def heard(event):
+        bot.hear(event)
+        sink(event)
+    ctl.event_sink, ctl.bot = heard, bot
+    bot.start()
     if web:
         web.access.write = atomic_write
-        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list, web.sleep = store, activity, mods, schedules, game, ModList(ctl, store, mods), sleep
+        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list, web.sleep, web.bot = store, activity, mods, schedules, game, ModList(ctl, store, mods), sleep, bot
     join = optional_join(ctl, monitor)
     for line in sys.stdin:
         try:
@@ -1774,6 +1784,9 @@ def serve(journal):
             if parts == ["sleep"]:
                 sleep.show()
                 continue
+            if parts == ["discord", "bot"]:
+                bot.show()
+                continue
             if parts == ["game"]:
                 game.show()
                 continue
@@ -1801,6 +1814,7 @@ def serve(journal):
                 game.close()
                 sleep.close()
                 offsite.close()
+                bot.close()
                 inventory.close()
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
@@ -1914,6 +1928,7 @@ def serve(journal):
     game.close()
     sleep.close()
     offsite.close()
+    bot.close()
     inventory.close()
     if web:
         web.close()

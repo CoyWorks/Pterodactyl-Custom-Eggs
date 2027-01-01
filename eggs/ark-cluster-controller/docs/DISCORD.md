@@ -1,6 +1,6 @@
-# Discord integration
+# Discord notifications
 
-Outbound webhook notifications only. No Discord bot, inbound game commands or player identities. Create a webhook in a private operations channel and put its complete HTTPS URL in a protected controller file `secrets/discord.ops.key` (mode 0600, one line). Never put URLs in configuration, GitHub or console logs.
+Messages from the controller to a channel, through a webhook. To start, stop or save maps from Discord, see [Discord bot](DISCORD_BOT.md). Create a webhook in a private operations channel and put its complete HTTPS URL in a protected controller file `secrets/discord.ops.key` (mode 0600, one line). Never put URLs in configuration, GitHub or console logs.
 
 Example `discord` section:
 

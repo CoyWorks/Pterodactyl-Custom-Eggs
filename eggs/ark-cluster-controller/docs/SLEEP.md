@@ -1,6 +1,6 @@
 # Sleep when empty
 
-A map on which nobody plays can stop by itself, so it uses no memory or CPU. Open **Schedules** in the dashboard and choose per map after how long, or type `map edit ragnarok sleep_after_minutes=60`. Use `-` as the value to turn it off. It is off by default.
+A map on which nobody plays can stop by itself, so it uses no memory or CPU. Open **Schedules** in the dashboard and choose per map after how long, or type `map edit ragnarok sleep_after_minutes=60`. Use `-` as the value to turn it off. It is off by default. Players can start it again themselves with the [Discord bot](DISCORD_BOT.md).
 
 After that time without players, the controller saves the map and stops it in the normal way, with the same player check, save check and backup policy as your own stop.
 

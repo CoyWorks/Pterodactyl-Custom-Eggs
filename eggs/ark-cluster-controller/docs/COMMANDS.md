@@ -50,6 +50,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | backup verify | Recheck every configured archive; may be slow. |
 | backup all/alias/group | Save running maps, then request a host snapshot. |
 | discord test | Queue a test notification for configured destinations. |
+| discord bot | State and rights of the [Discord bot](DISCORD_BOT.md). |
 | help | Show commands and configured aliases. |
 
 Power and save actions accept a map alias, named group, or `all` and exclude disabled maps. An explicit action against a disabled map is rejected. Status includes disabled maps. No roster or group command stops or starts a game.

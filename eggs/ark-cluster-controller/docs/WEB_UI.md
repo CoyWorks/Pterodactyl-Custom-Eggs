@@ -7,7 +7,7 @@ The optional dashboard runs inside the controller and uses the same locks, playe
 - **Maps:** state, players, CPU, memory and running time, with Start, Save, Restart and Stop. A dash means unknown. Values disappear when the last observation is too old. Players are counted over RCON about once a minute while the player check is on; before every stop the controller asks the game again. "Should be online" means that a map is down unexpectedly.
 - **Message to players:** one line for the game's `Broadcast` command. Other console or RCON commands are not possible.
 - **Activity and History:** the latest events, and everything of the last 90 days with filters.
-- **Other pages:** [Schedules](SCHEDULES.md), [Backups](PANEL_BACKUPS.md), [Mods](MODS.md), [Players](PLAYERS.md), [Settings](GAME_SETTINGS.md), and Status with the [users](USERS.md).
+- **Other pages:** [Schedules](SCHEDULES.md), [Backups](PANEL_BACKUPS.md), [Mods](MODS.md), [Players](PLAYERS.md), [Discord](DISCORD_BOT.md), [Settings](GAME_SETTINGS.md), and Status with the [users](USERS.md).
 
 Addresses, server IDs and passwords of the servers are never shown.
 

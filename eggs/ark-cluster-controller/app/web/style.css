@@ -569,17 +569,20 @@ select:focus-visible {
   }
 }
 #plan label,
-#user label {
+#user label,
+#grant label {
   display: block;
   margin-top: 12px;
 }
 #plan select,
-#user select {
+#user select,
+#grant select {
   margin-top: 6px;
   width: 100%;
 }
 #plan fieldset,
-#user fieldset {
+#user fieldset,
+#grant fieldset {
   border: 0;
   display: flex;
   flex-wrap: wrap;
@@ -588,7 +591,8 @@ select:focus-visible {
   padding: 0;
 }
 #plan fieldset .check,
-#user fieldset .check {
+#user fieldset .check,
+#grant fieldset .check {
   display: flex;
   margin: 4px 0;
 }
@@ -613,4 +617,13 @@ select:focus-visible {
 
 #offsite-rows details {
   padding-bottom: 12px;
+}
+
+#discord-invite {
+  align-self: center;
+  color: inherit;
+}
+#discord-server label {
+  display: block;
+  margin: 12px 0 6px;
 }

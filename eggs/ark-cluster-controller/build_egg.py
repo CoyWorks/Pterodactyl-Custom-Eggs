@@ -17,7 +17,7 @@ from ark_updates import BUNDLE, TAG_PREFIX, version_key
 
 DEST = HERE / "egg-ark-cluster-controller.json"
 MODULES = ("controller.py", "ark_setup.py",  # start files in the server root
-           "app/ark_controller.py", "app/ark_integrations.py", "app/ark_game.py", "app/ark_inventory.py", "app/ark_join.py", "app/ark_journal.py", "app/ark_maintenance.py", "app/ark_offsite.py", "app/ark_paths.py", "app/ark_access.py", "app/ark_activity.py", "app/ark_backups.py", "app/ark_mod_list.py", "app/ark_mods.py", "app/ark_player_list.py", "app/ark_profiles.py", "app/ark_recovery.py", "app/ark_save_verification.py",
+           "app/ark_controller.py", "app/ark_discord_bot.py", "app/ark_integrations.py", "app/ark_game.py", "app/ark_inventory.py", "app/ark_join.py", "app/ark_journal.py", "app/ark_maintenance.py", "app/ark_offsite.py", "app/ark_paths.py", "app/ark_access.py", "app/ark_activity.py", "app/ark_backups.py", "app/ark_mod_list.py", "app/ark_mods.py", "app/ark_player_list.py", "app/ark_profiles.py", "app/ark_recovery.py", "app/ark_save_verification.py",
            "app/ark_schedules.py", "app/ark_settings.py", "app/ark_sleep.py", "app/ark_settings_catalog.py", "app/ark_settings_edit.py",
            "app/ark_setup.py", "app/ark_updates.py", "app/ark_web.py",
            "app/web/index.html", "app/web/style.css", "app/web/app.js")

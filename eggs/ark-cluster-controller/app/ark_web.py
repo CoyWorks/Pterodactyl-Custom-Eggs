@@ -282,7 +282,7 @@ HISTORY_TEXTS = {
     "health_state_changed": ("Map state changed", "info"),
     "health_alert_suppressed": ("Health alert closed: map stopped or disabled", "info"),
 }
-SOURCES = ("console", "web", "scheduler", "autostart", "recovery", "sleep", "shutdown")
+SOURCES = ("console", "web", "scheduler", "autostart", "recovery", "sleep", "discord", "shutdown")
 HISTORY_PAGE = 50
 DELAYS = (60, 300, 600, 900, 1800, 3600)  # seconds of warning offered in the stop dialog
 
@@ -299,7 +299,7 @@ class WebConsole:
         self.access = Access(settings.get("users"), lambda: self.settings.get("authorization"), ctl.say)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.mod_list = self.game = self.sleep = self.schedules = self.store = self.restore_plan = self.mod_plan = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.mod_list = self.game = self.sleep = self.bot = self.schedules = self.store = self.restore_plan = self.mod_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -732,6 +732,22 @@ class WebConsole:
             raise ValueError(str(exc) if type(exc) is RuntimeError else "The configuration could not be stored") from None
         return {"accepted": True}
 
+    def bot_post(self, path, data):
+        """Answer for /api/discord/..., or None for an unknown request."""
+        actions = {"turn": ({"on"}, lambda: self.bot.turn(data["on"])),
+                   "server": ({"guild"}, lambda: self.bot.choose(data["guild"])),
+                   "role": ({"action", "role", "maps"}, lambda: self.bot.allow(data["action"], data["role"], data["maps"]))}
+        fields, run = actions.get(path.removeprefix("/api/discord/"), (None, None))
+        if not self.bot or fields is None or set(data) != fields:
+            return None
+        self.changeable(files=False)
+        try:
+            run()
+        except (RuntimeError, OSError) as exc:
+            raise ValueError(str(exc) if type(exc) is RuntimeError else "The configuration could not be stored") from None
+        self.ctl.say(f"Discord bot: settings changed by {actor()}.")
+        return {"accepted": True}
+
     def backup_page(self):
         settings = backup_settings(self.ctl.config)
         if not settings["enabled"] or settings["method"] != "panel":
@@ -1052,6 +1068,8 @@ class WebConsole:
                     self.send(200, console.mod_page(refresh=self.path.endswith("=1")))
                 elif self.path == "/api/users":
                     self.send(200, {**console.access.view(), "maps": list(console.ctl.servers)})
+                elif self.path == "/api/discord" and console.bot:
+                    self.send(200, console.bot.view())
                 elif self.path == "/api/schedules":
                     self.send(200, console.schedule_page())
                 elif self.path == "/api/backups":
@@ -1108,6 +1126,8 @@ class WebConsole:
                     elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
                         self.send(200, console.plan_undo(data["ids"]))
                     elif self.path.startswith("/api/users/") and (answer := console.user_post(self.path, data)) is not None:
+                        self.send(200, answer)
+                    elif self.path.startswith("/api/discord/") and (answer := console.bot_post(self.path, data)) is not None:
                         self.send(200, answer)
                     elif self.path.startswith("/api/mods/") and (answer := console.mod_post(self.path, data)) is not None:
                         self.send(200, answer)
