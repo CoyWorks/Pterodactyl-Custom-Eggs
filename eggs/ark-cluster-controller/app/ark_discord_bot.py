@@ -531,7 +531,8 @@ class Bot:
             online = f", {players} online" if status in ("ready", "running-unverified") and type(players) is int else ""
             asleep = status in ("offline", "offline-unclassified") and self.ctl.asleep(alias)
             lines.append(f"**{title(alias)}**: {'💤 asleep; start it to play' if asleep else texts.get(status, 'unknown') + online}")
-        return "\n".join(lines) or "There are no maps."
+        # Discord puts the name of the bot before the first line, so the list starts on the next one.
+        return "\n".join(["**Status of the maps**", *lines]) if lines else "There are no maps."
 
     # --- Dashboard and console ---
 

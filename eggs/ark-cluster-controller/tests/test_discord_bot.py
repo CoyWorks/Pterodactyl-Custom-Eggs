@@ -202,7 +202,7 @@ class ActionTests(BotCase):
         self.see("island", status="ready", players=2)
         self.see("ragnarok", status="offline")
         self.press("status")
-        self.assertEqual(self.discord.last()["content"], "**Island**: 🟢 ready, 2 online\n**Ragnarok**: ⚪ offline")
+        self.assertEqual(self.discord.last()["content"], "**Status of the maps**\n**Island**: 🟢 ready, 2 online\n**Ragnarok**: ⚪ offline")
         self.assertEqual(self.discord.last()["flags"], 64)
 
 
