@@ -130,6 +130,7 @@ dialog {
 .map .actions button {
   flex: 1;
   padding: 8px 10px;
+  white-space: nowrap;
 }
 .status {
   display: inline-flex;
