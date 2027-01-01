@@ -60,7 +60,7 @@ Work follows the [GitHub milestones](https://github.com/CoyWorks/Pterodactyl-Cus
 ### Steps for 0.10
 
 1. Maps that sleep when nobody plays (#58). Done.
-2. Backups outside the node, and restoring from them (#69).
+2. Backups outside the node, and restoring from them (#69). Done.
 
 ### Steps for 1.0
 

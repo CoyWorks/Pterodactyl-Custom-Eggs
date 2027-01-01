@@ -310,13 +310,13 @@ class InterfaceTests(BackupCase):
         target = {"map": "island", "uuid": row["uuid"]}
         self.assertEqual(web.backup_post("/api/backups/lock", target), {"locked": True})
         self.assertEqual(web.backup_post("/api/backups/check", target)["files"], 4)
-        plan = web.backup_post("/api/backups/prepare", target)
+        plan = web.backup_post("/api/backups/prepare", {**target, "offsite": False})
         with self.assertRaises(ValueError):
             web.backup_post("/api/backups/restore", {"token": plan["token"], "confirmation": "restore it"})
         with self.assertRaises(ValueError):
             web.backup_post("/api/backups/restore", {"token": plan["token"], "confirmation": "RESTORE"})  # one attempt
         self.assertEqual(self.api.restores, [])
-        plan = web.backup_post("/api/backups/prepare", target)
+        plan = web.backup_post("/api/backups/prepare", {**target, "offsite": False})
         web.backup_post("/api/backups/restore", {"token": plan["token"], "confirmation": "RESTORE"})
         self.finish()
         self.assertEqual((self.api.restores, web.job["state"]), ([row["uuid"]], "completed"))

@@ -229,7 +229,8 @@ def check_backup(ctl):
     """Read the status of the bridge and its watchers. Makes no backup."""
     if backup_settings(ctl.config)["method"] == "panel":
         try:
-            return check_rows(ctl, ctl.api.servers())
+            offsite = ctl.backup.panel.offsite
+            return check_rows(ctl, ctl.api.servers()) + ([offsite.check_row()] if offsite and offsite.settings() else [])
         except Exception as exc:
             return [("FAIL", f"backup limits could not be read: {reason(exc)}")]
     try:

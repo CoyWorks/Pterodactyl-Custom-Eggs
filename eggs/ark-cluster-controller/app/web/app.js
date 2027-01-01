@@ -832,7 +832,57 @@ async function backupAction(run) {
   }
   setTimeout(loadBackups, 1000);
 }
+function askRestore(map, row, offsite) {
+  backupAction(async () => {
+    restorePlan = await post("/api/backups/prepare", { map, uuid: row.uuid, offsite });
+    $("restore-what").textContent =
+      title(map) + ": " + moment(row.created) + (offsite ? ", from the copy outside the node" : "");
+    $("restore-phrase").value = "";
+    $("restore-go").disabled = true;
+    $("restore").showModal();
+  });
+}
+function drawOffsite(offsite) {
+  $("offsite").hidden = !offsite;
+  if (!offsite) return;
+  $("offsite-message").textContent = offsite.error ? "No contact: " + offsite.error + "." : "";
+  const unfolded = [...$("offsite-rows").querySelectorAll("details[open]")].map((d) => d.dataset.map);
+  $("offsite-rows").replaceChildren(
+    ...offsite.maps.flatMap((m) => {
+      const head = line(
+        title(m.map),
+        [
+          offsite.copying === m.map
+            ? "Copying…"
+            : m.rows.length
+              ? m.rows.length + (m.rows.length === 1 ? " copy" : " copies") + ", newest of " + moment(m.rows[0].created)
+              : offsite.error
+                ? null
+                : "No copies yet. The newest backup that was read back is copied.",
+        ],
+        ...(m.rows.length ? [action("Restore newest…", () => askRestore(m.map, m.rows[0], true))] : []),
+      );
+      if (m.error) head.firstChild.append(node("small", "Last copy failed: " + m.error, "warning"));
+      if (m.rows.length < 2) return [head];
+      const more = node("details");
+      more.dataset.map = m.map;
+      more.open = unfolded.includes(m.map);
+      more.append(
+        node("summary", "Older copies (" + (m.rows.length - 1) + ")"),
+        ...m.rows.slice(1).map((row) =>
+          line(
+            moment(row.created),
+            megabytes(row.bytes),
+            action("Restore…", () => askRestore(m.map, row, true)),
+          ),
+        ),
+      );
+      return [head, more];
+    }),
+  );
+}
 function drawBackups(page) {
+  drawOffsite(page.offsite);
   $("backups-off").hidden = page.on;
   $("backups-all").hidden = $("backups-rules").hidden = !page.on;
   if (page.bridge) {
@@ -881,15 +931,7 @@ function drawBackups(page) {
           action(row.locked ? "Unlock" : "Lock", () =>
             backupAction(() => post("/api/backups/lock", { map: m.map, uuid: row.uuid })),
           ),
-          action("Restore…", () =>
-            backupAction(async () => {
-              restorePlan = await post("/api/backups/prepare", { map: m.map, uuid: row.uuid });
-              $("restore-what").textContent = title(m.map) + ": " + moment(row.created);
-              $("restore-phrase").value = "";
-              $("restore-go").disabled = true;
-              $("restore").showModal();
-            }),
-          ),
+          action("Restore…", () => askRestore(m.map, row, false)),
         );
       }
       return line(moment(row.created) + (row.kind === "safety" ? " · before a restore" : ""), details, ...buttons);
@@ -921,6 +963,7 @@ function drawBackups(page) {
   }
 }
 $("backups-refresh").onclick = loadBackups;
+$("offsite-now").onclick = () => backupAction(() => post("/api/backups/copy", {}));
 $("backups-enable").onclick = () => backupAction(() => post("/api/backups/enable", {}));
 $("backups-all").onclick = () => backupAction(() => post("/api/action", { action: "backup", target: "all" }));
 $("retain-off").onclick = () => backupAction(() => post("/api/backups/retain", { retain: null }));

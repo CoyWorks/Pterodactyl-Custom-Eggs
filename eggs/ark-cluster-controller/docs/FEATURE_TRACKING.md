@@ -62,7 +62,7 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | Issue | Feature | In 0.5.0 | Notes |
 | --- | --- | --- | --- |
 | [#58](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/58) | Map hibernation | Done after 0.9.0 | Stop after a time without players; wakes with Start. No check of transfers, because uploads stay in the shared folder |
-| [#69](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/69) | Offsite backups | Missing |  |
+| [#69](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/69) | Offsite backups | Done after 0.9.0 | Second copy in S3 storage, read back, own retention and restore. Not encrypted by the controller; the CrossARK folder is not included |
 | [#86](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/86) | v1.0 staging, recovery and upgrade certification | Missing |  |
 
 ## Parked

@@ -2,7 +2,9 @@
 """Pterodactyl cluster controller. Python 3.12+, standard library only."""
 import concurrent.futures
 import datetime
+import io
 import math
+import secrets
 import socket
 import struct
 import copy
@@ -30,6 +32,7 @@ from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_mod_list import ModList, list_settings
 from ark_mods import Mods, mod_check_enabled, startup_mods
+from ark_offsite import Offsite
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_player_list import PlayerList
 from ark_profiles import Profiles
@@ -196,6 +199,32 @@ class ApiClient:
         # truncate would delete every file of the server first; never use it.
         self.call(f"/servers/{server_id}/backups/{uuid}/restore", "backups/restore", {"truncate": False}, timeout=120)
 
+    def upload(self, server_id, name, stream, length, opener):
+        """Stream one new file to the root of a server; needs the permission file.create."""
+        url = self.request(server_id, "files/upload")["attributes"]["url"]  # contains its own key; never log it
+        if urllib.parse.urlsplit(url).scheme != "https":
+            raise RuntimeError("the upload address of the node does not use HTTPS")
+        mark = secrets.token_hex(16)
+        head = (f'--{mark}\r\nContent-Disposition: form-data; name="files"; filename="{name}"\r\nContent-Type: application/gzip\r\n\r\n').encode()
+        tail = f"\r\n--{mark}--\r\n".encode()
+        request = urllib.request.Request(url, data=Joined(head, stream, length, tail), method="POST", headers={
+            "Content-Type": f"multipart/form-data; boundary={mark}", "Content-Length": str(len(head) + length + len(tail)), "User-Agent": USER_AGENT})
+        try:
+            opener(request, timeout=300).close()
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise RuntimeError("the node refused the file; it can be larger than the upload limit of Wings" if exc.code in (400, 413)
+                               else f"the node refused the file (HTTP {exc.code})") from None
+        except OSError as exc:
+            raise RuntimeError(f"the file could not be sent to the node ({type(exc).__name__})") from None
+
+    def decompress(self, server_id, name):
+        self.request(server_id, "files/decompress", {"root": "/", "file": name}, timeout=900)
+
+    def delete_files(self, server_id, names):
+        """Only files in the root of the server; needs the permission file.delete."""
+        self.request(server_id, "files/delete", {"root": "/", "files": names})
+
     def server_status(self, server_id):
         """None when normal, or for example restoring_backup."""
         return self.call(f"/servers/{server_id}", "server", max_bytes=1024 * 1024)["attributes"].get("status")
@@ -211,6 +240,25 @@ class ApiClient:
 
     def command(self, server_id, command):
         self.request(server_id, "command", {"command": command})
+
+
+class Joined:
+    """A file between two pieces of text, read as one stream of a known length."""
+
+    def __init__(self, head, stream, length, tail):
+        self.parts, self.left = [io.BytesIO(head), stream, io.BytesIO(tail)], [len(head), length, len(tail)]
+
+    def read(self, amount=65536):
+        while self.parts:
+            if self.left[0]:
+                block = self.parts[0].read(min(amount, self.left[0]) if amount >= 0 else self.left[0])
+                if not block:
+                    raise RuntimeError("the download from the storage ended too early")
+                self.left[0] -= len(block)
+                return block
+            self.parts.pop(0)
+            self.left.pop(0)
+        return b""
 
 
 class RconClient:
@@ -1640,7 +1688,7 @@ def serve(journal):
         ctl.say("      broadcast all|alias|group MESSAGE | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
-        ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID")
+        ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID | backup offsite")
         ctl.say("      mods (mods per map and updates on Steam) | game (version of the ARK server per map)")
         ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
@@ -1683,6 +1731,8 @@ def serve(journal):
     game.start()
     sleep = Sleep(ctl, monitor, scheduler, store)
     sleep.start()
+    offsite = Offsite(ctl, locate(ROOT, "offsite.key"))
+    offsite.start()
     if web:
         web.access.write = atomic_write
         web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list, web.sleep = store, activity, mods, schedules, game, ModList(ctl, store, mods), sleep
@@ -1750,6 +1800,7 @@ def serve(journal):
                 updates.close()
                 game.close()
                 sleep.close()
+                offsite.close()
                 inventory.close()
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
@@ -1862,6 +1913,7 @@ def serve(journal):
     updates.close()
     game.close()
     sleep.close()
+    offsite.close()
     inventory.close()
     if web:
         web.close()

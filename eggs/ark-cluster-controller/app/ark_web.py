@@ -240,6 +240,8 @@ def event_text(payload):
         "player_list_failed": ("Player list not updated; see the console", "error"),
         "player_list_conflict": ("Player list was changed outside the controller; see Players", "warning"),
         "map_asleep": ("Nobody played, so this map went to sleep; start it to play", "info"),
+        "backup_copied": ("Backup copied outside the node", "success"),
+        "backup_copy_failed": ("Backup not copied outside the node", "error"),
         "map_crashed": ("Map went down without being stopped", "error"),
         "map_crash_restarted": ("Map crashed and was started again by the panel", "warning"),
         "map_stopped_outside": ("Map was stopped outside this controller", "info"),
@@ -738,7 +740,10 @@ class WebConsole:
         for entry in view["maps"]:
             entry["rows"] = [{**row, "created": self.iso(row["created"]), "check": row["check"] and {**row["check"], "at": self.iso(row["check"]["at"])}}
                              for row in entry["rows"]]
-        return {"on": True, "policy": settings["policy"], **view}
+        offsite = self.ctl.backup.offsite.view() if self.ctl.backup.offsite else None
+        for entry in offsite["maps"] if offsite else []:
+            entry["rows"] = [{**row, "created": self.iso(row["created"])} for row in entry["rows"]]
+        return {"on": True, "policy": settings["policy"], "offsite": offsite, **view}
 
     def backup_post(self, path, data):
         try:
@@ -765,12 +770,16 @@ class WebConsole:
             return {"locked": self.ctl.backup.lock(data["map"], data["uuid"])}
         if path == "/api/backups/check" and keys == {"map", "uuid"}:
             return self.ctl.backup.recheck(data["map"], data["uuid"])
-        if path == "/api/backups/prepare" and keys == {"map", "uuid"}:
+        offsite = self.ctl.backup.offsite
+        if path == "/api/backups/copy" and not data and offsite and offsite.settings():
+            offsite.command(["now"])
+            return {"accepted": True}
+        if path == "/api/backups/prepare" and keys == {"map", "uuid", "offsite"} and type(data["offsite"]) is bool and (offsite or not data["offsite"]):
             self.changeable(files=False)
-            row = self.ctl.backup.plan(data["map"], data["uuid"])
+            row = (offsite if data["offsite"] else self.ctl.backup).plan(data["map"], data["uuid"])
             token = secrets.token_urlsafe(24)
             with self.lock:
-                self.restore_plan = (token, data["map"], data["uuid"], self.clock() + 120)
+                self.restore_plan = (token, data["map"], data["uuid"], self.clock() + 120, offsite if data["offsite"] else self.ctl.backup)
             return {"token": token, "phrase": "RESTORE", "name": row["name"]}
         if path == "/api/backups/restore" and keys == {"token", "confirmation"}:
             return self.restore_world(data["token"], data["confirmation"])
@@ -791,7 +800,7 @@ class WebConsole:
         def work():
             ok = False
             try:
-                ok = self.ctl.backup.restore(plan[1], plan[2], "web")
+                ok = plan[4].restore(plan[1], plan[2], "web")
             except ValueError as exc:
                 self.note(f"Restore refused: {exc}", "warning", [plan[1]])
             except Exception:

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Let a map sleep when nobody plays on it, after a time you choose per map. Press Start to wake it. Off by default. See [Sleep when empty](docs/SLEEP.md).
+- Keep a copy of every good backup in S3 storage outside the node, read back after the upload, with its own rule for cleaning up, and restore a world from it, also when the node was lost. Off by default. See [Copies outside the node](docs/OFFSITE_BACKUPS.md).
 
 ## 0.9.0
 

@@ -44,7 +44,7 @@ The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature inde
 - [Mods](docs/MODS.md)
 - [Game updates](docs/GAME_UPDATES.md)
 - [Join page](docs/JOIN_PAGE.md)
-- [Backups](docs/PANEL_BACKUPS.md)
+- [Backups](docs/PANEL_BACKUPS.md) and [copies outside the node](docs/OFFSITE_BACKUPS.md)
 - [Configuration and security](docs/CONFIGURATION.md)
 - [Console commands](docs/COMMANDS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md) and [upgrading older versions](docs/UPGRADING.md)

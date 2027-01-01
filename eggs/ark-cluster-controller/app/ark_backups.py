@@ -75,6 +75,7 @@ class PanelBackups:
         self.open = opener or urllib.request.build_opener(NoRedirect()).open
         self.restoring = None  # map that is being restored
         self.asking = threading.Lock()
+        self.after_backup = self.offsite = None  # set by the copies outside the node
 
     # --- Reading ---
 
@@ -166,6 +167,8 @@ class PanelBackups:
             self.ctl.emit("backup_failed", maps=missed, mode="panel", reason="backup failed or unconfirmed")
         for alias in done:
             self.prune(alias)
+        if done and self.after_backup:
+            self.after_backup()
         return ok
 
     def prune(self, alias):
@@ -208,7 +211,7 @@ class PanelBackups:
         if kind != "sha1" or not re.fullmatch(r"[0-9a-f]{40}", expected):
             raise Broken("the panel has no checksum for it")
         reader = None
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        request = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with self.open(request, timeout=60) as response:
             reader = Hashed(response)
             worlds, profiles, tribes, files = {}, 0, 0, 0
@@ -263,33 +266,43 @@ class PanelBackups:
         return row
 
     def restore(self, alias, uuid, source):
+        """Put back one of the panel's own backups."""
+        def apply(row):
+            sid = self.ctl.sid(alias)
+            self.ctl.api.restore_backup(sid, uuid)
+            self.wait_restored(sid)
+        return self.carry_out(alias, source, lambda: self.plan(alias, uuid), lambda row: self.check(alias, row), apply)
+
+    def carry_out(self, alias, source, plan, check, apply, *, prepare=None, cleanup=None):
         """Runs under the controller lock, so nothing else can start this map. Never starts the map."""
         with self.ctl.lock:
             if not self.ctl.enabled or self.ctl.reserved():
                 raise ValueError("Controller is read-only or maintenance or an update is pending")
-            row = self.plan(alias, uuid)
+            row = plan()
             sid, folder = self.ctl.sid(alias), world_folder(self.ctl.servers[alias])
             self.restoring = alias
             self.ctl.active = {"action": "restore", "maps": [alias], "source": source, "started": self.ctl.wall()}
             self.ctl.emit("restore_started", map=alias, source=source)
-            step = "check"
+            step, prepared = "check", False
             try:
-                facts = self.check(alias, row)
+                facts = check(row)
                 step = "safety backup"
                 self.ctl.say(f"{alias}: making a safety backup of the current world first.")
                 safety = self.make(alias, SAFETY, self.clock() + backup_settings(self.ctl.config)["timeout_seconds"])
                 if safety["bytes"]:
                     self.ctl.say(f"{alias}: safety backup ready: {safety['name']}.")
+                if prepare:
+                    step, prepared = "upload", True
+                    prepare(row)
                 if self.ctl.state(alias) != "offline":
                     raise RuntimeError("the map is not offline any more")
                 step = "restore"
                 self.ctl.say(f"{alias}: restoring {row['name']}.")
-                self.ctl.api.restore_backup(sid, uuid)
-                self.wait_restored(sid)
+                apply(row)
                 step = "result"
                 self.compare(sid, folder, facts)
             except Exception as exc:
-                reason = str(exc) if type(exc) in (RuntimeError, ValueError) else type(exc).__name__
+                reason = str(exc) if isinstance(exc, RuntimeError) or type(exc) is ValueError else type(exc).__name__
                 changed = step in ("restore", "result")
                 self.ctl.say(f"{alias}: RESTORE FAILED ({step}): {reason}. " + (
                     "The world can be incomplete: do not start the map. Try again, or restore the safety backup." if changed else "Nothing was changed."))
@@ -297,6 +310,8 @@ class PanelBackups:
                 return False
             finally:
                 self.restoring = self.ctl.active = None
+                if prepared and cleanup:
+                    cleanup()
             self.ctl.say(f"{alias}: world restored from {row['name']}. The map stays offline; start it and check the world.")
             self.ctl.emit("restore_completed", map=alias, source=source)
             return True
@@ -356,7 +371,10 @@ class PanelBackups:
             raise ValueError(str(exc)[0].upper() + str(exc)[1:]) from None
 
     def command(self, parts, change):
-        """backup enable|disable|retain|restore; returns False for other options."""
+        """backup enable|disable|retain|restore|offsite; returns False for other options."""
+        if parts[:1] == ["offsite"] and self.offsite:
+            self.offsite.command(parts[1:])
+            return True
         if parts == ["enable"] or parts == ["disable"]:
             change(enable=parts == ["enable"])
         elif parts[:1] == ["retain"] and (parts[1:] == ["off"] or len(parts) == 4 and all(part.isdigit() for part in parts[1:])):
