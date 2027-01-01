@@ -124,8 +124,28 @@
           <div id="game-rows"></div>
         </section>
         <section class="activity">
-          <h2>Mods</h2>
+          <div class="sectionhead">
+            <h2>Mods</h2>
+            <div class="actions">
+              <button id="mods-edit">Change mods</button><button id="mods-stop" hidden>Cancel</button
+              ><button id="mods-preview" class="primary" hidden>Preview</button>
+            </div>
+          </div>
+          <p id="mods-error" class="warning" role="status"></p>
+          <div id="mods-maps"></div>
           <div id="mods-rows"></div>
+          <div id="mods-editor" hidden>
+            <p class="muted">When two mods change the same thing, the one that is higher in the list wins.</p>
+            <div id="mods-draft"></div>
+            <div class="message">
+              <input
+                id="mods-new"
+                autocomplete="off"
+                placeholder="Steam Workshop link or number"
+                aria-label="Steam Workshop link or number"
+              /><button id="mods-add">Add mod</button>
+            </div>
+          </div>
         </section>
         <label class="check"
           ><input id="game-watch" type="checkbox" /><span
@@ -294,6 +314,15 @@
       <div class="actions end">
         <button id="restore-cancel">Cancel</button
         ><button id="restore-go" class="danger" disabled>Restore world</button>
+      </div>
+    </dialog>
+    <dialog id="modplan" aria-labelledby="modplan-title">
+      <h2 id="modplan-title">Change mods</h2>
+      <div id="modplan-rows"></div>
+      <p id="modplan-warning" class="warning" hidden></p>
+      <p>Maps use the new list after their next start. They download the mods themselves, which can take a while.</p>
+      <div class="actions end">
+        <button id="modplan-cancel">Cancel</button><button id="modplan-save" class="primary">Save</button>
       </div>
     </dialog>
     <dialog id="plan" aria-labelledby="plan-title">

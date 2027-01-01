@@ -591,3 +591,18 @@ select:focus-visible {
 #schedules-panel .sectionhead .check {
   margin: 0;
 }
+.mapchoice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 6px;
+}
+.mapchoice .check {
+  margin: 4px 0;
+}
+#mods-editor .message {
+  margin-top: 16px;
+}
+#mods-maps:not(:empty) {
+  margin-bottom: 20px;
+}

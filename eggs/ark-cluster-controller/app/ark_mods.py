@@ -139,7 +139,7 @@ class Mods:
                          "absent": [alias for alias in used if files[alias] is not None and number not in files[alias]]})
         orders = {tuple(number for number in lists[alias]["mods"]) for alias in readable}
         same = len({frozenset(order) for order in orders}) <= 1
-        return {"rows": rows, "maps": list(lists), "unread": [alias for alias in lists if alias not in readable and not lists[alias]["source"]],
+        return {"rows": rows, "lists": lists, "maps": list(lists), "unread": [alias for alias in lists if alias not in readable and not lists[alias]["source"]],
                 "hidden": [alias for alias in lists if alias not in readable and lists[alias]["source"]], "error": self.problem or error,
                 "order_differs": same and len(orders) > 1}
 

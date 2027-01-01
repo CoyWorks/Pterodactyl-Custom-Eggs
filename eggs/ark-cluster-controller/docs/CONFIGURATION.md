@@ -56,7 +56,7 @@ Each server entry can set `game_settings` to `read` to compare its game settings
 
 Each server entry can set `crash_restart` to `on` to start the map again after a crash, with a limit; the default is `off`. It needs `health.enabled`. See [Crashes](HEALTH.md#crashes).
 
-`players.track` and `players.join_hint` remember visits and send a hint; see [Players](PLAYERS.md#survivors-and-visits). `mod_check` tells about updated mods; see [Mods](MODS.md). `game_check` does the same for the ARK server; see [Game updates](GAME_UPDATES.md). All of them are `false` by default and can be changed in the dashboard.
+`players.track` and `players.join_hint` remember visits and send a hint; see [Players](PLAYERS.md#survivors-and-visits). `mod_check` tells about updated mods; see [Mods](MODS.md). `mod_list` is the list of the Mods page. `game_check` does the same for the ARK server; see [Game updates](GAME_UPDATES.md). All of them are `false` by default and can be changed in the dashboard.
 
 Each server entry can optionally include `save_verification` (disabled by default). See [Save verification](SAVE_VERIFICATION.md) for backend permissions, timeouts and example paths. Configure via JSON and `config reload`.
 

@@ -44,9 +44,9 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | Issue | Feature | In 0.5.0 | Notes |
 | --- | --- | --- | --- |
 | [#70](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/70) | Central mod inventory | Done after 0.7.0 | List per map with differences; no installation |
-| [#71](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/71) | Safe mod deployment | Missing |  |
+| [#71](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/71) | Safe mod deployment | Done after 0.8.0 | Through the Startup variable; the map downloads the mods itself. Backup before a removal, undo per map |
 | [#72](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/72) | Mod version monitoring | Done after 0.7.0 | Update dates from Steam and an optional notice |
-| [#73](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/73) | Cluster-wide mod policies | Missing |  |
+| [#73](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/73) | Cluster-wide mod policies | Done after 0.8.0 | One ordered list with maps per mod; shows maps that differ. No prohibited mods |
 | [#74](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/74) | Game server update management | Done after 0.8.0 | Version per map and a restart only when needed; never reinstalls |
 | [#3](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/3) | Player-aware maintenance and safe shutdown policies | Partial | Player checks, deferral and warnings exist |
 | [#29](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/29) | Delayed forced stop/restart with in-game warnings | Partial | Countdown with warnings and cancellation, also in the dashboard |

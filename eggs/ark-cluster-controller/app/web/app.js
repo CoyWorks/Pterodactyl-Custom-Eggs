@@ -924,6 +924,156 @@ $("survivors-read").onclick = async () => {
   }
   $("survivors-read").disabled = false;
 };
+let modView = null,
+  draft = null,
+  modPlan = null;
+const modName = (id) => ((modView && modView.rows.find((m) => m.id === id)) || {}).title || modNames[id] || "Mod " + id;
+const modNames = {};
+function editMods(on) {
+  draft = on
+    ? modView.list.entries.map((e) => ({
+        id: e.id,
+        maps: e.maps === "all" ? modView.list.maps.map((m) => m.map) : [...e.maps],
+      }))
+    : null;
+  $("mods-editor").hidden = $("mods-stop").hidden = $("mods-preview").hidden = !on;
+  $("mods-rows").hidden = $("mods-maps").hidden = $("mods-edit").hidden = on;
+  $("mods-error").textContent = "";
+  if (on) drawDraft();
+}
+function drawDraft() {
+  const all = modView.list.maps.map((m) => m.map);
+  $("mods-draft").replaceChildren(
+    ...draft.map((entry, index) => {
+      const move = (step) => {
+          draft.splice(index + step, 0, ...draft.splice(index, 1));
+          drawDraft();
+        },
+        up = action("↑", () => move(-1)),
+        down = action("↓", () => move(1)),
+        row = line(
+          modName(entry.id),
+          entry.id,
+          up,
+          down,
+          action("Remove", () => {
+            draft.splice(index, 1);
+            drawDraft();
+          }),
+        ),
+        choices = node("div", undefined, "mapchoice");
+      up.setAttribute("aria-label", "Move " + modName(entry.id) + " up");
+      down.setAttribute("aria-label", "Move " + modName(entry.id) + " down");
+      up.disabled = index === 0;
+      down.disabled = index === draft.length - 1;
+      for (const map of all) {
+        const label = node("label", undefined, "check"),
+          box = node("input");
+        box.type = "checkbox";
+        box.checked = entry.maps.includes(map);
+        box.onchange = () => {
+          entry.maps = all.filter((m) => (m === map ? box.checked : entry.maps.includes(m)));
+        };
+        label.append(box, node("span", title(map)));
+        choices.append(label);
+      }
+      row.firstChild.append(choices);
+      return row;
+    }),
+  );
+  if (!draft.length) $("mods-draft").append(node("p", "No mods.", "muted"));
+}
+async function previewMods(route, payload) {
+  $("mods-error").textContent = "";
+  $("mods-preview").disabled = true;
+  try {
+    modPlan = await post(route, payload);
+    Object.assign(modNames, modPlan.names);
+    const changes = modPlan.maps.filter((m) => m.error || m.before.join() !== m.after.join()),
+      removed = changes.some((m) => !m.error && m.removed.length);
+    $("modplan-rows").replaceChildren(
+      ...changes.map((m) =>
+        line(title(m.map), [
+          m.error ? "Not possible: " + m.error : null,
+          m.added.length ? "Add: " + m.added.map(modName).join(", ") : null,
+          m.removed.length ? "Remove: " + m.removed.map(modName).join(", ") : null,
+          m.order ? "Change the order" : null,
+        ]),
+      ),
+    );
+    if (!changes.length) $("modplan-rows").append(node("p", "The maps already have this list.", "muted"));
+    $("modplan-warning").hidden = !removed;
+    $("modplan-warning").textContent =
+      "Buildings, items and dinos of a removed mod disappear from the world, also when you add the mod again later. " +
+      (modPlan.backup ? "A backup of those maps is made first." : "Backups are off, so make one yourself first.");
+    $("modplan-save").textContent = removed && modPlan.backup ? "Back up and save" : "Save";
+    $("modplan-save").disabled = changes.length > 0 && changes.every((m) => m.error);
+    $("modplan").showModal();
+  } catch (e) {
+    $("mods-error").textContent = e.message;
+  }
+  $("mods-preview").disabled = false;
+}
+$("mods-edit").onclick = () => editMods(true);
+$("mods-stop").onclick = () => editMods(false);
+$("mods-add").onclick = async () => {
+  $("mods-error").textContent = "";
+  $("mods-add").disabled = true;
+  try {
+    const found = await post("/api/mods/find", { text: $("mods-new").value });
+    if (draft.some((e) => e.id === found.id)) throw Error("This mod is already in the list");
+    modNames[found.id] = found.title;
+    draft.push({ id: found.id, maps: modView.list.maps.map((m) => m.map) });
+    $("mods-new").value = "";
+    drawDraft();
+  } catch (e) {
+    $("mods-error").textContent = e.message;
+  }
+  $("mods-add").disabled = false;
+};
+$("mods-preview").onclick = () => {
+  const all = modView.list.maps.length;
+  previewMods("/api/mods/preview", {
+    list: draft.filter((e) => e.maps.length).map((e) => ({ id: e.id, maps: e.maps.length === all ? "all" : e.maps })),
+  });
+};
+$("modplan-cancel").onclick = () => $("modplan").close();
+$("modplan-save").onclick = async () => {
+  $("modplan-save").disabled = true;
+  try {
+    await post("/api/mods/save", { token: modPlan.token });
+    state.busy = true;
+    $("modplan").close();
+    editMods(false);
+    waitMods();
+  } catch (e) {
+    $("modplan").close();
+    $("mods-error").textContent = e.message;
+  }
+};
+function waitMods() {
+  $("mods-edit").disabled = true;
+  $("mods-messages").replaceChildren(node("p", "Saving the mod list…", "muted"));
+  setTimeout(() => (state && state.busy ? waitMods() : loadMods()), 3000);
+}
+function drawModMaps(list) {
+  $("mods-edit").hidden = !list;
+  $("mods-edit").disabled = false;
+  $("mods-maps").replaceChildren();
+  if (!list) return;
+  for (const m of list.maps) {
+    const text = [
+      m.differs ? "Does not have your saved list" : null,
+      m.restart ? "Changed " + moment(m.changed) + "; restart to use the new list" : null,
+    ].filter(Boolean);
+    if (!text.length && !(m.undo && m.changed)) continue;
+    const buttons = [];
+    if (m.differs)
+      buttons.push(action("Use saved list…", () => previewMods("/api/mods/preview", { list: list.entries })));
+    if (m.undo) buttons.push(action("Undo last change…", () => previewMods("/api/mods/undo", { map: m.map })));
+    $("mods-maps").append(line(title(m.map), text.length ? text : "Last changed " + moment(m.changed), ...buttons));
+  }
+}
 function drawGame(game) {
   $("game-box").hidden = !game;
   if (!game) return;
@@ -967,7 +1117,9 @@ async function loadMods(refresh) {
     });
     if (!r.ok) throw Error();
     const view = await r.json();
+    modView = view;
     box.replaceChildren();
+    if (!draft) drawModMaps(view.list);
     if (view.error) box.append(node("p", view.error, "warning"));
     if (view.order_differs)
       box.append(
@@ -1676,7 +1828,10 @@ function show(page) {
   if (page === "status-panel") loadStatus();
   if (page === "settings-panel") loadSettings();
   if (page === "backups-panel") loadBackups();
-  if (page === "mods-panel") loadMods();
+  if (page === "mods-panel") {
+    if (draft) editMods(false);
+    loadMods();
+  }
   if (page === "schedules-panel") loadSchedules();
   if (page === "players-panel") {
     $("online-rows").replaceChildren();

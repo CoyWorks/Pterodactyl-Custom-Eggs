@@ -6,6 +6,7 @@
 - Modes that hold back scheduled actions for a while: keep on, away and paused.
 - See which maps run an old version of the ARK server, with an optional notice. A schedule with **Restart to update** restarts only maps that have a game or mod update waiting. See [Game updates](docs/GAME_UPDATES.md).
 - The Mods page looks at the installed mod files, so it also shows mods that are not installed yet.
+- One list of mods for all maps: add, remove, order and choose maps per mod, with a preview, a backup before a mod is removed, and undo. See [Mods](docs/MODS.md#change-mods).
 
 ## 0.8.0
 

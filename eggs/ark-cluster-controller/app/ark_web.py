@@ -230,6 +230,8 @@ def event_text(payload):
         "map_discovered": ("New ARK server found in the panel; see Status", "info"),
         "game_update_available": ("A new version of the ARK server is available; restart these maps to use it", "info"),
         "game_updated": ("The ARK server of this map was updated", "success"),
+        "mods_changed": ("Mod list of this map changed; used after the next start", "success"),
+        "mods_change_failed": ("Mod list of this map not changed; see the console", "error"),
         "mod_updated": ("A mod was updated on Steam; restart these maps to use it", "info"),
         "join_hint_sent": ("Player told about a survivor on another map", "info"),
         "player_list_written": ("Player list updated", "success"),
@@ -290,7 +292,7 @@ class WebConsole:
         self.csrf = secrets.token_urlsafe(32)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.game = self.schedules = self.store = self.restore_plan = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.mod_list = self.game = self.schedules = self.store = self.restore_plan = self.mod_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -567,9 +569,64 @@ class WebConsole:
                         "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in game["rows"]]}
             else:
                 view = self.mods.view(refresh=refresh)
+            plan = self.mod_list.view(view["lists"]) if self.mod_list else None
+            if plan:
+                plan["maps"] = [{**row, "changed": row["changed"] and self.iso(row["changed"])} for row in plan["maps"]]
         except Exception as exc:
             return {"rows": [], "maps": [], "unread": [], "watch": False, "error": f"The mods could not be read ({type(exc).__name__}); try again"}
-        return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config), "game": game}
+        view.pop("lists")
+        return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config), "game": game, "list": plan}
+
+    def mod_post(self, path, data):
+        """Answer for /api/mods/..., or None for an unknown request."""
+        keys = set(data)
+        if path == "/api/mods/watch" and keys == {"what", "on"} and data["what"] in ("mod_check", "game_check") and type(data["on"]) is bool and self.store:
+            self.changeable(files=False)
+            self.store_change(lambda config: config.update({data["what"]: data["on"]}))
+            return {"accepted": True}
+        if not self.mod_list:
+            return None
+        if path == "/api/mods/find" and keys == {"text"}:
+            return self.mod_list.find(data["text"])
+        if path == "/api/mods/preview" and keys == {"list"} or path == "/api/mods/undo" and keys == {"map"} and isinstance(data["map"], str):
+            self.changeable(files=False)
+            entries = data["list"] if "list" in data else self.mod_list.undo(data["map"])
+            plan = self.mod_list.preview(entries)
+            if "map" in data:
+                plan["maps"] = [row for row in plan["maps"] if row["map"] == data["map"]]
+            token = secrets.token_urlsafe(24)
+            with self.lock:
+                self.mod_plan = (token, entries, plan["maps"], self.clock() + 300)
+            return {**plan, "token": token}
+        if path == "/api/mods/save" and keys == {"token"}:
+            return self.save_mods(data["token"])
+        return None
+
+    def save_mods(self, token):
+        self.changeable(files=False)
+        with self.lock:
+            if self.closing or self.job and self.job["state"] == "running":
+                raise ValueError("Controller busy; try again")
+            plan, self.mod_plan = self.mod_plan, None
+            if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[3]:
+                raise ValueError("The preview expired; look at the change again")
+            self.job = {"id": secrets.token_hex(8), "action": "mods", "target": "all", "state": "running"}
+            ident = self.job["id"]
+
+        def work():
+            ok = False
+            try:
+                ok = self.mod_list.apply(plan[1], plan[2])
+            except (ValueError, RuntimeError) as exc:
+                self.note(f"Mods not changed: {exc}", "error")
+            except Exception:
+                self.note("Mods not changed; see the console", "error")
+            finally:
+                with self.lock:
+                    if self.job and self.job["id"] == ident:
+                        self.job["state"] = "completed" if ok else "failed"
+        threading.Thread(target=work, name="ark-mod-list", daemon=True).start()
+        return {"accepted": True}
 
     def schedule_page(self):
         if not self.schedules:
@@ -951,10 +1008,8 @@ class WebConsole:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
                     elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
                         self.send(200, console.plan_undo(data["ids"]))
-                    elif self.path == "/api/mods/watch" and set(data) == {"what", "on"} and data["what"] in ("mod_check", "game_check") and type(data["on"]) is bool and console.store:
-                        console.changeable(files=False)
-                        console.store_change(lambda config: config.update({data["what"]: data["on"]}))
-                        self.send(200, {"accepted": True})
+                    elif self.path.startswith("/api/mods/") and (answer := console.mod_post(self.path, data)) is not None:
+                        self.send(200, answer)
                     elif self.path.startswith("/api/schedules/") and (answer := console.schedule_post(self.path, data)) is not None:
                         self.send(200, answer)
                     elif self.path.startswith("/api/backups/") and (answer := console.backup_post(self.path, data)) is not None:

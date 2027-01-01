@@ -36,4 +36,4 @@ Since 0.8.0: `backup_check_failed`, `restore_started`, `restore_completed` and `
 
 Also since 0.8.0: `map_started_outside`, `mod_updated`, and `join_hint_sent` without the name of the player.
 
-Since 0.9.0: `game_update_available`, `game_updated` and `mode_changed`.
+Since 0.9.0: `game_update_available`, `game_updated`, `mode_changed`, `mods_changed` and `mods_change_failed`.

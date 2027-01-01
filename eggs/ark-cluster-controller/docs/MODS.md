@@ -14,7 +14,27 @@ Many eggs put the mods in a variable under **Startup**, for example `?GameModIds
 
 Names and dates come from the public Steam Web API. The controller sends only the numbers of the mods there.
 
-**Nothing is installed or changed.** Whether a restart also downloads the update depends on how your server installs mods, for example with `-automanagedmods`.
+Whether a restart also downloads an update depends on how your server installs mods, for example with `-automanagedmods`.
+
+## Change mods
+
+**Change mods** shows one list for all maps. Add a mod with its Workshop link or number, choose the maps per mod, and put them in order. When two mods change the same thing, ARK uses the one that is higher in the list.
+
+**Preview** shows per map what is added, removed or moved. Nothing has changed until you save. After saving, each map uses the new list at its next start and downloads the mods itself. The page shows which maps still need a restart. Restart them from the dashboard, or at night with [Restart to update](GAME_UPDATES.md#update-at-night) for updates only.
+
+**Removing a mod removes its buildings, items and dinos from the world**, also when you add the mod again later. With [panel backups](PANEL_BACKUPS.md) on, the controller makes a backup of the map first, and removes nothing when that fails. To get them back, undo the change *and* restore that backup.
+
+- **Undo last change** puts back the previous list of one map, after a preview.
+- **Does not have your saved list** means that somebody changed the mods in the panel. Use the saved list again, or change your list.
+- One map can fail while the others succeed. You see it in the activity, with the reason in the console. Preview and save again when it is solved.
+
+### What it needs
+
+- The mods of a map must be in a variable under **Startup**, as `?GameModIds=${NAME}` or `?GameModIds={{NAME}}` in the start command, and the variable must be editable for users. For mods in `GameUserSettings.ini`, change `ActiveMods` there by hand.
+- `-automanagedmods` in the start command, or another way in which your server downloads mods.
+- **Startup > Read** and **Startup > Update** for the API account. With these, somebody who gets hold of the API key can read and change all variables of the map, including passwords.
+
+The list is stored as `mod_list` in `config/controller.json`. Changes are visible in the activity log of the panel.
 
 ## Notice of updates
 

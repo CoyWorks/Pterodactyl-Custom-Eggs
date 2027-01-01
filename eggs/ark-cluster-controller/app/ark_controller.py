@@ -27,6 +27,7 @@ from ark_integrations import BackupClient, DiscordNotifier, event_severity, back
 from ark_game import GameUpdates, game_check_enabled
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
+from ark_mod_list import ModList, list_settings
 from ark_mods import Mods, mod_check_enabled, startup_mods
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_player_list import PlayerList
@@ -131,6 +132,20 @@ class ApiClient:
             if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
                 break
         return result
+
+    def startup(self, server_id):
+        """(start command, {variable: (value, editable)}); needs the permission startup.read."""
+        data = self.request(server_id, "startup", max_bytes=2 * 1024 * 1024)
+        variables = {}
+        for item in data["data"]:
+            item = item["attributes"]
+            value = item.get("default_value") if item.get("server_value") is None else item["server_value"]
+            variables[str(item["env_variable"])] = (str(value or ""), bool(item.get("is_editable")))
+        return str(data["meta"]["raw_startup_command"]), variables
+
+    def set_variable(self, server_id, name, value):
+        """Change one variable under Startup; needs the permission startup.update."""
+        self.call(f"/servers/{server_id}/startup/variable", "startup/variable", {"key": name, "value": value}, method="PUT", max_bytes=2 * 1024 * 1024)
 
     def list_files(self, server_id, directory, *, timeout=15):
         query = urllib.parse.urlencode({"directory": "/" + directory.lstrip("/")})
@@ -425,6 +440,7 @@ def validate_config(data):
     update_check_enabled(data)
     mod_check_enabled(data)
     game_check_enabled(data)
+    list_settings(data)
     discovery_enabled(data)
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
@@ -1366,6 +1382,11 @@ class ConfigStore:
                     if any(name in members for members in groups.values()):
                         raise ValueError("Remove this map from its groups first")
                     del maps[name]
+                    for entry in config.get("mod_list") or []:
+                        if entry["maps"] != "all" and name in entry["maps"]:
+                            entry["maps"].remove(name)
+                    if config.get("mod_list"):
+                        config["mod_list"] = [entry for entry in config["mod_list"] if entry["maps"]]
                 else:
                     raise ValueError("Invalid map operation or alias")
             elif kind == "group":
@@ -1653,7 +1674,7 @@ def serve(journal):
     scheduler.outdated = game.due
     game.start()
     if web:
-        web.store, web.activity, web.mods, web.schedules, web.game = store, activity, mods, schedules, game
+        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list = store, activity, mods, schedules, game, ModList(ctl, store, mods)
     join = optional_join(ctl, monitor)
     for line in sys.stdin:
         try:
