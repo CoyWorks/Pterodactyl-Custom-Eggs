@@ -568,15 +568,18 @@ select:focus-visible {
     padding: 8px 12px;
   }
 }
-#plan label {
+#plan label,
+#user label {
   display: block;
   margin-top: 12px;
 }
-#plan select {
+#plan select,
+#user select {
   margin-top: 6px;
   width: 100%;
 }
-#plan fieldset {
+#plan fieldset,
+#user fieldset {
   border: 0;
   display: flex;
   flex-wrap: wrap;
@@ -584,7 +587,8 @@ select:focus-visible {
   margin: 16px 0 0;
   padding: 0;
 }
-#plan fieldset .check {
+#plan fieldset .check,
+#user fieldset .check {
   display: flex;
   margin: 4px 0;
 }

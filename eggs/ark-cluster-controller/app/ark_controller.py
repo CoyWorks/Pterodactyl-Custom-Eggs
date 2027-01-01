@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, count_players, player_settings, schedule_settings, parse_delay
+from ark_access import actor
 from ark_activity import Activity
 from ark_backups import BackupMethod, PanelBackups, switch
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
@@ -578,7 +579,7 @@ class Controller:
 
     def emit(self, kind, **data):
         operation = data.pop("operation", self.operation[0] if self.operation else None)
-        payload = {"kind": kind, "at": datetime.datetime.fromtimestamp(self.wall(), datetime.timezone.utc).isoformat(), **data}
+        payload = {"kind": kind, "at": datetime.datetime.fromtimestamp(self.wall(), datetime.timezone.utc).isoformat(), **({"user": actor()} if actor() else {}), **data}
         self.say(("HEALTH_EVENT " if kind.startswith("health_") else "CONTROLLER_EVENT ") + json.dumps(payload, sort_keys=True))
         # Health, schedules and updates run beside an operation; do not link them to it.
         beside = kind.startswith(("health_", "schedule_", "update_", "web_"))
@@ -1674,6 +1675,7 @@ def serve(journal):
     scheduler.outdated = game.due
     game.start()
     if web:
+        web.access.write = atomic_write
         web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list = store, activity, mods, schedules, game, ModList(ctl, store, mods)
     join = optional_join(ctl, monitor)
     for line in sys.stdin:

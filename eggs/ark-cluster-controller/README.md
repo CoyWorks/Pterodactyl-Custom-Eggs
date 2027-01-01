@@ -38,6 +38,7 @@ The [roadmap](docs/ROADMAP.md) leads to 1.0 in small releases. The [feature inde
 - [Discovery and cluster check](docs/DISCOVERY.md)
 - [Game settings](docs/GAME_SETTINGS.md)
 - [Players](docs/PLAYERS.md)
+- [Dashboard users](docs/USERS.md)
 - [Schedules](docs/SCHEDULES.md)
 - [Mods](docs/MODS.md)
 - [Game updates](docs/GAME_UPDATES.md)

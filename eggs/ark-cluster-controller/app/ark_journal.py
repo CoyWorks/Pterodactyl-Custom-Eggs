@@ -17,7 +17,7 @@ KEEP_OPERATIONS = 5000
 KEEP_EVENTS = 20000
 PRUNE_EVERY = 200
 # Only these fields are stored. Values are fixed texts and names made by the controller itself.
-EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server", "setting")
+EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server", "setting", "user")
 # "resume": stopped only because the controller itself was stopped.
 DESIRED = ("online", "offline", "resume")
 

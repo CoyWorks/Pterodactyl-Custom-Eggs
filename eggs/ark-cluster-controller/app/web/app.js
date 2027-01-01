@@ -28,7 +28,13 @@ const sources = {
 };
 function eventText(e) {
   const targets = e.targets.length ? e.targets.map(title).join(", ") + " · " : "";
-  return node("span", targets + e.message + (sources[e.source] ? " · by " + sources[e.source] : ""), e.level);
+  return node(
+    "span",
+    targets +
+      e.message +
+      (e.user && e.user !== "admin" ? " · by " + e.user : sources[e.source] ? " · by " + sources[e.source] : ""),
+    e.level,
+  );
 }
 function date(value) {
   return value ? new Date(value).toLocaleString() : "Not verified yet";
@@ -119,7 +125,18 @@ function render() {
     document.querySelectorAll("[data-action]").forEach((b) => (b.disabled = true));
     return;
   }
-  const next = JSON.stringify(state.maps);
+  const me = state.me,
+    operate = me.role !== "viewer";
+  $("pages")
+    .querySelectorAll("button")
+    .forEach((b) => (b.hidden = me.role !== "admin" && b.dataset.page !== "history"));
+  $("message-box").hidden = !operate;
+  $("all-maps").hidden = !operate || !me.everywhere;
+  $("countdown-cancel").hidden = !operate;
+  if (me.role !== "admin") $("version").textContent += " · Signed in as " + me.name;
+  for (const option of $("when").options)
+    option.hidden = option.disabled = me.role !== "admin" && option.value !== "now";
+  const next = JSON.stringify([state.maps, operate]);
   if (next !== signature) {
     signature = next;
     $("maps").replaceChildren();
@@ -177,14 +194,14 @@ function render() {
         button("restart", m.alias, "Restart"),
         button("stop", m.alias, "Stop", "danger"),
       );
-      card.append(a);
+      if (operate) card.append(a);
       $("maps").append(card);
     }
     const list = $("message-target"),
       chosen = list.value;
     list.replaceChildren();
     for (const [value, label] of [
-      ["all", "All maps"],
+      ...(me.everywhere ? [["all", "All maps"]] : []),
       ...state.maps.filter((m) => m.enabled).map((m) => [m.alias, title(m.alias)]),
     ]) {
       const o = node("option", label);
@@ -415,6 +432,124 @@ async function loadStatus() {
     statusTimer = setTimeout(loadStatus, 10000);
   }
 }
+const roles = { viewer: "May look", operator: "May operate maps", admin: "May do everything" };
+let users = null,
+  editedUser = null;
+async function loadUsers() {
+  try {
+    const r = await fetch("/api/users", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw Error();
+    users = await r.json();
+  } catch {
+    $("users-message").textContent = "Could not read the users.";
+    return;
+  }
+  $("users-message").textContent = users.error || "";
+  $("user-new").disabled = !!users.error;
+  $("users-rows").replaceChildren(
+    line("admin", "May do everything. The password is in secrets/webui.key."),
+    ...users.users.map((u) =>
+      line(
+        u.name,
+        roles[u.role] + (u.role === "admin" || u.maps === "all" ? "" : " · " + u.maps.map(title).join(", ")),
+        action("Edit", () => openUser(u)),
+        action("New password", () => {
+          if (confirm("Make a new password for " + u.name + "? The old one stops working."))
+            changeUser("reset", { name: u.name });
+        }),
+        action("Remove", () => {
+          if (confirm("Remove " + u.name + "? This person can no longer sign in."))
+            changeUser("remove", { name: u.name });
+        }),
+      ),
+    ),
+  );
+}
+async function changeUser(what, data) {
+  try {
+    const answer = await post("/api/users/" + what, data);
+    if (answer.password) showSecret(data.name, answer.password);
+  } catch (e) {
+    $("users-message").textContent = e.message;
+    return;
+  }
+  loadUsers();
+}
+function showSecret(name, password) {
+  $("secret-name").textContent = name;
+  $("secret-value").value = password;
+  $("secret-copy").textContent = "Copy";
+  $("secret").showModal();
+  $("secret-value").select();
+}
+$("secret-copy").onclick = async () => {
+  $("secret-value").select();
+  try {
+    await navigator.clipboard.writeText($("secret-value").value);
+    $("secret-copy").textContent = "Copied";
+  } catch {
+    $("secret-copy").textContent = "Press Ctrl+C";
+  }
+};
+$("secret-close").onclick = () => $("secret").close();
+$("secret").addEventListener("close", () => ($("secret-value").value = ""));
+function userRights() {
+  const role = $("user-role").value;
+  $("user-maps").hidden = role === "admin";
+  $("user-note").textContent =
+    role === "operator"
+      ? "Stop and restart only when nobody is online. Force, countdowns, settings, mods, restoring and schedules stay with administrators."
+      : role === "admin"
+        ? "Also settings, mods, restoring worlds, schedules and users."
+        : "";
+}
+function openUser(u) {
+  editedUser = u ? u.name : null;
+  $("user-title").textContent = u ? "Edit user" : "Add user";
+  $("user-name").value = u ? u.name : "";
+  $("user-name").readOnly = !!u;
+  $("user-role").value = u ? u.role : "operator";
+  $("user-maps").replaceChildren(
+    $("user-maps").firstElementChild,
+    ...users.maps.map((map) => {
+      const label = node("label", undefined, "check"),
+        box = node("input");
+      box.type = "checkbox";
+      box.value = map;
+      box.checked = !u || u.maps === "all" || u.maps.includes(map);
+      label.append(box, node("span", title(map)));
+      return label;
+    }),
+  );
+  $("user-error").textContent = "";
+  userRights();
+  $("user").showModal();
+}
+$("user-role").onchange = userRights;
+$("user-new").onclick = () => users && openUser(null);
+$("user-cancel").onclick = () => $("user").close();
+$("user-save").onclick = async () => {
+  const chosen = [...$("user-maps").querySelectorAll("input:checked")].map((box) => box.value),
+    data = {
+      name: $("user-name").value.trim().toLowerCase(),
+      role: $("user-role").value,
+      maps: chosen.length === users.maps.length ? "all" : chosen,
+    };
+  $("user-save").disabled = true;
+  try {
+    const answer = await post("/api/users/" + (editedUser ? "change" : "add"), data);
+    $("user").close();
+    if (answer.password) showSecret(data.name, answer.password);
+    loadUsers();
+  } catch (e) {
+    $("user-error").textContent = e.message;
+  }
+  $("user-save").disabled = false;
+};
 let historyBefore = null,
   historyRequest = 0;
 async function loadHistory(older) {
@@ -1825,7 +1960,10 @@ function show(page) {
     $(name).hidden = name !== page;
   $("pages").hidden = page !== "dashboard";
   clearTimeout(statusTimer);
-  if (page === "status-panel") loadStatus();
+  if (page === "status-panel") {
+    loadStatus();
+    loadUsers();
+  }
   if (page === "settings-panel") loadSettings();
   if (page === "backups-panel") loadBackups();
   if (page === "mods-panel") {

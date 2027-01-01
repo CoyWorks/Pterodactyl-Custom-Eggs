@@ -36,7 +36,7 @@
       <section id="dashboard">
         <div class="sectionhead">
           <h2>Cluster</h2>
-          <div class="actions">
+          <div id="all-maps" class="actions">
             <button data-action="start" data-target="all">Start all</button
             ><button data-action="save" data-target="all" class="primary">Save running</button
             ><button data-action="restart" data-target="all">Restart running</button
@@ -44,7 +44,7 @@
           </div>
         </div>
         <div id="maps" class="maps"></div>
-        <section class="activity">
+        <section id="message-box" class="activity">
           <div class="sectionhead">
             <h2>Message to players</h2>
             <span class="muted">Shown in the game on running maps</span>
@@ -296,7 +296,15 @@
           <button class="back">Back to dashboard</button>
         </div>
         <div id="status-groups" class="groups"><p class="muted">Loading…</p></div>
-        <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Dashboard users</h2>
+            <button id="user-new" class="primary">Add user</button>
+          </div>
+          <p id="users-message" class="warning" role="status"></p>
+          <div id="users-rows"></div>
+        </section>
+        <p class="muted">Other settings are changed in config/controller.json.</p>
       </section>
     </main>
     <dialog id="restore" aria-labelledby="restore-title">
@@ -314,6 +322,31 @@
       <div class="actions end">
         <button id="restore-cancel">Cancel</button
         ><button id="restore-go" class="danger" disabled>Restore world</button>
+      </div>
+    </dialog>
+    <dialog id="user" aria-labelledby="user-title">
+      <h2 id="user-title">Add user</h2>
+      <label for="user-name">Name</label>
+      <input id="user-name" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      <label for="user-role">May</label>
+      <select id="user-role">
+        <option value="viewer">Look: maps, players, activity and history</option>
+        <option value="operator">Operate: start, stop, restart, save, message players</option>
+        <option value="admin">Do everything</option>
+      </select>
+      <fieldset id="user-maps"><legend>Maps</legend></fieldset>
+      <p id="user-note" class="muted"></p>
+      <p id="user-error" class="warning" role="status"></p>
+      <div class="actions end">
+        <button id="user-cancel">Cancel</button><button id="user-save" class="primary">Save</button>
+      </div>
+    </dialog>
+    <dialog id="secret" aria-labelledby="secret-title">
+      <h2 id="secret-title">Password</h2>
+      <p>Give this to <strong id="secret-name"></strong>. It is shown only once.</p>
+      <input id="secret-value" readonly aria-label="Password" />
+      <div class="actions end">
+        <button id="secret-copy">Copy</button><button id="secret-close" class="primary">Done</button>
       </div>
     </dialog>
     <dialog id="modplan" aria-labelledby="modplan-title">

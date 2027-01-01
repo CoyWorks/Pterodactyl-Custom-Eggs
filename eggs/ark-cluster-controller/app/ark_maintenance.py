@@ -12,6 +12,8 @@ import unicodedata
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ark_access import acting, actor
+
 ACTIONS = ("start", "stop", "restart", "save", "backup", "update")
 DISRUPTIVE = ("stop", "restart")
 POWER_ACTIONS = ("start", *DISRUPTIVE)
@@ -269,7 +271,7 @@ class DelayedMaintenance:
             if not self.ctl.players.warn(names, seconds, require_running=True, action=action, maintenance_id=maintenance_id):
                 self.ctl.emit("maintenance_failed", action=action, maps=names, maintenance_id=maintenance_id, reason="initial broadcast failed")
                 return False
-            self.job = {"action": action, "names": names, "source": source, "maintenance_id": maintenance_id,
+            self.job = {"action": action, "names": names, "source": source, "user": actor(), "maintenance_id": maintenance_id,
                         "config": copy.deepcopy(self.ctl.config),
                         "intents": self.ctl.map_intent_versions(names),
                         "deadline": self.ctl.clock() + seconds,
@@ -335,7 +337,8 @@ class DelayedMaintenance:
             # Drop the reservation only while holding the operation lock, before
             # the existing fail-closed save/backup/shutdown implementation.
             self.ctl.manual_maintenance_pending = False
-            ok = self.ctl.run(job["action"], names, force_players=True, source=job["source"])
+            with acting(job["user"]):
+                ok = self.ctl.run(job["action"], names, force_players=True, source=job["source"])
             self.finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
         except Exception:
             self.finish("failed", "delayed maintenance could not complete")
