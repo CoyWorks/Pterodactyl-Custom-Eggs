@@ -1,0 +1,35 @@
+# Schedules
+
+Open **Schedules** in the dashboard to start, stop, restart, save or back up maps at fixed times.
+
+- **Opening hours** makes two schedules: one that starts the map and one that stops it. A closing time before the opening time falls on the next day.
+- **New schedule** is one action at one time on the days you choose. **Restart to update** restarts only maps that have an update waiting; see [Game updates](GAME_UPDATES.md).
+
+The times follow the time zone of your browser, also in summer and winter time. The first schedule turns **Run schedules** on.
+
+## What happens at the time
+
+A scheduled stop or restart needs the player check (`players.enabled`). Players are warned in the game and every map is saved first. With somebody online, the action waits, by default up to 30 minutes, and is then skipped. Set `max_defer_seconds` and `force_after_deadline` under `players` to change that; see [Maintenance](MAINTENANCE.md#player-policy).
+
+An action that waits is shown at the top, with **Skip this time**. Each schedule shows what happened the last time and why it was skipped.
+
+A moment that was missed, for example because the controller was off, is not repeated.
+
+## Mode
+
+A mode holds back scheduled actions for a while. It never starts or stops a map by itself.
+
+| Mode | Scheduled actions | Crashed maps start again |
+| --- | --- | --- |
+| Normal | All | As set per map |
+| Keep on | No stops. Useful when everybody wants to play on | As set per map |
+| Away | No starts and restarts. Maps that close, stay closed | No |
+| Paused | None. Useful while you work on a server | No |
+
+Choose how long it lasts, or change it back yourself. Actions of your own always work.
+
+## Console and file
+
+`schedule list` shows the schedules, `schedule mode away 7d` sets a mode. The rest is described in [Maintenance](MAINTENANCE.md#configure-schedules). Schedules are stored under `scheduler` in `config/controller.json`.
+
+Do not plan the same map in the schedules of Pterodactyl as well; the two do not know about each other.

@@ -72,7 +72,7 @@ If the original cannot be confirmed either, the map is **not started**, because 
 
 **Settings of mods, stats and other settings outside the catalog** can be changed when the line is already in the file and holds True, False or a number. Adding a new line stays a job for the file itself, for example when you install a mod: the controller cannot know which names a mod accepts. Removing a line does too, because the default is unknown. In the console, use the name as it is in the file; if it occurs in more than one section, the console shows what to type.
 
-**What cannot be changed here:** passwords, web addresses, the list of mods, RCON, ports, lists such as loot and engram overrides, and text of mods. A setting in the start command is refused too, because the start command overrides the file; change it under **Startup** in the panel. The controller checks the type of a value, not whether it is sensible for your game.
+**What cannot be changed here:** passwords, web addresses, the list of mods (see [Mods](MODS.md#change-mods)), RCON, ports, lists such as loot and engram overrides, and text of mods. A setting in the start command is refused too, because the start command overrides the file; change it under **Startup** in the panel. The controller checks the type of a value, not whether it is sensible for your game.
 
 ## Profiles
 

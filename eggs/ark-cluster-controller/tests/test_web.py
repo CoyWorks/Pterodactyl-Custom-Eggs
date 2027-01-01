@@ -183,9 +183,6 @@ class WebTests(unittest.TestCase):
         self.assertEqual(rows["Maps"]["value"], "1 enabled of 2")
         self.assertEqual(rows["Player check before stop"]["level"], "success")
         self.assertEqual(rows["Health monitoring"]["level"], "warning")
-        self.assertEqual([item["name"] for item in page["schedules"]], ["daily", "off"])
-        self.assertIsNone(page["schedules"][1]["next"])
-        self.assertTrue(page["schedules"][0]["next"].endswith("+00:00"))
         self.web.scheduler = SimpleNamespace(pending={"a": 1}, failed=True)
         self.ctl.enabled = False
         page = self.web.status_page()
@@ -193,7 +190,6 @@ class WebTests(unittest.TestCase):
         self.assertIn("waiting", rows["Maintenance"])
         self.assertIn("Read-only", rows["Mode"])
         self.assertIn("Stopped", rows["Scheduler"])
-        self.assertIsNone(page["schedules"][0]["next"])
 
     def test_prepared_update_blocks_actions(self):
         self.ctl.reserved = lambda: True

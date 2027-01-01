@@ -84,6 +84,6 @@ Only one controller process can use the same files.
 The same file keeps events for 90 days, up to 20,000: operations with their source, health changes and alerts, saves, backups, schedules, configuration changes, controller starts and refused access to the dashboard. Use the History page of the [dashboard](WEB_UI.md), or `history events` and `history problems` in the console.
 
 - Player names, message texts, addresses, passwords and configuration values are never stored.
-- The source says where an action came from, such as `web` or `scheduler`. There is one dashboard account, so it does not name a person.
+- The source says where an action came from, such as `web` or `scheduler`. For the dashboard it also names the [user](USERS.md).
 - Actions done directly in the panel are not recorded as operations. With health monitoring on, you do see the state of the map change.
 - The history only reports. It never starts or repairs anything.

@@ -7,6 +7,7 @@ Run behind a trusted HTTPS reverse proxy for non-loopback deployments.
 import base64
 import collections
 import datetime as dt
+import hashlib
 import hmac
 import http.server
 import ipaddress
@@ -21,12 +22,14 @@ import threading
 import time
 import urllib.parse
 
+from ark_access import OWNER, Access, Person, acting, actor
 from ark_integrations import CONTROLLER_VERSION, backup_settings, discord_settings
 from ark_inventory import discovery_enabled
-from ark_maintenance import announcement_text, next_run, player_settings, schedule_settings
+from ark_maintenance import MODES, announcement_text, next_allowed, player_settings, schedule_settings
 from ark_paths import locate
 from ark_save_verification import verification_settings
 from ark_backups import switch
+from ark_game import game_check_enabled
 from ark_mods import mod_check_enabled
 from ark_recovery import restart_mode
 from ark_settings import SECRET
@@ -89,7 +92,7 @@ def load_settings(root):
     if not re.fullmatch(r"[0-9a-f]{64}", password):
         raise ValueError("secrets/webui.key must contain exactly 64 characters 0-9 and a-f; delete the file and restart the controller to create a valid one")
     return {"bind": str(bind), "port": port, "origin": origin, "host": url.netloc,
-            "clients": clients, "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
+            "clients": clients, "users": locate(root, "webui-users.key"), "authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
 
 
 class RejectionLog:
@@ -200,6 +203,8 @@ def event_text(payload):
         label = f"forced {action}" if payload.get("mode") == "forced" else action
         return (f"{label.capitalize()} {'request completed' if kind == 'operation_completed' else 'failed or refused'}",
                 "success" if kind == "operation_completed" else "error")
+    if kind == "mode_changed":
+        return f"Mode for schedules: {payload.get('mode') if payload.get('mode') in MODES else 'changed'}", "info"
     if kind in SETTING_TEXTS:
         name = str(payload.get("setting", ""))
         return SETTING_TEXTS[kind][0] + (f": {name}" if (SAFE_NAME.fullmatch(name) or re.fullmatch(r"\d{1,4} settings", name)) and not SECRET.search(name) else ""), SETTING_TEXTS[kind][1]
@@ -225,6 +230,10 @@ def event_text(payload):
         "shutdown_failed": ("Shutdown incomplete", "error"),
         "operation_interrupted": ("Controller stopped during an action; not repeated", "error"),
         "map_discovered": ("New ARK server found in the panel; see Status", "info"),
+        "game_update_available": ("A new version of the ARK server is available; restart these maps to use it", "info"),
+        "game_updated": ("The ARK server of this map was updated", "success"),
+        "mods_changed": ("Mod list of this map changed; used after the next start", "success"),
+        "mods_change_failed": ("Mod list of this map not changed; see the console", "error"),
         "mod_updated": ("A mod was updated on Steam; restart these maps to use it", "info"),
         "join_hint_sent": ("Player told about a survivor on another map", "info"),
         "player_list_written": ("Player list updated", "success"),
@@ -239,6 +248,7 @@ def event_text(payload):
         "map_found": ("Map is visible in the panel again", "success"),
         "cluster_problem": ("Problem between maps found; see Status", "error"),
         "cluster_recovered": ("Problem between maps solved", "success"),
+        "users_changed": ("Dashboard users changed", "info"),
         "web_denied": ("Dashboard access refused", "warning"),
         "restart_failed": ("Restart unfinished; maps may still be offline", "error"),
         "maintenance_countdown": ("Countdown started; players are warned", "warning"),
@@ -283,9 +293,10 @@ class WebConsole:
         self.job = None
         self.challenge = None
         self.csrf = secrets.token_urlsafe(32)
+        self.access = Access(settings.get("users"), lambda: self.settings.get("authorization"), ctl.say)
         self.closing = False
         self.cached_maps = []
-        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.store = self.restore_plan = self.plan = None
+        self.scheduler = self.inventory = self.settings_reader = self.editor = self.recovery = self.profiles = self.whitelist = self.activity = self.mods = self.mod_list = self.game = self.schedules = self.store = self.restore_plan = self.mod_plan = self.plan = None
         self.started = dt.datetime.now(dt.timezone.utc)
         self.cached_flags = {"stop_protected": False, "health_enabled": False}
         self.httpd = None
@@ -299,14 +310,70 @@ class WebConsole:
 
     def denied(self, reason, repeated):
         """Record refused access. Only repeated attempts become a notification."""
-        event = {"kind": "web_denied", "reason": reason}
+        event = {"kind": "web_denied", "reason": reason, **({"user": actor()} if actor() else {})}
         if repeated:
             self.ctl.emit("web_denied", reason=f"repeated: {reason}")
         else:
             self.ctl.journal.event(event, "warning")
             self.publish(event)
 
-    def history(self, query):
+    def token_for(self, person):
+        """A CSRF token belongs to one person."""
+        return self.csrf if person.name == OWNER else hmac.new(self.csrf.encode(), person.name.encode(), hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def spawn(work, name=None):
+        """A thread that still knows for whom it works."""
+        who = actor()
+
+        def run():
+            with acting(who):
+                work()
+        threading.Thread(target=run, name=name, daemon=True).start()
+
+    def user_post(self, path, data):
+        """Answer for /api/users/..., or None for an unknown request. Only administrators get here."""
+        keys, known = set(data), self.ctl.servers
+        actions = {"add": ({"name", "role", "maps"}, lambda: {"password": self.access.add(data["name"], data["role"], data["maps"], known)}),
+                   "change": ({"name", "role", "maps"}, lambda: self.access.update(data["name"], data["role"], data["maps"], known)),
+                   "reset": ({"name"}, lambda: {"password": self.access.reset(data["name"])}),
+                   "remove": ({"name"}, lambda: self.access.remove(data["name"]))}
+        fields, run = actions.get(path.removeprefix("/api/users/"), (None, None))
+        if fields != keys:
+            return None
+        answer = run() or {"accepted": True}
+        self.ctl.say(f"Dashboard user {data['name']}: {path.rpartition('/')[2]} by {actor()}.")
+        self.ctl.emit("users_changed")
+        return answer
+
+    def limited(self, page, person):
+        """The state without maps that this person may not see."""
+        page.update(csrf=self.token_for(person), me={"name": person.name, "role": person.role, "everywhere": person.everywhere})
+        if person.everywhere:
+            return page
+        for key in ("active", "countdown"):
+            if page[key] and not person.sees(page[key]["maps"]):
+                page[key] = None
+        if page["next"] and not person.sees([page["next"]["target"]]):
+            page["next"] = None
+        if page["job"] and not person.sees([page["job"]["target"]]):
+            page["job"] = None
+        page["maps"] = [row for row in page["maps"] if person.sees([row["alias"]])]
+        page["events"] = [event for event in page["events"] if person.sees(event["targets"])]
+        return page
+
+    def permitted(self, person, path, data):
+        """Limits of an operator within the requests that the role allows."""
+        if person.admin:
+            return True
+        if path == "/api/countdown/cancel":
+            countdown = self.scheduler.countdown() if self.scheduler else None
+            return not countdown or person.sees(countdown["maps"])
+        target = data.get("target")
+        # A countdown goes on with players online, so it is a form of force.
+        return not data.get("force") and not data.get("delay") and (person.everywhere or isinstance(target, str) and person.sees([target]))
+
+    def history(self, query, person=Person(OWNER, "admin", "all")):
         """One page of stored events as fixed texts; the console shows more detail."""
         options = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=3) if query else {}
         if set(options) - {"before", "map", "problems"} or any(len(value) != 1 for value in options.values()):
@@ -316,17 +383,21 @@ class WebConsole:
             raise ValueError("Invalid request")
         if name is not None and not re.fullmatch(r"[a-z0-9_-]{1,64}", name) or options.get("problems", ["1"]) != ["1"]:
             raise ValueError("Invalid request")
-        items = self.ctl.journal.events(HISTORY_PAGE + 1, before=int(before) if before else None, name=name, problems="problems" in options)
-        rows = []
-        for item in items[:HISTORY_PAGE]:
-            text = event_text(item) or HISTORY_TEXTS.get(item["kind"])
-            if item["kind"] == "health_state_changed":
-                old, new = (x if re.fullmatch(r"[a-z-]{1,30}", x) else "unknown" for x in (item.get("previous", "unknown"), item.get("status", "unknown")))
-                text = (f"Map state: {old} → {new}", "info")
-            if text:
-                rows.append({"at": self.iso(item["at"]), "message": text[0], "level": text[1], "targets": item["maps"],
-                             "source": item.get("source") if item.get("source") in SOURCES else None})
-        return {"events": rows, "before": items[HISTORY_PAGE - 1]["id"] if len(items) > HISTORY_PAGE else None}
+        rows, last = [], int(before) if before else None
+        for _ in range(10):  # a person with few maps can have long gaps
+            items = self.ctl.journal.events(HISTORY_PAGE + 1, before=last, name=name, problems="problems" in options)
+            for item in items[:HISTORY_PAGE]:
+                text = event_text(item) or HISTORY_TEXTS.get(item["kind"])
+                if item["kind"] == "health_state_changed":
+                    old, new = (x if re.fullmatch(r"[a-z-]{1,30}", x) else "unknown" for x in (item.get("previous", "unknown"), item.get("status", "unknown")))
+                    text = (f"Map state: {old} → {new}", "info")
+                if text and person.sees(item["maps"]):
+                    rows.append({"at": self.iso(item["at"]), "message": text[0], "level": text[1], "targets": item["maps"],
+                                 "source": item.get("source") if item.get("source") in SOURCES else None, "user": item.get("user")})
+            last = items[HISTORY_PAGE - 1]["id"] if len(items) > HISTORY_PAGE else None
+            if last is None or person.everywhere or len(rows) >= HISTORY_PAGE // 2:
+                break
+        return {"events": rows, "before": last}
 
     def note(self, message, level="info", targets=(), at=None):
         with self.lock:
@@ -376,6 +447,7 @@ class WebConsole:
                                  "uptime": round(metrics["uptime"] / 60000) if metrics.get("uptime") is not None else None,
                                  "players": rec.get("players") if active else None,
                                  "players_at": rec.get("players_at") if active else None,
+                                 "update": bool(self.game and active and self.game.waiting(alias)),
                                  "note": self.recovery.note(alias) if self.recovery and fresh else None,
                                  "expected": rec.get("expected") if fresh and rec.get("alarm") else None,
                                  "state": rec.get("panel_state", "unknown") if fresh else "unknown",
@@ -415,7 +487,7 @@ class WebConsole:
             for job in list(self.scheduler.pending.values()):
                 return {"action": job["schedule"]["action"], "target": job["schedule"]["target"], "at": None}
             now = dt.datetime.now(dt.timezone.utc)
-            due = [(next_run(item, now), item) for item in settings["schedules"] if item.get("enabled", True)]
+            due = [(next_allowed(item, now, self.ctl.config), item) for item in settings["schedules"] if item.get("enabled", True)]
             due = [(at, item) for at, item in due if at]
             if not due:
                 return None
@@ -471,17 +543,9 @@ class WebConsole:
 
         if self.inventory:
             groups.append({"title": "Cluster", "rows": self.cluster_rows(row, config)})
-        settings = schedule_settings(config)
-        now, schedules = dt.datetime.now(dt.timezone.utc), []
-        for item in settings["schedules"]:
-            active = settings["enabled"] and item.get("enabled", True) and not (scheduler and scheduler.failed)
-            due = next_run(item, now) if active else None
-            schedules.append({"name": item["name"], "action": item["action"], "target": item["target"],
-                              "next": due.astimezone(dt.timezone.utc).isoformat() if due else None})
-        schedules.sort(key=lambda item: (item["next"] is None, item["next"] or "", item["name"]))
         if scheduler and scheduler.failed:
             groups[2]["rows"].append(row("Scheduler", "Stopped after an error; see the console", "error"))
-        return {"groups": groups, "schedules": schedules, "started": self.started.isoformat()}
+        return {"groups": groups, "started": self.started.isoformat()}
 
     def game_settings(self, *, refresh=False):
         """Settings per map. Passwords were already removed while reading."""
@@ -561,11 +625,106 @@ class WebConsole:
     def mod_page(self, *, refresh=False):
         if not self.mods:
             return {"rows": [], "maps": [], "unread": [], "error": None, "watch": False}
+        game = None
         try:
-            view = self.mods.view(refresh=refresh)
+            if self.game:
+                game, view = self.game.check(refresh=refresh)
+                game = {**game, "newest": game["newest"] and self.iso(game["newest"]["at"]), "watch": game_check_enabled(self.ctl.config),
+                        "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in game["rows"]]}
+            else:
+                view = self.mods.view(refresh=refresh)
+            plan = self.mod_list.view(view["lists"]) if self.mod_list else None
+            if plan:
+                plan["maps"] = [{**row, "changed": row["changed"] and self.iso(row["changed"])} for row in plan["maps"]]
         except Exception as exc:
             return {"rows": [], "maps": [], "unread": [], "watch": False, "error": f"The mods could not be read ({type(exc).__name__}); try again"}
-        return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config)}
+        view.pop("lists")
+        return {**view, "rows": [{**row, "updated": row["updated"] and self.iso(row["updated"])} for row in view["rows"]], "watch": mod_check_enabled(self.ctl.config), "game": game, "list": plan}
+
+    def mod_post(self, path, data):
+        """Answer for /api/mods/..., or None for an unknown request."""
+        keys = set(data)
+        if path == "/api/mods/watch" and keys == {"what", "on"} and data["what"] in ("mod_check", "game_check") and type(data["on"]) is bool and self.store:
+            self.changeable(files=False)
+            self.store_change(lambda config: config.update({data["what"]: data["on"]}))
+            return {"accepted": True}
+        if not self.mod_list:
+            return None
+        if path == "/api/mods/find" and keys == {"text"}:
+            return self.mod_list.find(data["text"])
+        if path == "/api/mods/preview" and keys == {"list"} or path == "/api/mods/undo" and keys == {"map"} and isinstance(data["map"], str):
+            self.changeable(files=False)
+            entries = data["list"] if "list" in data else self.mod_list.undo(data["map"])
+            plan = self.mod_list.preview(entries)
+            if "map" in data:
+                plan["maps"] = [row for row in plan["maps"] if row["map"] == data["map"]]
+            token = secrets.token_urlsafe(24)
+            with self.lock:
+                self.mod_plan = (token, entries, plan["maps"], self.clock() + 300)
+            return {**plan, "token": token}
+        if path == "/api/mods/save" and keys == {"token"}:
+            return self.save_mods(data["token"])
+        return None
+
+    def save_mods(self, token):
+        self.changeable(files=False)
+        with self.lock:
+            if self.closing or self.job and self.job["state"] == "running":
+                raise ValueError("Controller busy; try again")
+            plan, self.mod_plan = self.mod_plan, None
+            if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[3]:
+                raise ValueError("The preview expired; look at the change again")
+            self.job = {"id": secrets.token_hex(8), "action": "mods", "target": "all", "state": "running"}
+            ident = self.job["id"]
+
+        def work():
+            ok = False
+            try:
+                ok = self.mod_list.apply(plan[1], plan[2])
+            except (ValueError, RuntimeError) as exc:
+                self.note(f"Mods not changed: {exc}", "error")
+            except Exception:
+                self.note("Mods not changed; see the console", "error")
+            finally:
+                with self.lock:
+                    if self.job and self.job["id"] == ident:
+                        self.job["state"] = "completed" if ok else "failed"
+        self.spawn(work, "ark-mod-list")
+        return {"accepted": True}
+
+    def schedule_page(self):
+        if not self.schedules:
+            return {"rows": [], "waiting": [], "error": "Not available"}
+        view = self.schedules.view()
+        for row in view["rows"]:
+            row["next"] = row["next"] and self.iso(row["next"])
+            row["last"] = row["last"] and {**row["last"], "at": self.iso(row["last"]["at"])}
+        for item in view["waiting"]:
+            item["until"] = self.iso(item["until"])
+        view["mode"]["until"] = view["mode"]["until"] and self.iso(view["mode"]["until"])
+        return view
+
+    def schedule_post(self, path, data):
+        """Answer for /api/schedules/..., or None for an unknown request."""
+        actions = {"save": (("name", "action", "target", "time", "days", "timezone"),
+                            lambda: self.schedules.save(data["name"], data["action"], data["target"], data["time"], data["days"], data["timezone"])),
+                   "hours": (("target", "opens", "closes", "days", "timezone"),
+                             lambda: self.schedules.hours(data["target"], data["opens"], data["closes"], data["days"], data["timezone"])),
+                   "toggle": (("name", "on"), lambda: self.schedules.toggle(data["name"], data["on"])),
+                   "remove": (("name",), lambda: self.schedules.remove(data["name"])),
+                   "switch": (("on",), lambda: self.schedules.switch(data["on"])),
+                   "skip": (("name",), lambda: self.scheduler.skip(data["name"])),
+                   "mode": (("name", "days"), lambda: self.schedules.mode(data["name"], data["days"]))}
+        fields, run = actions.get(path.removeprefix("/api/schedules/"), (None, None))
+        if not self.schedules or fields is None or set(data) != set(fields) or type(data.get("on", True)) is not bool:
+            return None
+        if not path.endswith("/skip"):
+            self.changeable(files=False)
+        try:
+            run()
+        except (RuntimeError, OSError) as exc:
+            raise ValueError(str(exc) if type(exc) is RuntimeError else "The configuration could not be stored") from None
+        return {"accepted": True}
 
     def backup_page(self):
         settings = backup_settings(self.ctl.config)
@@ -637,7 +796,7 @@ class WebConsole:
                 with self.lock:
                     if self.job and self.job["id"] == ident:
                         self.job["state"] = "completed" if ok else "failed"
-        threading.Thread(target=work, name="ark-restore", daemon=True).start()
+        self.spawn(work, "ark-restore")
         return {"accepted": True}
 
     def player_list(self, *, refresh=False):
@@ -755,7 +914,7 @@ class WebConsole:
             ident = self.job["id"]
         finally:
             self.ctl.lock.release()
-        threading.Thread(target=self.execute, args=(ident, action, target, roster, message, force, delay), daemon=True).start()
+        self.spawn(lambda: self.execute(ident, action, target, roster, message, force, delay))
         return {"accepted": True, "id": ident}
 
     def execute(self, ident, action, target, roster, message=None, force=False, delay=0):
@@ -774,8 +933,9 @@ class WebConsole:
                 return
             names = [name for name, _ in roster]
             label = f"{action} after a countdown" if delay else f"forced {action}" if force else action
-            self.note(f"{label.capitalize()} requested", "warning" if force or delay else "info", names)
-            self.ctl.say(f"Web console: {label} requested for {', '.join(names)}")
+            self.note(f"{label.capitalize()} requested" + (f" by {actor()}" if actor() and actor() != OWNER else ""), "warning" if force or delay else "info", names)
+            by = f" by {actor()}" if actor() and actor() != OWNER else ""
+            self.ctl.say(f"Web console: {label} requested for {', '.join(names)}{by}")
             if action == "broadcast":
                 ok = self.ctl.announce(names, message, source="web")
                 return
@@ -848,12 +1008,21 @@ class WebConsole:
                     self.send(403, {"error": "Forbidden"})
                     return False
                 auth = self.headers.get_all("Authorization")
-                if (not auth or len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), console.settings["authorization"].encode())):
+                self.person = console.access.identify(auth[0]) if auth and len(auth) == 1 else None
+                if not self.person:
                     if auth:  # browsers always probe once without credentials
                         console.rejected("invalid credentials", self.client_address[0])
                     self.send(401, {"error": "Authentication required"}, authenticate=True)
                     return False
+                if not self.person.may(self.command, self.path):
+                    return self.forbidden()
                 return True
+
+            def forbidden(self):
+                with acting(self.person.name):
+                    console.rejected("role does not allow this", self.client_address[0])
+                self.send(403, {"error": "You may not do this"})
+                return False
 
             def do_GET(self):
                 if not self.authorized():
@@ -861,13 +1030,17 @@ class WebConsole:
                 if self.path in ASSETS:
                     self.send(200, *ASSETS[self.path])
                 elif self.path == "/api/state":
-                    self.send(200, console.snapshot())
+                    self.send(200, console.limited(console.snapshot(), self.person))
                 elif self.path == "/api/status":
                     self.send(200, console.status_page())
                 elif self.path in ("/api/settings", "/api/settings?refresh=1"):
                     self.send(200, console.game_settings(refresh=self.path.endswith("=1")))
                 elif self.path in ("/api/mods", "/api/mods?refresh=1"):
                     self.send(200, console.mod_page(refresh=self.path.endswith("=1")))
+                elif self.path == "/api/users":
+                    self.send(200, {**console.access.view(), "maps": list(console.ctl.servers)})
+                elif self.path == "/api/schedules":
+                    self.send(200, console.schedule_page())
                 elif self.path == "/api/backups":
                     self.send(200, console.backup_page())
                 elif self.path in ("/api/players", "/api/players?refresh=1"):
@@ -876,7 +1049,7 @@ class WebConsole:
                     self.send(200, console.profile_list())
                 elif self.path.partition("?")[0] == "/api/history":
                     try:
-                        self.send(200, console.history(self.path.partition("?")[2]))
+                        self.send(200, console.history(self.path.partition("?")[2], self.person))
                     except ValueError:
                         self.send(400, {"error": "Invalid request"})
                 else:
@@ -886,7 +1059,7 @@ class WebConsole:
                 if not self.authorized():
                     return
                 if (self.headers.get_all("Origin") != [console.settings["origin"]]
-                        or self.headers.get_all("X-CSRF-Token") != [console.csrf]):
+                        or self.headers.get_all("X-CSRF-Token") != [console.token_for(self.person)]):
                     console.rejected("origin or CSRF check failed", self.client_address[0])
                     self.send(403, {"error": "Origin or CSRF check failed"})
                     return
@@ -901,6 +1074,16 @@ class WebConsole:
                     data = json.loads(self.rfile.read(size))
                     if not isinstance(data, dict):
                         raise ValueError("Invalid request")
+                    if not console.permitted(self.person, self.path, data):
+                        self.forbidden()
+                        return
+                    self.answer(data)
+                except (ValueError, TypeError, UnicodeError) as exc:
+                    # Do not echo malformed JSON or caller-supplied values.
+                    self.send(409, {"error": str(exc) if type(exc) is ValueError and not isinstance(exc, json.JSONDecodeError) else "Invalid request"})
+
+            def answer(self, data):
+                with acting(self.person.name):
                     if self.path == "/api/prepare" and set(data) == {"action", "target"}:
                         self.send(200, console.prepare(data["action"], data["target"]))
                     elif self.path == "/api/action" and set(data) <= {"action", "target", "token", "confirmation", "force", "delay"} and {"action", "target"} <= set(data):
@@ -911,10 +1094,12 @@ class WebConsole:
                         self.send(200, console.plan_setting(data["name"], data["value"], data["maps"]))
                     elif self.path == "/api/settings/undo" and set(data) == {"ids"}:
                         self.send(200, console.plan_undo(data["ids"]))
-                    elif self.path == "/api/mods/watch" and set(data) == {"on"} and type(data["on"]) is bool and console.store:
-                        console.changeable(files=False)
-                        console.store_change(lambda config: config.update(mod_check=data["on"]))
-                        self.send(200, {"accepted": True})
+                    elif self.path.startswith("/api/users/") and (answer := console.user_post(self.path, data)) is not None:
+                        self.send(200, answer)
+                    elif self.path.startswith("/api/mods/") and (answer := console.mod_post(self.path, data)) is not None:
+                        self.send(200, answer)
+                    elif self.path.startswith("/api/schedules/") and (answer := console.schedule_post(self.path, data)) is not None:
+                        self.send(200, answer)
                     elif self.path.startswith("/api/backups/") and (answer := console.backup_post(self.path, data)) is not None:
                         self.send(200, answer)
                     elif self.path.startswith("/api/players/") and (answer := console.player_post(self.path, data)) is not None:
@@ -929,9 +1114,6 @@ class WebConsole:
                         self.send(202, console.submit("broadcast", data["target"], message=announcement_text(data["message"])))
                     else:
                         self.send(404, {"error": "Unknown request"})
-                except (ValueError, TypeError, UnicodeError) as exc:
-                    # Do not echo malformed JSON or caller-supplied values.
-                    self.send(409, {"error": str(exc) if type(exc) is ValueError and not isinstance(exc, json.JSONDecodeError) else "Invalid request"})
 
         self.httpd = BoundedServer((self.settings["bind"], self.settings["port"]), Handler,
                                    clients=self.settings["clients"], say=self.ctl.say, rejected=self.rejected)

@@ -44,18 +44,18 @@ What exists already and what is still missing, based on the 0.5.0 source and its
 | Issue | Feature | In 0.5.0 | Notes |
 | --- | --- | --- | --- |
 | [#70](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/70) | Central mod inventory | Done after 0.7.0 | List per map with differences; no installation |
-| [#71](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/71) | Safe mod deployment | Missing |  |
+| [#71](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/71) | Safe mod deployment | Done after 0.8.0 | Through the Startup variable; the map downloads the mods itself. Backup before a removal, undo per map |
 | [#72](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/72) | Mod version monitoring | Done after 0.7.0 | Update dates from Steam and an optional notice |
-| [#73](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/73) | Cluster-wide mod policies | Missing |  |
-| [#74](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/74) | Game server update management | Missing |  |
+| [#73](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/73) | Cluster-wide mod policies | Done after 0.8.0 | One ordered list with maps per mod; shows maps that differ. No prohibited mods |
+| [#74](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/74) | Game server update management | Done after 0.8.0 | Version per map and a restart only when needed; never reinstalls |
 | [#3](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/3) | Player-aware maintenance and safe shutdown policies | Partial | Player checks, deferral and warnings exist |
 | [#29](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/29) | Delayed forced stop/restart with in-game warnings | Partial | Countdown with warnings and cancellation, also in the dashboard |
 | [#76](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/76) | Player activity dashboard | Done after 0.7.0 | Survivors per map; optional visits and play time, no charts |
 | [#111](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/111) | Hint when a player joins another map than last time | Done after 0.7.0 | Private message, based on the save files |
 | [#112](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/112) | Public join page for the cluster | Done after 0.7.0 | Separate read-only page; joining with a real client still to be checked |
 | [#116](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/116) | One player list for all maps | Done after 0.6.0 | Written to the exclusive join list of every map |
-| [#78](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/78) | Scheduled operating modes | Partial | Weekly schedules exist |
-| [#79](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/79) | Role-based access | Missing | One administrator |
+| [#78](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/78) | Scheduled operating modes | Done after 0.8.0 | Opening hours and modes on top of the weekly schedules |
+| [#79](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/issues/79) | Role-based access | Done after 0.8.0 | Three roles for the dashboard, per map; not for the console or Discord |
 
 ## 1.0
 

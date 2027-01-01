@@ -11,13 +11,13 @@ import sqlite3
 import threading
 import time
 
-SCHEMA = 6
+SCHEMA = 7
 KEEP_SECONDS = 90 * 86400
 KEEP_OPERATIONS = 5000
 KEEP_EVENTS = 20000
 PRUNE_EVERY = 200
 # Only these fields are stored. Values are fixed texts and names made by the controller itself.
-EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server", "setting")
+EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server", "setting", "user")
 # "resume": stopped only because the controller itself was stopped.
 DESIRED = ("online", "offline", "resume")
 
@@ -80,6 +80,11 @@ class Journal:
                 CREATE TABLE visits (player TEXT NOT NULL, server TEXT NOT NULL, name TEXT NOT NULL, first REAL NOT NULL, last REAL NOT NULL,
                     seconds REAL NOT NULL, PRIMARY KEY (player, server));
                 PRAGMA user_version=6;
+                COMMIT;""")
+        if version < 7:
+            self.db.executescript("""BEGIN;
+                CREATE TABLE mod_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, server TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL);
+                PRAGMA user_version=7;
                 COMMIT;""")
 
     def fail(self, exc):
@@ -204,6 +209,15 @@ class Journal:
         """Remove old visits, or all of them with None."""
         self.execute("DELETE FROM visits WHERE last < ?", (float("inf") if before is None else before,))
 
+    def mod_changed(self, server, before, after):
+        self.execute("INSERT INTO mod_changes (at, server, before, after) VALUES (?, ?, ?, ?)", (self.wall(), server, json.dumps(before), json.dumps(after)))
+        self.execute("DELETE FROM mod_changes WHERE at < ? AND id NOT IN (SELECT MAX(id) FROM mod_changes GROUP BY server)", (self.wall() - KEEP_SECONDS,))
+
+    def mod_changes(self):
+        """Newest first."""
+        return [{"at": at, "server": server, "before": json.loads(before), "after": json.loads(after)} for at, server, before, after in
+                self.rows("SELECT at, server, before, after FROM mod_changes ORDER BY id DESC LIMIT 200", ())]
+
     def backup_checked(self, uuid, ok, facts):
         self.execute("INSERT OR REPLACE INTO backup_checks (uuid, at, ok, facts) VALUES (?, ?, ?, ?)", (uuid, self.wall(), int(ok), json.dumps(facts)))
         self.execute("DELETE FROM backup_checks WHERE at < ?", (self.wall() - 4 * KEEP_SECONDS,))
@@ -266,6 +280,9 @@ class Journal:
     def cancel_change(self, number):
         cursor = self.execute("UPDATE changes SET status = 'cancelled', finished = ? WHERE id = ? AND status = 'waiting'", (self.wall(), number))
         return bool(cursor and cursor.rowcount == 1)
+
+    def known(self, kind, item):
+        return bool(self.rows("SELECT 1 FROM seen WHERE kind = ? AND item = ?", (kind, item)))
 
     def first_time(self, kind, item):
         """True once per item, also across restarts. False when that cannot be recorded."""

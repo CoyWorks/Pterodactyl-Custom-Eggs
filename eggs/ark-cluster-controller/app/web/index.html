@@ -15,6 +15,7 @@
         <span id="version" class="muted"></span>
       </div>
       <nav id="pages" class="actions">
+        <button data-page="schedules" class="quiet">Schedules</button>
         <button data-page="backups" class="quiet">Backups</button>
         <button data-page="mods" class="quiet">Mods</button>
         <button data-page="players" class="quiet">Players</button>
@@ -35,7 +36,7 @@
       <section id="dashboard">
         <div class="sectionhead">
           <h2>Cluster</h2>
-          <div class="actions">
+          <div id="all-maps" class="actions">
             <button data-action="start" data-target="all">Start all</button
             ><button data-action="save" data-target="all" class="primary">Save running</button
             ><button data-action="restart" data-target="all">Restart running</button
@@ -43,7 +44,7 @@
           </div>
         </div>
         <div id="maps" class="maps"></div>
-        <section class="activity">
+        <section id="message-box" class="activity">
           <div class="sectionhead">
             <h2>Message to players</h2>
             <span class="muted">Shown in the game on running maps</span>
@@ -67,22 +68,100 @@
           <ol id="events" aria-live="polite" aria-relevant="additions"></ol>
         </section>
       </section>
+      <section id="schedules-panel" hidden>
+        <div class="sectionhead">
+          <h2>Schedules</h2>
+          <div class="actions">
+            <button id="hours-new" class="primary">Opening hours</button><button id="schedule-new">New schedule</button
+            ><button class="back">Back to dashboard</button>
+          </div>
+        </div>
+        <p id="schedules-message" class="warning" role="status"></p>
+        <div id="schedules-waiting"></div>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Mode</h2>
+            <div class="actions">
+              <select id="mode-name" aria-label="Mode">
+                <option value="normal">Normal</option>
+                <option value="keep-on">Keep on: no scheduled stops</option>
+                <option value="away">Away: no scheduled starts or restarts</option>
+                <option value="paused">Paused: nothing runs by schedule</option>
+              </select>
+              <select id="mode-days" aria-label="How long">
+                <option value="">Until I change it</option>
+                <option value="1">1 day</option>
+                <option value="3">3 days</option>
+                <option value="7">1 week</option>
+                <option value="14">2 weeks</option>
+                <option value="28">4 weeks</option>
+              </select>
+              <button id="mode-save">Set mode</button>
+            </div>
+          </div>
+          <p id="mode-now" class="muted"></p>
+        </section>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Planned</h2>
+            <label class="check"><input id="schedules-on" type="checkbox" /><span>Run schedules</span></label>
+          </div>
+          <div id="schedules-rows"></div>
+        </section>
+        <p id="schedules-note" class="muted"></p>
+      </section>
       <section id="mods-panel" hidden>
         <div class="sectionhead">
-          <h2>Mods</h2>
+          <h2>Mods and updates</h2>
           <div class="actions">
             <button id="mods-refresh">Read again</button><button class="back">Back to dashboard</button>
           </div>
         </div>
         <div id="mods-messages"></div>
-        <section class="activity"><div id="mods-rows"></div></section>
+        <section class="activity" id="game-box" hidden>
+          <h2>Game version</h2>
+          <p id="game-newest" class="muted"></p>
+          <div id="game-rows"></div>
+        </section>
+        <section class="activity">
+          <div class="sectionhead">
+            <h2>Mods</h2>
+            <div class="actions">
+              <button id="mods-edit">Change mods</button><button id="mods-stop" hidden>Cancel</button
+              ><button id="mods-preview" class="primary" hidden>Preview</button>
+            </div>
+          </div>
+          <p id="mods-error" class="warning" role="status"></p>
+          <div id="mods-maps"></div>
+          <div id="mods-rows"></div>
+          <div id="mods-editor" hidden>
+            <p class="muted">When two mods change the same thing, the one that is higher in the list wins.</p>
+            <div id="mods-draft"></div>
+            <div class="message">
+              <input
+                id="mods-new"
+                autocomplete="off"
+                placeholder="Steam Workshop link or number"
+                aria-label="Steam Workshop link or number"
+              /><button id="mods-add">Add mod</button>
+            </div>
+          </div>
+        </section>
+        <label class="check"
+          ><input id="game-watch" type="checkbox" /><span
+            >Tell me when there is a new version of the ARK server (checked every 3 hours)</span
+          ></label
+        >
         <label class="check"
           ><input id="mods-watch" type="checkbox" /><span
-            >Tell me when a mod is updated on Steam and a running map still uses the old version (checked every 6
+            >Tell me when a mod is updated on Steam and a running map still uses the old version (checked every 3
             hours)</span
           ></label
         >
-        <p class="muted">Names and dates come from the Steam Workshop. Nothing is installed or changed here.</p>
+        <p class="muted">
+          A map updates while it starts. To do that at night, and only when there is something new, add a schedule with
+          the action "Restart to update". Dates come from Steam.
+        </p>
       </section>
       <section id="backups-panel" hidden>
         <div class="sectionhead">
@@ -218,10 +297,14 @@
         </div>
         <div id="status-groups" class="groups"><p class="muted">Loading…</p></div>
         <section class="activity">
-          <h2>Schedules</h2>
-          <ol id="schedules"></ol>
+          <div class="sectionhead">
+            <h2>Dashboard users</h2>
+            <button id="user-new" class="primary">Add user</button>
+          </div>
+          <p id="users-message" class="warning" role="status"></p>
+          <div id="users-rows"></div>
         </section>
-        <p class="muted">Settings are changed in config/controller.json. This page only shows them.</p>
+        <p class="muted">Other settings are changed in config/controller.json.</p>
       </section>
     </main>
     <dialog id="restore" aria-labelledby="restore-title">
@@ -239,6 +322,66 @@
       <div class="actions end">
         <button id="restore-cancel">Cancel</button
         ><button id="restore-go" class="danger" disabled>Restore world</button>
+      </div>
+    </dialog>
+    <dialog id="user" aria-labelledby="user-title">
+      <h2 id="user-title">Add user</h2>
+      <label for="user-name">Name</label>
+      <input id="user-name" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      <label for="user-role">May</label>
+      <select id="user-role">
+        <option value="viewer">Look: maps, players, activity and history</option>
+        <option value="operator">Operate: start, stop, restart, save, message players</option>
+        <option value="admin">Do everything</option>
+      </select>
+      <fieldset id="user-maps"><legend>Maps</legend></fieldset>
+      <p id="user-note" class="muted"></p>
+      <p id="user-error" class="warning" role="status"></p>
+      <div class="actions end">
+        <button id="user-cancel">Cancel</button><button id="user-save" class="primary">Save</button>
+      </div>
+    </dialog>
+    <dialog id="secret" aria-labelledby="secret-title">
+      <h2 id="secret-title">Password</h2>
+      <p>Give this to <strong id="secret-name"></strong>. It is shown only once.</p>
+      <input id="secret-value" readonly aria-label="Password" />
+      <div class="actions end">
+        <button id="secret-copy">Copy</button><button id="secret-close" class="primary">Done</button>
+      </div>
+    </dialog>
+    <dialog id="modplan" aria-labelledby="modplan-title">
+      <h2 id="modplan-title">Change mods</h2>
+      <div id="modplan-rows"></div>
+      <p id="modplan-warning" class="warning" hidden></p>
+      <p>Maps use the new list after their next start. They download the mods themselves, which can take a while.</p>
+      <div class="actions end">
+        <button id="modplan-cancel">Cancel</button><button id="modplan-save" class="primary">Save</button>
+      </div>
+    </dialog>
+    <dialog id="plan" aria-labelledby="plan-title">
+      <h2 id="plan-title">New schedule</h2>
+      <div id="plan-action-box">
+        <label for="plan-action">Action</label>
+        <select id="plan-action">
+          <option value="restart">Restart</option>
+          <option value="update">Restart to update (only when there is an update)</option>
+          <option value="start">Start</option>
+          <option value="stop">Stop</option>
+          <option value="save">Save</option>
+          <option value="backup">Back up</option>
+        </select>
+      </div>
+      <label for="plan-target">Maps</label>
+      <select id="plan-target"></select>
+      <div class="retain">
+        <label><span id="plan-time-label">Time</span><input id="plan-time" type="time" required /></label>
+        <label id="plan-close-box">Closes<input id="plan-close" type="time" required /></label>
+      </div>
+      <fieldset id="plan-days"><legend>Days</legend></fieldset>
+      <p id="plan-zone" class="muted"></p>
+      <p id="plan-error" class="warning" role="status"></p>
+      <div class="actions end">
+        <button id="plan-cancel">Cancel</button><button id="plan-save" class="primary">Save</button>
       </div>
     </dialog>
     <dialog id="player" aria-labelledby="player-title">

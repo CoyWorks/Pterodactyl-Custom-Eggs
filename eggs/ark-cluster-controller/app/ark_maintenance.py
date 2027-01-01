@@ -12,12 +12,24 @@ import unicodedata
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-ACTIONS = ("start", "stop", "restart", "save", "backup")
+from ark_access import acting, actor
+
+ACTIONS = ("start", "stop", "restart", "save", "backup", "update")
 DISRUPTIVE = ("stop", "restart")
 POWER_ACTIONS = ("start", *DISRUPTIVE)
+# An operating mode only holds back scheduled actions. It never starts or stops a map by itself.
+MODES = {"normal": {"skips": (), "text": "all schedules run"},
+         "keep-on": {"skips": ("stop",), "text": "scheduled stops are skipped"},
+         "away": {"skips": ("start", "restart", "update"), "text": "scheduled starts and restarts are skipped"},
+         "paused": {"skips": ACTIONS, "text": "no schedule runs"}}
 PLAYER_DEFAULTS = {"enabled": False, "policy": "defer", "max_defer_seconds": 1800,
                    "force_after_deadline": False, "timeout_seconds": 5, "probe_interval_seconds": 10, "max_sample_age_seconds": 15,
                    "warnings_seconds": [300, 60, 10], "manual_force_delay_seconds": 300, "track": False, "join_hint": False}
+
+
+def real_action(item):
+    """The scheduled action update is a restart of only the maps that have something to update."""
+    return "restart" if item["action"] == "update" else item["action"]
 
 
 def player_settings(config):
@@ -48,10 +60,41 @@ def timezone(name):
     return ZoneInfo(name)
 
 
+def mode_settings(config):
+    """{"name", "until"}: the chosen mode and when it ends by itself (a time with zone, or None)."""
+    raw = (config.get("scheduler") or {}).get("mode", {})
+    if not isinstance(raw, dict) or set(raw) - {"name", "until"} or raw.get("name", "normal") not in MODES:
+        raise ValueError("scheduler.mode must have a known name")
+    until = raw.get("until")
+    if until is not None:
+        try:
+            until = dt.datetime.fromisoformat(until)
+        except (TypeError, ValueError):
+            until = None
+        if until is None or until.tzinfo is None:
+            raise ValueError("scheduler.mode.until must be a date and time with a time zone, such as 2027-01-10T08:00:00+00:00")
+    return {"name": raw.get("name", "normal"), "until": until}
+
+
+def active_mode(config, when):
+    mode = mode_settings(config)
+    return "normal" if mode["until"] and when >= mode["until"] else mode["name"]
+
+
+def next_allowed(item, now, config):
+    """The next time a schedule really runs, given the mode. None when the mode has no end."""
+    due = next_run(item, now)
+    if due and item["action"] in MODES[active_mode(config, due)]["skips"]:
+        until = mode_settings(config)["until"]
+        return next_run(item, until - dt.timedelta(seconds=1)) if until else None
+    return due
+
+
 def schedule_settings(config):
     raw = config.get("scheduler", {})
-    if not isinstance(raw, dict) or set(raw) - {"enabled", "schedules"}:
+    if not isinstance(raw, dict) or set(raw) - {"enabled", "schedules", "mode"}:
         raise ValueError("Invalid scheduler configuration")
+    mode_settings(config)
     enabled = raw.get("enabled", False)
     schedules = raw.get("schedules", [])
     if type(enabled) is not bool or not isinstance(schedules, list) or len(schedules) > 100:
@@ -228,7 +271,7 @@ class DelayedMaintenance:
             if not self.ctl.players.warn(names, seconds, require_running=True, action=action, maintenance_id=maintenance_id):
                 self.ctl.emit("maintenance_failed", action=action, maps=names, maintenance_id=maintenance_id, reason="initial broadcast failed")
                 return False
-            self.job = {"action": action, "names": names, "source": source, "maintenance_id": maintenance_id,
+            self.job = {"action": action, "names": names, "source": source, "user": actor(), "maintenance_id": maintenance_id,
                         "config": copy.deepcopy(self.ctl.config),
                         "intents": self.ctl.map_intent_versions(names),
                         "deadline": self.ctl.clock() + seconds,
@@ -294,7 +337,8 @@ class DelayedMaintenance:
             # Drop the reservation only while holding the operation lock, before
             # the existing fail-closed save/backup/shutdown implementation.
             self.ctl.manual_maintenance_pending = False
-            ok = self.ctl.run(job["action"], names, force_players=True, source=job["source"])
+            with acting(job["user"]):
+                ok = self.ctl.run(job["action"], names, force_players=True, source=job["source"])
             self.finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
         except Exception:
             self.finish("failed", "delayed maintenance could not complete")
@@ -324,6 +368,7 @@ class Scheduler:
         self.ctl, self.path, self.atomic_write, self.wall = ctl, pathlib.Path(path), atomic_write, wall
         self.pending = {}
         self.manual = DelayedMaintenance(ctl)
+        self.outdated = None  # set by the update check: maps of a list that need a restart
         self.history = {}
         self.failed = False
         self.stop_event = threading.Event()
@@ -366,6 +411,19 @@ class Scheduler:
             self.ctl.emit("schedule_" + status, schedule=extra.get("schedule", previous.get("schedule", "")),
                           reason=reason, maps=extra.get("maps", previous.get("maps", [])), status=status)
         return True
+
+    def mode(self):
+        return active_mode(self.ctl.config, dt.datetime.fromtimestamp(self.wall(), dt.timezone.utc))
+
+    def skip(self, name):
+        """Drop an action that is waiting for players or counting down. The schedule itself stays."""
+        with self.ctl.lock:
+            for key, job in list(self.pending.items()):
+                if job["schedule"]["name"] == name:
+                    self.mark(key, "skipped", "operator skipped it")
+                    self.pending.pop(key, None)
+                    return
+        raise ValueError("This action is not waiting any more")
 
     def start(self):
         self.thread = threading.Thread(target=self.loop, name="ark-scheduler", daemon=True)
@@ -462,6 +520,9 @@ class Scheduler:
                 if schedules.get(job["schedule"]["name"]) != job["schedule"]:
                     self.mark(key, "skipped", "schedule changed or disabled")
                     self.pending.pop(key, None)
+                elif job["schedule"]["action"] in MODES[self.mode()]["skips"]:
+                    self.mark(key, "skipped", f"mode is {self.mode()}")
+                    self.pending.pop(key, None)
                 elif player_settings(self.ctl.config) != job["policy"]:
                     self.mark(key, "skipped", "player policy changed")
                     self.pending.pop(key, None)
@@ -469,13 +530,22 @@ class Scheduler:
                     return
 
             reserved = {name for job in self.pending.values()
-                        if job["schedule"]["action"] in POWER_ACTIONS for name in job["names"]}
+                        if real_action(job["schedule"]) in POWER_ACTIONS for name in job["names"]}
             for key, item, selected in due:
                 names = list(selected)
-                if item["action"] in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
+                if item["action"] in MODES[self.mode()]["skips"]:
+                    self.mark(key, "skipped", f"mode is {self.mode()}")
+                    continue
+                action = real_action(item)
+                if action in DISRUPTIVE and not player_settings(self.ctl.config)["enabled"]:
                     self.mark(key, "skipped", "player awareness must be enabled for scheduled stop/restart")
                     continue
-                if item["action"] == "restart":
+                if item["action"] == "update":
+                    names = self.outdated(names) if self.outdated else []
+                    if not names:
+                        self.mark(key, "skipped", "nothing to update at the last check")
+                        continue
+                if action == "restart":
                     try:
                         states = {name: self.ctl.state(name) for name in names}
                     except Exception:
@@ -488,7 +558,7 @@ class Scheduler:
                 if not names:
                     self.mark(key, "skipped", "no eligible maps")
                     continue
-                if item["action"] in POWER_ACTIONS:
+                if action in POWER_ACTIONS:
                     if reserved.intersection(names):
                         self.mark(key, "skipped", "overlapping scheduled power operation; earlier claim takes precedence")
                         continue
@@ -512,6 +582,7 @@ class Scheduler:
 
     def advance(self, key, job, now):
         names, item = job["names"], job["schedule"]
+        action = real_action(item)
         def finish(status, reason):
             self.mark(key, status, reason)
             self.pending.pop(key, None)
@@ -527,10 +598,10 @@ class Scheduler:
             finish("skipped", "backup policy changed")
             return
         forced = False
-        if item["action"] in POWER_ACTIONS and self.ctl.map_intent_versions(names) != job["intent_versions"]:
+        if action in POWER_ACTIONS and self.ctl.map_intent_versions(names) != job["intent_versions"]:
             finish("skipped", "target map power intent changed during maintenance wait")
             return
-        if item["action"] in DISRUPTIVE:
+        if action in DISRUPTIVE:
             settings = player_settings(self.ctl.config)
             if not settings["enabled"]:
                 finish("skipped", "player awareness disabled")
@@ -566,7 +637,7 @@ class Scheduler:
                     self.ctl.players.warn(names, max(1, int(remaining)))
                     job["warned"].update(due)
                 return
-            if item["action"] == "restart":
+            if action == "restart":
                 try:
                     if any(self.ctl.state(n) != "running" for n in names):
                         finish("skipped", "restart target no longer running")
@@ -576,8 +647,10 @@ class Scheduler:
                     return
         if self.failed or self.stop_event.is_set():
             return
+        if item["action"] == "update":
+            self.outdated(names, done=True)
         try:
-            ok = self.ctl.run(item["action"], names, force_players=forced, source="scheduler")
+            ok = self.ctl.run(action, names, force_players=forced, source="scheduler")
         except Exception:
             ok = False
         finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
@@ -592,11 +665,11 @@ class Scheduler:
                 self.ctl.say(f"Scheduler: {'enabled' if settings['enabled'] and not self.failed else 'disabled'}")
                 now = dt.datetime.fromtimestamp(self.wall(), dt.timezone.utc)
                 for item in settings["schedules"]:
-                    due = next_run(item, now) if item.get("enabled", True) else None
+                    due = next_allowed(item, now, self.ctl.config) if item.get("enabled", True) else None
                     targets = ", ".join(self.ctl.selected(item["target"])) or "(none)"
                     self.ctl.say(f"{item['name']}: {item['action']} {item['target']} [{targets}] | "
-                                 f"timezone={item['timezone']} | next {due.isoformat() if due else 'disabled'}")
-                    if item["action"] in DISRUPTIVE:
+                                 f"timezone={item['timezone']} | next {due.isoformat() if due else 'disabled' if not item.get('enabled', True) else 'skipped by mode ' + self.mode()}")
+                    if real_action(item) in DISRUPTIVE:
                         policy = player_settings(self.ctl.config)
                         self.ctl.say(f"  players={'enabled' if policy['enabled'] else 'disabled (job blocked)'} "
                                      f"policy={policy['policy']} max_defer={policy['max_defer_seconds']}s "

@@ -28,7 +28,13 @@ const sources = {
 };
 function eventText(e) {
   const targets = e.targets.length ? e.targets.map(title).join(", ") + " · " : "";
-  return node("span", targets + e.message + (sources[e.source] ? " · by " + sources[e.source] : ""), e.level);
+  return node(
+    "span",
+    targets +
+      e.message +
+      (e.user && e.user !== "admin" ? " · by " + e.user : sources[e.source] ? " · by " + sources[e.source] : ""),
+    e.level,
+  );
 }
 function date(value) {
   return value ? new Date(value).toLocaleString() : "Not verified yet";
@@ -119,7 +125,18 @@ function render() {
     document.querySelectorAll("[data-action]").forEach((b) => (b.disabled = true));
     return;
   }
-  const next = JSON.stringify(state.maps);
+  const me = state.me,
+    operate = me.role !== "viewer";
+  $("pages")
+    .querySelectorAll("button")
+    .forEach((b) => (b.hidden = me.role !== "admin" && b.dataset.page !== "history"));
+  $("message-box").hidden = !operate;
+  $("all-maps").hidden = !operate || !me.everywhere;
+  $("countdown-cancel").hidden = !operate;
+  if (me.role !== "admin") $("version").textContent += " · Signed in as " + me.name;
+  for (const option of $("when").options)
+    option.hidden = option.disabled = me.role !== "admin" && option.value !== "now";
+  const next = JSON.stringify([state.maps, operate]);
   if (next !== signature) {
     signature = next;
     $("maps").replaceChildren();
@@ -168,6 +185,7 @@ function render() {
         facts.append(box);
       }
       if (m.enabled && m.state !== "offline") card.append(facts);
+      if (m.update) card.append(node("div", "Update available; restart to install it", "save warning"));
       card.append(node("div", "Last verified save: " + date(m.last_save), "save"));
       const a = node("div", "", "actions");
       a.append(
@@ -176,14 +194,14 @@ function render() {
         button("restart", m.alias, "Restart"),
         button("stop", m.alias, "Stop", "danger"),
       );
-      card.append(a);
+      if (operate) card.append(a);
       $("maps").append(card);
     }
     const list = $("message-target"),
       chosen = list.value;
     list.replaceChildren();
     for (const [value, label] of [
-      ["all", "All maps"],
+      ...(me.everywhere ? [["all", "All maps"]] : []),
       ...state.maps.filter((m) => m.enabled).map((m) => [m.alias, title(m.alias)]),
     ]) {
       const o = node("option", label);
@@ -391,8 +409,7 @@ async function loadStatus() {
     });
     if (!r.ok) throw 0;
     const data = await r.json(),
-      box = $("status-groups"),
-      list = $("schedules");
+      box = $("status-groups");
     box.replaceChildren();
     for (const group of data.groups) {
       const card = node("article", undefined, group.title === "Cluster" ? "map wide" : "map");
@@ -409,42 +426,130 @@ async function loadStatus() {
       }
       box.append(card);
     }
-    list.replaceChildren();
-    if (!data.schedules.length) list.append(node("li", "No schedules configured.", "muted"));
-    for (const item of data.schedules) {
-      const li = node("li");
-      li.append(
-        node(
-          "time",
-          item.next
-            ? new Date(item.next).toLocaleString([], {
-                weekday: "short",
-                day: "numeric",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            : "Off",
-        ),
-        node(
-          "span",
-          item.action[0].toUpperCase() +
-            item.action.slice(1) +
-            " " +
-            (item.target === "all" ? "all maps" : title(item.target)) +
-            " · " +
-            item.name,
-          item.next ? "" : "muted",
-        ),
-      );
-      list.append(li);
-    }
   } catch (_) {
     $("status-groups").replaceChildren(node("p", "Status is not available. Trying again…", "warning"));
   } finally {
     statusTimer = setTimeout(loadStatus, 10000);
   }
 }
+const roles = { viewer: "May look", operator: "May operate maps", admin: "May do everything" };
+let users = null,
+  editedUser = null;
+async function loadUsers() {
+  try {
+    const r = await fetch("/api/users", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw Error();
+    users = await r.json();
+  } catch {
+    $("users-message").textContent = "Could not read the users.";
+    return;
+  }
+  $("users-message").textContent = users.error || "";
+  $("user-new").disabled = !!users.error;
+  $("users-rows").replaceChildren(
+    line("admin", "May do everything. The password is in secrets/webui.key."),
+    ...users.users.map((u) =>
+      line(
+        u.name,
+        roles[u.role] + (u.role === "admin" || u.maps === "all" ? "" : " · " + u.maps.map(title).join(", ")),
+        action("Edit", () => openUser(u)),
+        action("New password", () => {
+          if (confirm("Make a new password for " + u.name + "? The old one stops working."))
+            changeUser("reset", { name: u.name });
+        }),
+        action("Remove", () => {
+          if (confirm("Remove " + u.name + "? This person can no longer sign in."))
+            changeUser("remove", { name: u.name });
+        }),
+      ),
+    ),
+  );
+}
+async function changeUser(what, data) {
+  try {
+    const answer = await post("/api/users/" + what, data);
+    if (answer.password) showSecret(data.name, answer.password);
+  } catch (e) {
+    $("users-message").textContent = e.message;
+    return;
+  }
+  loadUsers();
+}
+function showSecret(name, password) {
+  $("secret-name").textContent = name;
+  $("secret-value").value = password;
+  $("secret-copy").textContent = "Copy";
+  $("secret").showModal();
+  $("secret-value").select();
+}
+$("secret-copy").onclick = async () => {
+  $("secret-value").select();
+  try {
+    await navigator.clipboard.writeText($("secret-value").value);
+    $("secret-copy").textContent = "Copied";
+  } catch {
+    $("secret-copy").textContent = "Press Ctrl+C";
+  }
+};
+$("secret-close").onclick = () => $("secret").close();
+$("secret").addEventListener("close", () => ($("secret-value").value = ""));
+function userRights() {
+  const role = $("user-role").value;
+  $("user-maps").hidden = role === "admin";
+  $("user-note").textContent =
+    role === "operator"
+      ? "Stop and restart only when nobody is online. Force, countdowns, settings, mods, restoring and schedules stay with administrators."
+      : role === "admin"
+        ? "Also settings, mods, restoring worlds, schedules and users."
+        : "";
+}
+function openUser(u) {
+  editedUser = u ? u.name : null;
+  $("user-title").textContent = u ? "Edit user" : "Add user";
+  $("user-name").value = u ? u.name : "";
+  $("user-name").readOnly = !!u;
+  $("user-role").value = u ? u.role : "operator";
+  $("user-maps").replaceChildren(
+    $("user-maps").firstElementChild,
+    ...users.maps.map((map) => {
+      const label = node("label", undefined, "check"),
+        box = node("input");
+      box.type = "checkbox";
+      box.value = map;
+      box.checked = !u || u.maps === "all" || u.maps.includes(map);
+      label.append(box, node("span", title(map)));
+      return label;
+    }),
+  );
+  $("user-error").textContent = "";
+  userRights();
+  $("user").showModal();
+}
+$("user-role").onchange = userRights;
+$("user-new").onclick = () => users && openUser(null);
+$("user-cancel").onclick = () => $("user").close();
+$("user-save").onclick = async () => {
+  const chosen = [...$("user-maps").querySelectorAll("input:checked")].map((box) => box.value),
+    data = {
+      name: $("user-name").value.trim().toLowerCase(),
+      role: $("user-role").value,
+      maps: chosen.length === users.maps.length ? "all" : chosen,
+    };
+  $("user-save").disabled = true;
+  try {
+    const answer = await post("/api/users/" + (editedUser ? "change" : "add"), data);
+    $("user").close();
+    if (answer.password) showSecret(data.name, answer.password);
+    loadUsers();
+  } catch (e) {
+    $("user-error").textContent = e.message;
+  }
+  $("user-save").disabled = false;
+};
 let historyBefore = null,
   historyRequest = 0;
 async function loadHistory(older) {
@@ -954,6 +1059,187 @@ $("survivors-read").onclick = async () => {
   }
   $("survivors-read").disabled = false;
 };
+let modView = null,
+  draft = null,
+  modPlan = null;
+const modName = (id) => ((modView && modView.rows.find((m) => m.id === id)) || {}).title || modNames[id] || "Mod " + id;
+const modNames = {};
+function editMods(on) {
+  draft = on
+    ? modView.list.entries.map((e) => ({
+        id: e.id,
+        maps: e.maps === "all" ? modView.list.maps.map((m) => m.map) : [...e.maps],
+      }))
+    : null;
+  $("mods-editor").hidden = $("mods-stop").hidden = $("mods-preview").hidden = !on;
+  $("mods-rows").hidden = $("mods-maps").hidden = $("mods-edit").hidden = on;
+  $("mods-error").textContent = "";
+  if (on) drawDraft();
+}
+function drawDraft() {
+  const all = modView.list.maps.map((m) => m.map);
+  $("mods-draft").replaceChildren(
+    ...draft.map((entry, index) => {
+      const move = (step) => {
+          draft.splice(index + step, 0, ...draft.splice(index, 1));
+          drawDraft();
+        },
+        up = action("↑", () => move(-1)),
+        down = action("↓", () => move(1)),
+        row = line(
+          modName(entry.id),
+          entry.id,
+          up,
+          down,
+          action("Remove", () => {
+            draft.splice(index, 1);
+            drawDraft();
+          }),
+        ),
+        choices = node("div", undefined, "mapchoice");
+      up.setAttribute("aria-label", "Move " + modName(entry.id) + " up");
+      down.setAttribute("aria-label", "Move " + modName(entry.id) + " down");
+      up.disabled = index === 0;
+      down.disabled = index === draft.length - 1;
+      for (const map of all) {
+        const label = node("label", undefined, "check"),
+          box = node("input");
+        box.type = "checkbox";
+        box.checked = entry.maps.includes(map);
+        box.onchange = () => {
+          entry.maps = all.filter((m) => (m === map ? box.checked : entry.maps.includes(m)));
+        };
+        label.append(box, node("span", title(map)));
+        choices.append(label);
+      }
+      row.firstChild.append(choices);
+      return row;
+    }),
+  );
+  if (!draft.length) $("mods-draft").append(node("p", "No mods.", "muted"));
+}
+async function previewMods(route, payload) {
+  $("mods-error").textContent = "";
+  $("mods-preview").disabled = true;
+  try {
+    modPlan = await post(route, payload);
+    Object.assign(modNames, modPlan.names);
+    const changes = modPlan.maps.filter((m) => m.error || m.before.join() !== m.after.join()),
+      removed = changes.some((m) => !m.error && m.removed.length);
+    $("modplan-rows").replaceChildren(
+      ...changes.map((m) =>
+        line(title(m.map), [
+          m.error ? "Not possible: " + m.error : null,
+          m.added.length ? "Add: " + m.added.map(modName).join(", ") : null,
+          m.removed.length ? "Remove: " + m.removed.map(modName).join(", ") : null,
+          m.order ? "Change the order" : null,
+        ]),
+      ),
+    );
+    if (!changes.length) $("modplan-rows").append(node("p", "The maps already have this list.", "muted"));
+    $("modplan-warning").hidden = !removed;
+    $("modplan-warning").textContent =
+      "Buildings, items and dinos of a removed mod disappear from the world, also when you add the mod again later. " +
+      (modPlan.backup ? "A backup of those maps is made first." : "Backups are off, so make one yourself first.");
+    $("modplan-save").textContent = removed && modPlan.backup ? "Back up and save" : "Save";
+    $("modplan-save").disabled = changes.length > 0 && changes.every((m) => m.error);
+    $("modplan").showModal();
+  } catch (e) {
+    $("mods-error").textContent = e.message;
+  }
+  $("mods-preview").disabled = false;
+}
+$("mods-edit").onclick = () => editMods(true);
+$("mods-stop").onclick = () => editMods(false);
+$("mods-add").onclick = async () => {
+  $("mods-error").textContent = "";
+  $("mods-add").disabled = true;
+  try {
+    const found = await post("/api/mods/find", { text: $("mods-new").value });
+    if (draft.some((e) => e.id === found.id)) throw Error("This mod is already in the list");
+    modNames[found.id] = found.title;
+    draft.push({ id: found.id, maps: modView.list.maps.map((m) => m.map) });
+    $("mods-new").value = "";
+    drawDraft();
+  } catch (e) {
+    $("mods-error").textContent = e.message;
+  }
+  $("mods-add").disabled = false;
+};
+$("mods-preview").onclick = () => {
+  const all = modView.list.maps.length;
+  previewMods("/api/mods/preview", {
+    list: draft.filter((e) => e.maps.length).map((e) => ({ id: e.id, maps: e.maps.length === all ? "all" : e.maps })),
+  });
+};
+$("modplan-cancel").onclick = () => $("modplan").close();
+$("modplan-save").onclick = async () => {
+  $("modplan-save").disabled = true;
+  try {
+    await post("/api/mods/save", { token: modPlan.token });
+    state.busy = true;
+    $("modplan").close();
+    editMods(false);
+    waitMods();
+  } catch (e) {
+    $("modplan").close();
+    $("mods-error").textContent = e.message;
+  }
+};
+function waitMods() {
+  $("mods-edit").disabled = true;
+  $("mods-messages").replaceChildren(node("p", "Saving the mod list…", "muted"));
+  setTimeout(() => (state && state.busy ? waitMods() : loadMods()), 3000);
+}
+function drawModMaps(list) {
+  $("mods-edit").hidden = !list;
+  $("mods-edit").disabled = false;
+  $("mods-maps").replaceChildren();
+  if (!list) return;
+  for (const m of list.maps) {
+    const text = [
+      m.differs ? "Does not have your saved list" : null,
+      m.restart ? "Changed " + moment(m.changed) + "; restart to use the new list" : null,
+    ].filter(Boolean);
+    if (!text.length && !(m.undo && m.changed)) continue;
+    const buttons = [];
+    if (m.differs)
+      buttons.push(action("Use saved list…", () => previewMods("/api/mods/preview", { list: list.entries })));
+    if (m.undo) buttons.push(action("Undo last change…", () => previewMods("/api/mods/undo", { map: m.map })));
+    $("mods-maps").append(line(title(m.map), text.length ? text : "Last changed " + moment(m.changed), ...buttons));
+  }
+}
+function drawGame(game) {
+  $("game-box").hidden = !game;
+  if (!game) return;
+  $("game-watch").checked = game.watch;
+  $("game-newest").textContent =
+    (game.newest ? "Newest version: " + new Date(game.newest).toLocaleDateString() + "." : "") +
+    (game.error ? " " + game.error + "." : "") +
+    (game.differs ? " The maps do not have the same version." : "");
+  $("game-rows").replaceChildren(
+    ...game.rows.map((g) => {
+      const item = line(title(g.map), [
+          g.state === "current"
+            ? "Newest version"
+            : g.state === "old"
+              ? null
+              : "Version unknown" + (g.note ? ": " + g.note : ""),
+          g.updated ? "Last updated " + new Date(g.updated).toLocaleDateString() : null,
+        ]),
+        old =
+          g.auto === false
+            ? "Old version. This map does not update at a start: set AUTO_UPDATE to 1 under Startup"
+            : g.stuck
+              ? "Still the old version after the last start; look at the console of the map"
+              : g.running
+                ? "Old version; restart to update"
+                : "Old version; updates at the next start";
+      if (g.state === "old") item.firstChild.append(node("small", old, "warning"));
+      return item;
+    }),
+  );
+}
 async function loadMods(refresh) {
   const box = $("mods-messages");
   box.replaceChildren(node("p", "Reading…", "muted"));
@@ -966,7 +1252,9 @@ async function loadMods(refresh) {
     });
     if (!r.ok) throw Error();
     const view = await r.json();
+    modView = view;
     box.replaceChildren();
+    if (!draft) drawModMaps(view.list);
     if (view.error) box.append(node("p", view.error, "warning"));
     if (view.order_differs)
       box.append(
@@ -997,6 +1285,7 @@ async function loadMods(refresh) {
         ),
       );
     $("mods-watch").checked = view.watch;
+    drawGame(view.game);
     $("mods-rows").replaceChildren(
       ...view.rows.map((m) => {
         const item = line(m.title || "Mod " + m.id, [
@@ -1010,13 +1299,11 @@ async function loadMods(refresh) {
         ]);
         const text = item.firstChild;
         if (m.missing.length) text.append(node("small", "Not on " + m.missing.map(title).join(", "), "warning"));
+        if (m.absent.length)
+          text.append(node("small", "Not installed yet on " + m.absent.map(title).join(", "), "warning"));
         if (m.outdated.length)
           text.append(
-            node(
-              "small",
-              "Updated after " + m.outdated.map(title).join(", ") + " started; restart to use it",
-              "warning",
-            ),
+            node("small", "Old version on " + m.outdated.map(title).join(", ") + "; restart to update", "warning"),
           );
         return item;
       }),
@@ -1029,13 +1316,211 @@ async function loadMods(refresh) {
   $("mods-refresh").disabled = false;
 }
 $("mods-refresh").onclick = () => loadMods(true);
-$("mods-watch").onchange = async () => {
+for (const [id, what] of [
+  ["mods-watch", "mod_check"],
+  ["game-watch", "game_check"],
+])
+  $(id).onchange = async () => {
+    try {
+      await post("/api/mods/watch", { what, on: $(id).checked });
+    } catch (e) {
+      $(id).checked = !$(id).checked;
+      alert(e.message);
+    }
+  };
+const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const verbs = {
+  update: "Restart to update",
+  start: "Start",
+  stop: "Stop",
+  restart: "Restart",
+  save: "Save",
+  backup: "Back up",
+};
+const zoneHere = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const mapsText = (target) => (target === "all" ? "all maps" : title(target));
+let schedules = null,
+  planned = null,
+  schedulesTimer;
+function daysText(days) {
+  if (days.length === 7) return "Every day";
+  if (days.join() === "1,2,3,4,5") return "Weekdays";
+  if (days.join() === "6,7") return "Weekends";
+  return days.map((d) => weekdays[d - 1]).join(", ");
+}
+async function loadSchedules() {
+  clearTimeout(schedulesTimer);
+  if ($("schedules-panel").hidden) return;
   try {
-    await post("/api/mods/watch", { on: $("mods-watch").checked });
-  } catch (e) {
-    $("mods-watch").checked = !$("mods-watch").checked;
-    alert(e.message);
+    const r = await fetch("/api/schedules", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw Error();
+    schedules = await r.json();
+    drawSchedules();
+  } catch {
+    $("schedules-message").textContent = "Could not read the schedules. Trying again…";
   }
+  schedulesTimer = setTimeout(loadSchedules, 10000);
+}
+async function changeSchedule(what, data) {
+  $("schedules-message").textContent = "";
+  try {
+    await post("/api/schedules/" + what, data);
+  } catch (e) {
+    $("schedules-message").textContent = e.message;
+  }
+  loadSchedules();
+}
+function drawSchedules() {
+  const s = schedules;
+  $("schedules-message").textContent = s.failed ? "Schedules stopped after an error; see the console." : "";
+  $("schedules-on").checked = s.enabled;
+  $("schedules-on").disabled = !s.rows.length;
+  $("schedules-waiting").replaceChildren(
+    ...s.waiting.map((w) => {
+      const box = node("div", undefined, "countdown"),
+        skip = action("Skip this time", () => changeSchedule("skip", { name: w.name }));
+      box.append(
+        node(
+          "span",
+          verbs[w.action] +
+            " of " +
+            w.maps.map(title).join(", ") +
+            (w.countdown
+              ? " is counting down"
+              : " waits until nobody is online, until " + time(w.until) + (s.force ? ", and then continues" : "")),
+        ),
+        skip,
+      );
+      return box;
+    }),
+  );
+  if (document.activeElement !== $("mode-name") && document.activeElement !== $("mode-days")) {
+    $("mode-name").value = s.mode.name;
+    $("mode-days").disabled = s.mode.name === "normal";
+  }
+  $("mode-now").textContent =
+    s.mode.name === "normal"
+      ? "All schedules run. A mode only holds back scheduled actions; it never starts or stops a map by itself."
+      : "Active" +
+        (s.mode.until ? " until " + moment(s.mode.until) : " until you change it") +
+        "." +
+        (s.mode.name === "keep-on" ? "" : " Crashed maps are not started automatically either.");
+  $("schedules-rows").replaceChildren(
+    ...s.rows.map((row) =>
+      line(
+        verbs[row.action] + " " + mapsText(row.target),
+        [
+          daysText(row.days) + " at " + row.time + (row.timezone === zoneHere ? "" : " · " + row.timezone),
+          !row.enabled
+            ? "Off"
+            : row.next
+              ? "Next: " + moment(row.next)
+              : s.enabled && !s.failed
+                ? "Held back by the mode"
+                : "Schedules are off",
+          row.last ? "Last: " + moment(row.last.at) + " · " + row.last.result + lastReason(row.last) : null,
+        ],
+        action("Edit", () => openPlan(row)),
+        action(row.enabled ? "Turn off" : "Turn on", () =>
+          changeSchedule("toggle", { name: row.name, on: !row.enabled }),
+        ),
+        action("Remove", () => {
+          if (confirm("Remove: " + verbs[row.action] + " " + mapsText(row.target) + " at " + row.time + "?"))
+            changeSchedule("remove", { name: row.name });
+        }),
+      ),
+    ),
+  );
+  if (!s.rows.length)
+    $("schedules-rows").append(
+      node("p", "Nothing planned. Opening hours start and stop a map at fixed times.", "muted"),
+    );
+  $("schedules-note").textContent = s.players
+    ? "Before a scheduled stop or restart, players are warned in the game and every map is saved. With players online it waits up to " +
+      hours(s.patience) +
+      (s.force ? " and then continues." : " and is then skipped.") +
+      " A missed moment is not repeated."
+    : "Scheduled stops and restarts need the player check. Set players.enabled to true in config/controller.json.";
+}
+const lastReason = (last) => (last.status === "skipped" || last.status === "failed" ? " (" + last.reason + ")" : "");
+function openPlan(row, hours) {
+  planned = { name: row ? row.name : null, hours: !!hours, zone: row ? row.timezone : zoneHere };
+  $("plan-title").textContent = hours ? "Opening hours" : row ? "Edit schedule" : "New schedule";
+  $("plan-action-box").hidden = $("plan-close-box").hidden = true;
+  if (hours) $("plan-close-box").hidden = false;
+  else $("plan-action-box").hidden = false;
+  $("plan-time-label").textContent = hours ? "Opens" : "Time";
+  $("plan-action").value = row ? row.action : "restart";
+  $("plan-target").replaceChildren(
+    ...schedules.targets
+      .filter((t) => !hours || t !== "all" || schedules.targets.length > 2)
+      .map((t) => {
+        const option = node("option", t === "all" ? "All maps" : title(t));
+        option.value = t;
+        return option;
+      }),
+  );
+  if (row) $("plan-target").value = row.target;
+  else if (hours && schedules.targets.length > 1) $("plan-target").value = schedules.targets[1];
+  $("plan-time").value = row ? row.time : hours ? "16:00" : "05:00";
+  $("plan-close").value = "23:30";
+  const legend = $("plan-days").firstElementChild;
+  $("plan-days").replaceChildren(
+    legend,
+    ...weekdays.map((name, index) => {
+      const label = node("label", undefined, "check"),
+        box = node("input");
+      box.type = "checkbox";
+      box.value = index + 1;
+      box.checked = row ? row.days.includes(index + 1) : true;
+      label.append(box, node("span", name));
+      return label;
+    }),
+  );
+  $("plan-zone").textContent =
+    "Time zone: " + planned.zone + (hours ? ". A closing time before the opening time falls on the next day." : "");
+  $("plan-error").textContent = "";
+  $("plan").showModal();
+}
+$("hours-new").onclick = () => schedules && openPlan(null, true);
+$("schedule-new").onclick = () => schedules && openPlan(null, false);
+$("plan-cancel").onclick = () => $("plan").close();
+$("plan-save").onclick = async () => {
+  const days = [...$("plan-days").querySelectorAll("input:checked")].map((box) => Number(box.value)),
+    shared = { target: $("plan-target").value, days, timezone: planned.zone };
+  if (!days.length || !$("plan-time").value || (planned.hours && !$("plan-close").value)) {
+    $("plan-error").textContent = "Choose a time and at least one day.";
+    return;
+  }
+  $("plan-save").disabled = true;
+  try {
+    if (planned.hours)
+      await post("/api/schedules/hours", { ...shared, opens: $("plan-time").value, closes: $("plan-close").value });
+    else
+      await post("/api/schedules/save", {
+        ...shared,
+        name: planned.name,
+        action: $("plan-action").value,
+        time: $("plan-time").value,
+      });
+    $("plan").close();
+    loadSchedules();
+  } catch (e) {
+    $("plan-error").textContent = e.message;
+  }
+  $("plan-save").disabled = false;
+};
+$("schedules-on").onchange = () => changeSchedule("switch", { on: $("schedules-on").checked });
+$("mode-name").onchange = () => ($("mode-days").disabled = $("mode-name").value === "normal");
+$("mode-save").onclick = () => {
+  const name = $("mode-name").value,
+    days = $("mode-days").value;
+  $("mode-save").focus();
+  changeSchedule("mode", { name, days: name !== "normal" && days ? Number(days) : null });
 };
 let playerNames = {};
 function drawPlayers(view) {
@@ -1464,6 +1949,7 @@ function drawSettings() {
 function show(page) {
   for (const name of [
     "dashboard",
+    "schedules-panel",
     "mods-panel",
     "backups-panel",
     "players-panel",
@@ -1474,10 +1960,17 @@ function show(page) {
     $(name).hidden = name !== page;
   $("pages").hidden = page !== "dashboard";
   clearTimeout(statusTimer);
-  if (page === "status-panel") loadStatus();
+  if (page === "status-panel") {
+    loadStatus();
+    loadUsers();
+  }
   if (page === "settings-panel") loadSettings();
   if (page === "backups-panel") loadBackups();
-  if (page === "mods-panel") loadMods();
+  if (page === "mods-panel") {
+    if (draft) editMods(false);
+    loadMods();
+  }
+  if (page === "schedules-panel") loadSchedules();
   if (page === "players-panel") {
     $("online-rows").replaceChildren();
     $("survivor-rows").replaceChildren();

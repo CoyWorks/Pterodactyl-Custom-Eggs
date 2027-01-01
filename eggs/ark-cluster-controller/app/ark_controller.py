@@ -21,17 +21,21 @@ import urllib.parse
 import urllib.request
 
 from ark_maintenance import PlayerAwareness, Scheduler, announcement_text, count_players, player_settings, schedule_settings, parse_delay
+from ark_access import actor
 from ark_activity import Activity
 from ark_backups import BackupMethod, PanelBackups, switch
 from ark_integrations import BackupClient, DiscordNotifier, event_severity, backup_settings, discord_settings, TransientMetadataError, CONTROLLER_VERSION, USER_AGENT
+from ark_game import GameUpdates, game_check_enabled
 from ark_inventory import Inventory, discovery_enabled, startup_facts
 from ark_journal import AlreadyRunning, InstanceLock, Journal
+from ark_mod_list import ModList, list_settings
 from ark_mods import Mods, mod_check_enabled, startup_mods
 from ark_paths import LayoutError, adopt, is_example, locate, restore
 from ark_player_list import PlayerList
 from ark_profiles import Profiles
 from ark_recovery import CrashRecovery, restart_mode
-from ark_settings import SettingsReader, exclusive_join, expand_startup, read_mode, startup_overrides
+from ark_schedules import Schedules
+from ark_settings import SettingsReader, exclusive_join, expand_startup, read_mode, startup_overrides, startup_variable
 from ark_settings_edit import SettingsEditor
 from ark_setup import QUICKSTART, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_updates import UpdateChecker, update_check_enabled
@@ -115,11 +119,13 @@ class ApiClient:
                 memory = item.get("limits", {}).get("memory")
                 command = expand_startup(item)
                 mods, mods_hidden = startup_mods(command)
+                auto = startup_variable(item, "AUTO_UPDATE")
+                auto = None if auto is None else auto.strip() in ("", "1", "true")  # empty also updates in the usual images
                 result.append({"identifier": item["identifier"], "uuid": item.get("uuid"), "name": str(item["name"]),
                                "node": item.get("node"), "ip": primary.get("ip"), "port": primary.get("port"),
                                "memory": memory if type(memory) is int and memory > 0 else None,
                                "suspended": bool(item.get("is_suspended")), "installing": bool(item.get("is_installing")),
-                               "mods": mods, "mods_hidden": mods_hidden,
+                               "mods": mods, "mods_hidden": mods_hidden, "auto_update": auto,
                                "backup_limit": (item.get("feature_limits") or {}).get("backups"),
                                "transferring": bool(item.get("is_transferring")), "facts": startup_facts(command),
                                "overrides": startup_overrides(command), "exclusive": exclusive_join(expand_startup(item, spaces=True)),
@@ -127,6 +133,20 @@ class ApiClient:
             if page >= data.get("meta", {}).get("pagination", {}).get("total_pages", 1):
                 break
         return result
+
+    def startup(self, server_id):
+        """(start command, {variable: (value, editable)}); needs the permission startup.read."""
+        data = self.request(server_id, "startup", max_bytes=2 * 1024 * 1024)
+        variables = {}
+        for item in data["data"]:
+            item = item["attributes"]
+            value = item.get("default_value") if item.get("server_value") is None else item["server_value"]
+            variables[str(item["env_variable"])] = (str(value or ""), bool(item.get("is_editable")))
+        return str(data["meta"]["raw_startup_command"]), variables
+
+    def set_variable(self, server_id, name, value):
+        """Change one variable under Startup; needs the permission startup.update."""
+        self.call(f"/servers/{server_id}/startup/variable", "startup/variable", {"key": name, "value": value}, method="PUT", max_bytes=2 * 1024 * 1024)
 
     def list_files(self, server_id, directory, *, timeout=15):
         query = urllib.parse.urlencode({"directory": "/" + directory.lstrip("/")})
@@ -420,6 +440,8 @@ def validate_config(data):
     discord_settings(data)
     update_check_enabled(data)
     mod_check_enabled(data)
+    game_check_enabled(data)
+    list_settings(data)
     discovery_enabled(data)
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
@@ -557,7 +579,7 @@ class Controller:
 
     def emit(self, kind, **data):
         operation = data.pop("operation", self.operation[0] if self.operation else None)
-        payload = {"kind": kind, "at": datetime.datetime.fromtimestamp(self.wall(), datetime.timezone.utc).isoformat(), **data}
+        payload = {"kind": kind, "at": datetime.datetime.fromtimestamp(self.wall(), datetime.timezone.utc).isoformat(), **({"user": actor()} if actor() else {}), **data}
         self.say(("HEALTH_EVENT " if kind.startswith("health_") else "CONTROLLER_EVENT ") + json.dumps(payload, sort_keys=True))
         # Health, schedules and updates run beside an operation; do not link them to it.
         beside = kind.startswith(("health_", "schedule_", "update_", "web_"))
@@ -1361,6 +1383,11 @@ class ConfigStore:
                     if any(name in members for members in groups.values()):
                         raise ValueError("Remove this map from its groups first")
                     del maps[name]
+                    for entry in config.get("mod_list") or []:
+                        if entry["maps"] != "all" and name in entry["maps"]:
+                            entry["maps"].remove(name)
+                    if config.get("mod_list"):
+                        config["mod_list"] = [entry for entry in config["mod_list"] if entry["maps"]]
                 else:
                     raise ValueError("Invalid map operation or alias")
             elif kind == "group":
@@ -1599,6 +1626,7 @@ def serve(journal):
         ctl.say("      map enable/disable/remove ALIAS | group list | group set GROUP ALIAS ... | group remove GROUP")
         ctl.say("      config reload | health [all|alias|group] | players [all|alias|group] | save-status [all|alias|group]")
         ctl.say("      schedule list/history/enable/disable NAME | backup status|verify | backup all|alias|group | discord test")
+        ctl.say("      schedule mode [normal|keep-on|away|paused [DAYSd]] (hold back scheduled actions)")
         ctl.say("      stop/restart TARGET force (overrides player presence only)")
         ctl.say("      stop/restart TARGET force in DURATION (e.g. 5m, 60s) or force countdown (configured delay)")
         ctl.say("      maintenance status | maintenance cancel")
@@ -1606,7 +1634,7 @@ def serve(journal):
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
         ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID")
-        ctl.say("      mods (mods per map and updates on Steam)")
+        ctl.say("      mods (mods per map and updates on Steam) | game (version of the ARK server per map)")
         ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
         ctl.say("      recovery (maps that crashed and their automatic start)")
@@ -1642,10 +1670,13 @@ def serve(journal):
     profiles = Profiles(ctl, settings, editor, locate(ROOT, "settings-profiles.json"), atomic_write)
     whitelist = PlayerList(ctl, editor, locate(ROOT, "player-list.json"), atomic_write)
     web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
-    activity, mods = Activity(ctl, monitor), Mods(ctl, settings, monitor)
-    mods.start()
+    activity, mods, schedules = Activity(ctl, monitor), Mods(ctl, settings, monitor), Schedules(ctl, store, scheduler)
+    game = GameUpdates(ctl, monitor, mods)
+    scheduler.outdated = game.due
+    game.start()
     if web:
-        web.store, web.activity, web.mods = store, activity, mods
+        web.access.write = atomic_write
+        web.store, web.activity, web.mods, web.schedules, web.game, web.mod_list = store, activity, mods, schedules, game, ModList(ctl, store, mods)
     join = optional_join(ctl, monitor)
     for line in sys.stdin:
         try:
@@ -1681,6 +1712,9 @@ def serve(journal):
             if parts == ["mods"]:
                 mods.show()
                 continue
+            if parts == ["game"]:
+                game.show()
+                continue
             if parts[0] == "whitelist":
                 whitelist.command(parts[1:])
                 continue
@@ -1702,6 +1736,7 @@ def serve(journal):
                 continue
             if parts == ["shutdown"]:
                 updates.close()
+                game.close()
                 inventory.close()
                 updating = ctl.enabled and ctl.update_pending()
                 if web:
@@ -1733,6 +1768,8 @@ def serve(journal):
                     raise ValueError("Use players [all|alias|group]")
                 ctl.players.show(parts[1] if len(parts) == 2 else "all")
                 continue
+            if parts[0] == "schedule" and schedules.command(parts[1:]):
+                continue
             if parts[0] == "schedule":
                 if parts == ["schedule", "list"] or parts == ["schedule", "preview"]:
                     scheduler.show()
@@ -1747,7 +1784,7 @@ def serve(journal):
                         raise ValueError("Unknown schedule")
                     store.change(edit)
                 else:
-                    raise ValueError("Use schedule list/history/preview or schedule enable/disable NAME")
+                    raise ValueError("Use schedule list/history/preview, schedule enable/disable NAME or schedule mode")
                 continue
             if parts[0] == "update":
                 if parts in (["update", "prepare"], ["update", "prepare", "rollback"]):
@@ -1810,7 +1847,7 @@ def serve(journal):
         except (ValueError, RuntimeError, OSError) as exc:
             ctl.say(f"ERROR: {exc}")
     updates.close()
-    mods.close()
+    game.close()
     inventory.close()
     if web:
         web.close()
