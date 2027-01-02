@@ -233,6 +233,7 @@ def event_text(payload):
         "game_update_available": ("A new version of the ARK server is available; restart these maps to use it", "info"),
         "game_updated": ("The ARK server of this map was updated", "success"),
         "mods_changed": ("Mod list of this map changed; used after the next start", "success"),
+        "mods_partly_changed": ("Mods differ between maps: some maps did not get the new list. Do not travel between them yet", "error"),
         "mods_change_failed": ("Mod list of this map not changed; see the console", "error"),
         "mod_updated": ("A mod was updated on Steam; restart these maps to use it", "info"),
         "join_hint_sent": ("Player told about a survivor on another map", "info"),
@@ -831,7 +832,7 @@ class WebConsole:
         def work():
             ok = False
             try:
-                ok = plan[4].restore(plan[1], plan[2], "web")
+                ok = plan[4].restore(plan[1], plan[2], "web", expected=plan[5][1][plan[1]])
             except ValueError as exc:
                 self.note(f"Restore refused: {exc}", "warning", [plan[1]])
             except Exception:

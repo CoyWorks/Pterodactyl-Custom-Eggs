@@ -76,7 +76,7 @@ The controller remembers in `data/controller.sqlite3` which maps should be onlin
 
 An interrupted operation is never repeated, because a stop or restart could already have been carried out. `history` shows the last 20 operations. They are kept for 90 days. The scheduler keeps its own record of each due moment, which prevents a schedule from running twice.
 
-If the file cannot be used, autostart and schedules are refused and the console explains why. Saving, stopping and starting by hand continue to work. A disk that is full is the most likely cause. If the file is damaged: run `update prepare`, stop the controller, delete `data/controller.sqlite3` and start again. Maps then start as after a first installation.
+If the file cannot be used, autostart and schedules are refused and the console explains why. Saving, stopping and starting by hand continue to work. A disk that is full is the most likely cause. If the file is damaged: run `update prepare`, stop the controller, delete `data/controller.sqlite3` and start again. Maps then start as after a first installation. A map with an unfinished restore stays blocked, also then; see [Backups](PANEL_BACKUPS.md#restore-a-world).
 
 Only one controller process can use the same files.
 

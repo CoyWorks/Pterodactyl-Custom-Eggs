@@ -77,3 +77,5 @@ After the update, autostart is skipped once, so a map that was offline stays off
 `latest` installs the newest stable release of this egg at the moment of the reinstall; it never updates by itself.
 
 For nodes without access to GitHub, see [Manual upgrade](UPGRADING.md).
+
+`update prepare` is remembered only when the controller stops normally. If it is killed before that, the next start is an ordinary one: running maps are left alone, but maps that should be online and are offline are started. Do you work on the files of a map meanwhile, then stop that map with the controller first, so that it stays offline.

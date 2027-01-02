@@ -225,6 +225,23 @@ class RetentionTests(BackupCase):
         rows = self.rows([0, 1]) + self.rows([2], locked=True) + self.rows([3], kind="other") + self.rows([4], kind="safety") + self.rows([5], status="busy") + self.rows([6])
         self.assertEqual([row["uuid"] for row in doomed(rows, {"last": 1, "daily": 0, "weekly": 0})], ["6", "1"])
 
+    def test_only_the_world_in_use_proves_a_new_save(self):
+        spec, name = self.config["servers"]["island"], WORLDS + "/TheIsland.ark"
+        facts = {"worlds": {"TheIsland.ark": [9, 1000], "Other.ark": [9, 2000]}}
+        check = self.panel.newest_save
+        spec["save_verification"] = {"file": name}
+        check("island", spec, facts, 1050.9)
+        with self.assertRaisesRegex(RuntimeError, "900 seconds older.*clocks"):
+            check("island", spec, facts, 1900)
+        spec["save_verification"] = {"enabled": True, "file": name}  # the same clock, so no margin
+        check("island", spec, facts, 1000.9)
+        with self.assertRaisesRegex(RuntimeError, "50 seconds older than the save that was just made$"):
+            check("island", spec, facts, 1050)
+        check("island", spec, facts, None)
+        spec["save_verification"] = {}
+        check("island", spec, facts, 1900)
+        self.assertIn("which one is in use is not checked", self.said[-1])
+
     def test_nothing_is_removed_when_backups_are_not_read_back(self):
         self.config["backup"].update(retain={"last": 1, "daily": 0, "weekly": 0}, verify=False)
         for _ in range(3):
@@ -338,6 +355,50 @@ class RestoreTests(BackupCase):
         self.assertEqual(self.api.events, [("start", RAGNAROK)])
         self.assertIn("THE LAST RESTORE DID NOT FINISH", "\n".join(self.said))
         self.assertIn("operation_interrupted", [event["kind"] for event in self.events])
+        # The database is damaged, or removed to repair it: the map stays blocked, also for an operator.
+        for damage in (lambda: path.write_bytes(b"damaged" * 100), path.unlink):
+            self.ctl.journal.close()
+            damage()
+            self.ctl.journal = Journal(path, say=self.said.append)
+            self.assertFalse(self.start())
+            self.assertFalse(self.ctl.run("restart", ["island"]))
+        # A mark that cannot be removed keeps blocking, now and after a restart.
+        with unittest.mock.patch("ark_journal.os.unlink", side_effect=PermissionError), self.assertRaises(ValueError):
+            self.panel.accept("island")
+        self.assertFalse(self.start())
+        self.panel.accept("island")
+        self.assertTrue(self.start())
+        self.assertEqual(Journal(path).unfinished, set())
+
+    def test_no_start_when_the_marks_cannot_be_read(self):
+        with unittest.mock.patch("ark_journal.os.listdir", side_effect=PermissionError):
+            self.ctl.journal = Journal(pathlib.Path(tempfile.gettempdir()) / "none" / "journal.sqlite3", say=self.said.append)
+        self.assertFalse(self.start())
+        self.assertIn("data folder", "\n".join(self.said))
+        self.api.states[ISLAND] = "running"
+        self.assertTrue(self.ctl.run("save", ["island"]))
+        self.assertTrue(self.ctl.run("stop", ["island"]))
+
+    def test_a_restore_that_did_nothing_is_noticed(self):
+        self.api.files[ISLAND] = dict(WORLD)  # the same sizes as in the backup
+        modified = {"at": self.now()}
+        listing = self.api.list_files
+
+        def listed(sid, folder):
+            data = listing(sid, folder)["data"]
+            return {"data": [{"attributes": {**item["attributes"], "modified_at": dt.datetime.fromtimestamp(modified["at"], dt.timezone.utc).isoformat()}} for item in data]}
+        self.api.list_files = listed
+        self.api.restore_backup = lambda sid, number: self.api.statuses.update({sid: [None]})
+        self.assertFalse(self.panel.restore("island", self.uuid, "web"))
+        self.assertIn("TheIsland.ark was not replaced", self.said[-2])
+        self.assertFalse(self.start())
+        modified["at"] = START  # untouched since the backup, so it is the same file
+        self.assertTrue(self.panel.restore("island", self.uuid, "web"))
+
+    def test_a_confirmed_restore_belongs_to_one_server(self):
+        with self.assertRaisesRegex(ValueError, "another server"):
+            self.panel.restore("island", self.uuid, "web", expected="fedcba98")
+        self.assertEqual(self.api.restores, [])
 
     def test_nothing_is_replaced_without_a_good_safety_backup(self):
         self.api.cut_safety = True

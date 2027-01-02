@@ -24,7 +24,7 @@ By default backups are stored on the node itself. **When the disk of the node fa
 
 The panel allows two backups per server per ten minutes by default. Keep that in mind with `policy`.
 
-**Every backup is read back.** The controller downloads it, compares the checksum with the one of the panel, reads every file in it and looks for the world of this map. A backup right after a save must also contain that save; the clocks of the controller and the node may differ by one minute. The page shows how many survivors and tribes were found. This proves that the backup is complete and readable, not that ARK accepts the world. The controller must be able to reach the node on its public address for this. If that is not possible, set `"verify": false`. Backups are then not checked, old ones are never removed automatically, and the controller cannot restore.
+**Every backup is read back.** The controller downloads it, compares the checksum with the one of the panel, reads every file in it and looks for the world of this map. A backup right after a save must also contain that save. With [save verification](SAVE_VERIFICATION.md) this is exact; without it, the clocks of the controller and the node may differ by one minute. Set `save_verification.file` when the folder holds more than one world. The page shows how many survivors and tribes were found. This proves that the backup is complete and readable, not that ARK accepts the world. The controller must be able to reach the node on its public address for this. If that is not possible, set `"verify": false`. Backups are then not checked, old ones are never removed automatically, and the controller cannot restore.
 
 ## Clean up
 
@@ -39,10 +39,10 @@ Use a backup limit of at least the sum of the three numbers plus 3, so that ther
 
 1. Stop the map. The controller refuses while it is not offline.
 2. Select **Restore…** and type `RESTORE`.
-3. The controller reads the backup back, makes a **safety backup** of the current world and reads that back too, restores the files, and compares the size of the world and of every survivor and tribe file with the backup. Without a good safety backup nothing is replaced. Only a map that has no world yet needs none.
+3. The controller reads the backup back, makes a **safety backup** of the current world and reads that back too, restores the files, and compares the size of the world and of every survivor and tribe file with the backup. A file that was not replaced is noticed by its time. The contents are not compared again, so look at the world after you start it. Without a good safety backup nothing is replaced. Only a map that has no world yet needs none.
 4. Start the map yourself and look at the world. If it is not what you wanted, restore the backup marked **before a restore**.
 
-If something fails before step 3 replaces files, nothing was changed. If it fails while files are replaced, the world can be incomplete. The map then does not start from the controller, in any way, also not after a restart of the controller. Restore again, or look at the files yourself and select **I checked this world** (`backup accept MAP`). The controller cannot block **Start** in the panel itself, so do not use that.
+If something fails before step 3 replaces files, nothing was changed. If it fails while files are replaced, the world can be incomplete. The map then does not start from the controller, in any way, also not after a restart of the controller. Restore again, or look at the files yourself and select **I checked this world** (`backup accept MAP`). The mark is a file `restore-unfinished.SERVER_ID` in `data/`, so it also survives a damaged history; do not remove it by hand. The controller cannot block **Start** in the panel itself, so do not use that.
 
 The server is never emptied first. Survivors and tribes that were created after the backup therefore keep their files. Files with the same name are replaced.
 

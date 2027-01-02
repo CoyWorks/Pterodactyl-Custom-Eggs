@@ -5,6 +5,7 @@ The journal explains and remembers; it never repeats an operation. The panel sta
 authority on the real state of a map. If the journal cannot be used, automatic starts and
 schedules are refused, while an operator can still save, stop and start maps.
 """
+import contextlib
 import json
 import os
 import sqlite3
@@ -16,6 +17,7 @@ KEEP_SECONDS = 90 * 86400
 KEEP_OPERATIONS = 5000
 KEEP_EVENTS = 20000
 PRUNE_EVERY = 200
+MARK = "restore-unfinished."  # file name, followed by the server ID
 # Only these fields are stored. Values are fixed texts and names made by the controller itself.
 EVENT_FIELDS = ("action", "source", "schedule", "status", "previous", "reason", "version", "mode", "server", "setting", "user")
 # "resume": stopped only because the controller itself was stopped.
@@ -29,14 +31,15 @@ class Journal:
         self.failed = False
         self.db = None
         self.wanted = {}
-        self.unfinished = set()  # server IDs with a world that a restore may have left incomplete
+        self.folder = None if path == ":memory:" else os.path.dirname(os.path.abspath(path))
+        self.unfinished, self.unreadable = set(), False  # server IDs with a world that a restore may have left incomplete
+        self.marks()
         try:
             if path != ":memory:" and not os.path.lexists(path):
                 os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             self.db = sqlite3.connect(path, timeout=5, check_same_thread=False, isolation_level=None)
             self.prepare()
             self.wanted = dict(self.db.execute("SELECT server, state FROM desired"))
-            self.unfinished = {item for item, in self.db.execute("SELECT item FROM seen WHERE kind = 'restore_unfinished'")}
         except (sqlite3.Error, OSError, ValueError) as exc:
             self.fail(exc)
 
@@ -145,18 +148,58 @@ class Journal:
 
     # --- Worlds that may be incomplete ---
 
+    # One file per server next to the database, so that a damaged or removed database cannot hide them.
+
+    def marks(self):
+        """Read the marks at the start. When that is impossible, every world counts as unfinished."""
+        if self.folder is None:
+            return
+        try:
+            self.unfinished = {name.removeprefix(MARK) for name in os.listdir(self.folder) if name.startswith(MARK)}
+        except OSError as exc:
+            self.unreadable = True
+            self.say(f"UNFINISHED RESTORES UNKNOWN ({type(exc).__name__}): the data folder cannot be read, so no map is started. Saving and stopping still work.")
+
+    def held(self, server):
+        return self.unreadable or server in self.unfinished
+
+    def sync(self):
+        number = os.open(self.folder, os.O_RDONLY)
+        try:
+            os.fsync(number)
+        finally:
+            os.close(number)
+
     def hold(self, server):
         """Durable before the first file of a world is replaced. False when it cannot be recorded."""
         with self.lock:
-            if not self.execute("INSERT OR REPLACE INTO seen VALUES ('restore_unfinished', ?, ?)", (server, self.wall())):
+            try:
+                if self.folder is not None:
+                    number = os.open(os.path.join(self.folder, MARK + server), os.O_CREAT | os.O_WRONLY, 0o600)
+                    try:
+                        os.fsync(number)
+                    finally:
+                        os.close(number)
+                    self.sync()
+            except OSError:
                 return False
             self.unfinished.add(server)
             return True
 
     def release(self, server):
+        """False when the mark could not be removed; the map then stays blocked."""
         with self.lock:
-            self.execute("DELETE FROM seen WHERE kind = 'restore_unfinished' AND item = ?", (server,))
+            if self.unreadable:
+                return False
+            try:
+                if self.folder is not None:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(os.path.join(self.folder, MARK + server))
+                    self.sync()
+            except OSError:
+                return False
             self.unfinished.discard(server)
+            return True
 
     # --- Operations ---
 

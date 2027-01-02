@@ -17,6 +17,8 @@ This does the same as a normal update: it keeps settings, keys and data, and sav
 
 An older version may refuse settings that it does not know, and cannot read a newer history (`data/controller.sqlite3`). Without that history it does not start maps by itself. Every update therefore keeps the program, `config/` and `data/` of that moment together in `pre-install.DATE.bak`. Keys are not copied; they stay in `secrets/`.
 
+**Not while a restore is unfinished.** Older versions do not know the block on such a map and would start it. First finish the restore, or accept the world. `data/` must not contain a file `restore-unfinished.*`.
+
 1. Install the old version in the normal way, with `update prepare` first. Do not start the controller yet.
 2. Find the `pre-install.*.bak` folder from the day you updated **away from** that version.
 3. Move the current `config` and `data` folders somewhere else, and copy `config` and `data` from that folder to the server root.
