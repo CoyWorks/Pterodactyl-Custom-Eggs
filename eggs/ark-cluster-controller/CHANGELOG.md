@@ -8,6 +8,9 @@
 - **Make it day** in the dashboard, `/ark day` in Discord and `day` in the console: morning on a running map, and an attempt to stop rain and fog. See [Day, rain and fog](docs/DAYTIME.md).
 - The join page has a button to copy an address and one to open the server window of Steam. The Join button is only shown for IP addresses, because Steam does not accept names any more. `/ark join` can open the page. See [Join page](docs/JOIN_PAGE.md).
 - A map that is restarted in the panel is no longer called degraded right away. The controller missed the moment that it was offline, and counted the start from the previous one.
+- Maps have the same name everywhere, such as The Island, in the dashboard, Discord and the join page.
+- Removed: the automatic move of files from versions before 0.6, and `update prepare rollback`. See [Very old versions](docs/UPGRADING.md#very-old-versions) if `controller.json` is still in the server root.
+- The guides are rewritten for 1.0, with a list of [what was tested](docs/TESTING.md) on a real cluster. Plans and old test scripts are gone.
 
 ## 0.9.0
 
@@ -45,7 +48,7 @@
 - Add a read-only Status page to the dashboard: version, mode, pending maintenance, protection, connected services and upcoming schedules. It replaces the empty Settings page.
 - Move the program to the `app` folder. `controller.py` and `ark_setup.py` stay in the server root as start files, so the startup command and the setup command do not change.
 - Move configuration to `config`, keys to `secrets` and data to `data`. The controller does this itself at its first start and refuses to choose between different versions of a file. `secrets` is excluded from panel backups.
-- Add `update prepare rollback` for going back to 0.5.0. See [Upgrading](docs/UPGRADING.md#going-back-to-050).
+- Add `update prepare rollback` for going back to 0.5.0.
 - Remember operations and the wanted state of each map in `data/controller.sqlite3`. **Changed behavior:** autostart no longer starts a map that an operator or schedule stopped earlier; type `start` to bring it online. Maps that went down only because the controller stopped still start.
 - An operation that was cut off, for example by a node restart, is reported at the next start together with the current state of the maps. It is never repeated.
 - The dashboard shows players, CPU, memory and running time per map, the action that is running, the next scheduled action and maps that should be online but are not. Unavailable buttons explain why when you point at them.
@@ -66,7 +69,7 @@
 ## 0.5.0 — First stable release with guided setup and dashboard
 
 - Same functionality as 0.5.0-rc.4. It combines the guided setup and `check`, the private dashboard with messages to players, updates that keep the maps running, health monitoring and Discord notifications.
-- Read-only by default. The backup integration and the dashboard remain experimental. See [staging acceptance](docs/STAGING_ACCEPTANCE.md) for what has been tested.
+- Read-only by default. The backup integration and the dashboard remain experimental.
 
 ## 0.5.0-rc.4
 

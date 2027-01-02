@@ -43,7 +43,6 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | version | Show the running controller version and mode. |
 | update check | Look for a newer controller release on GitHub now. Reports only; never installs. |
 | update prepare / update cancel | For 10 minutes, let the next controller stop, restart or reinstall leave all maps running; see [Updating](INSTALLATION.md#updating). Blocks other actions meanwhile. |
-| update prepare rollback | The same, but for going [back to 0.5.0](UPGRADING.md#going-back-to-050): at the stop, configuration, keys and data move back to the server root. |
 | schedule list / schedule preview | Show configured schedules and next times. |
 | schedule history | Show recent execution claims and results. |
 | schedule enable NAME / schedule disable NAME | Edit an existing schedule's enabled flag. |

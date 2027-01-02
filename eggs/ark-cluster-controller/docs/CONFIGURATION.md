@@ -1,6 +1,6 @@
 # Configuration and security
 
-The controller reads these files at startup. Configuration is in `config/`, keys are in `secrets/` and files that the controller maintains itself are in `data/`. Files of 0.5.0 and older in the server root are moved there automatically; see [Upgrading](UPGRADING.md#layout-change-in-060).
+The controller reads these files at startup. Configuration is in `config/`, keys are in `secrets/` and files that the controller maintains itself are in `data/`. See [Files](UPGRADING.md#files).
 
 - `config/controller.json`: instance configuration; use the provided example as a template.
 - `secrets/api.key`: one Client API token; store securely, never commit it.
@@ -20,7 +20,7 @@ The controller reads these files at startup. Configuration is in `config/`, keys
 | servers | Required | Mapping of unique lowercase aliases to objects with an eight-character Pterodactyl identifier and optional non-empty single-line save_command (default saveworld). |
 | groups | {} | Named lists of existing aliases. Names must not collide with maps or all. |
 
-Each map optionally has `enabled` (defaults to true for v0.1 configurations). Disabled maps remain visible to status but are excluded from all game actions, including controller autostart and shutdown. Changing a roster entry never sends a power or game command. Optional `query_host` + `query_port` and `rcon_host` + `rcon_port` pairs store endpoint metadata. RCON host/port are required for an enabled, running map to save. Health monitoring uses the optional query endpoint when enabled. Place no secrets in these fields.
+Each map optionally has `enabled` (default `true`). Disabled maps remain visible to status but are excluded from all game actions, including controller autostart and shutdown. Changing a roster entry never sends a power or game command. Optional `query_host` + `query_port` and `rcon_host` + `rcon_port` pairs store endpoint metadata. RCON host/port are required for an enabled, running map to save. Health monitoring uses the optional query endpoint when enabled. Place no secrets in these fields.
 
 ## Runtime configuration
 
@@ -32,7 +32,7 @@ For ARK SE the required save command is `saveworld` (case insensitive). Missing 
 
 ### Permissions
 
-The token should belong to a dedicated non-admin user with access only to selected servers. Control → Start and Stop plus resource access are required; the controller no longer uses Console permission for SaveWorld. Console permission allows arbitrary game console commands on the allowed servers, not just saving; a stolen token is therefore sensitive. The controller's interface is not a security boundary. Do not grant the service account access to unrelated servers, filesystem, startup variables, users, backups, databases or allocations.
+The token should belong to a dedicated non-admin user with access only to selected servers. Control → Start and Stop are required. Give other permissions only for the functions you use; see [Installation](INSTALLATION.md#dedicated-client-api-account). Console permission is not used. Console permission allows arbitrary game console commands on the allowed servers, not just saving; a stolen token is therefore sensitive. The controller's interface is not a security boundary. Do not grant the service account access to unrelated servers, or to users, databases and allocations.
 
 TLS verification is left enabled. API redirects are rejected to prevent leaking the token. No credential appears in the Egg JSON or startup command. Use filesystem permissions 0600 for api.key and a secure backup strategy; the standard Pterodactyl backup exclusion is not an absolute guarantee for every backup mechanism. Revoke and replace compromised keys through the service account.
 
@@ -46,9 +46,9 @@ A Pterodactyl container marked running means only the controller process is runn
 
 The optional `health` object enables read-only monitoring and controls intervals, timeouts, thresholds and startup grace. See [Health Monitoring](HEALTH.md) for all settings and query-port requirements. Existing configurations default to monitoring disabled.
 
-## Optional maintenance features (0.3.0-dev)
+## Optional functions
 
-The `players`, `scheduler`, `backup` and `discord` sections are optional and disabled by default. See the [example configuration](../controller.example.json), [maintenance policy and schedules](MAINTENANCE.md), [backup bridge](BACKUP.md) and [Discord notification setup](DISCORD.md). Credentials remain in protected key files rather than JSON. Enable only after verifying fresh RCON and staging behavior.
+The `players`, `scheduler`, `backup` and `discord` sections are optional and disabled by default. See the [example configuration](../controller.example.json), [maintenance policy and schedules](MAINTENANCE.md), [backups](PANEL_BACKUPS.md) and [Discord notification setup](DISCORD.md). Credentials remain in protected key files rather than JSON. Enable only after verifying fresh RCON and staging behavior.
 
 ## Per-map SaveWorld file verification
 

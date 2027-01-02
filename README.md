@@ -15,12 +15,12 @@ Download the egg JSON from the [releases page](https://github.com/CoyWorks/Ptero
 ## Repository conventions
 
 - Each egg lives in its own directory under `eggs/`.
-- Each egg is released separately. Its tags start with the directory name, such as `ark-cluster-controller-v0.5.0`, and it has its own release workflow.
+- Each egg is released separately. Its tags start with the directory name, such as `ark-cluster-controller-v1.0.0`, and it has its own release workflow.
 - Generated eggs are reproducible from source.
 - Instance-specific configuration and API keys must never be committed.
 - Test against a non-production environment before deploying to game servers.
 
-This is an independently maintained collection; it is not affiliated with Pterodactyl or Studio Wildcard. The initial egg was derived from a working ARK controller; the generalized version has been tested on an isolated ASE/Pterodactyl staging cluster; see the controller changelog and staging acceptance guide for remaining validation.
+This is an independently maintained collection; it is not affiliated with Pterodactyl or Studio Wildcard.
 
 ## Security
 

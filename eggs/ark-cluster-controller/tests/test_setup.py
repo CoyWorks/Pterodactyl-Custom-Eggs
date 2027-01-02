@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import paths
 import ark_setup
-from ark_paths import FOLDERS, adopt, locate, make_folders, restore
+from ark_paths import FOLDERS, locate, make_folders
 from ark_setup import Wizard, ensure_web_key, prepare_files, protect_keys, run_check
 from ark_web import load_settings
 from test_controller import CONFIG as BASE, FakeApi, module
@@ -58,83 +58,18 @@ class SetupCase(unittest.TestCase):
 
 
 class LayoutTests(SetupCase):
-    OLD = {"controller.json": '{"panel_url": "https://panel.example.com"}', "controller.json.previous": "previous", "webui.json": "web",
-           "api.key": "A", "rcon.island.key": "R", "discord.ops.key": "D", "webui.key": "W", "backup.key": "B",
-           "scheduler-state.json": "{}", ".shutdown-incomplete": "", ".update-prepared": ""}
-
-    def setUp(self):
-        super().setUp()
-        for folder in FOLDERS:
-            (self.root / folder).rmdir()
-
-    def files(self):
-        return {p.relative_to(self.root).as_posix(): p.read_text() for p in self.root.rglob("*") if p.is_file()}
-
-    def write(self, **files):
-        for name, text in files.items():
-            (self.root / name).write_text(text)
-
-    def test_move_and_rollback_keep_every_file(self):
-        self.write(**self.OLD, **{"notes.txt": "mine", "controller.py": "code"})
-        os.utime(self.root / ".update-prepared", (1000, 1000))
-        before = self.files()
-        self.assertTrue(adopt(self.root, self.said.append))
-        self.assertEqual({p.name for p in self.root.iterdir()}, {*FOLDERS, "notes.txt", "controller.py"})
-        self.assertEqual({name: locate(self.root, name).read_text() for name in self.OLD}, self.OLD)
-        self.assertEqual(locate(self.root, ".update-prepared").stat().st_mtime, 1000)  # its age decides about autostart
+    def test_folders_get_the_right_rights(self):
+        (self.root / "secrets").chmod(0o755)
+        make_folders(self.root)
         for folder, mode in FOLDERS.items():
             self.assertEqual((self.root / folder).stat().st_mode & 0o777, mode)
-        self.assertFalse(adopt(self.root, self.said.append))  # repeating changes nothing
-        restore(self.root, self.said.append)
-        self.assertEqual(self.files(), before)
-        self.assertTrue(adopt(self.root, self.said.append))
-
-    def test_interrupted_move_is_completed(self):
-        self.write(**self.OLD)
-        real, calls = os.replace, []
-        def failing(source, target):
-            calls.append(source)
-            if len(calls) == 4:
-                raise OSError("disk")
-            real(source, target)
-        with patch("ark_paths.os.replace", failing), self.assertRaises(OSError):
-            adopt(self.root, self.said.append)
-        adopt(self.root, self.said.append)
-        self.assertEqual({name: locate(self.root, name).read_text() for name in self.OLD}, self.OLD)
-
-    def test_conflicts_move_nothing_and_show_no_contents(self):
-        make_folders(self.root)
-        self.write(**self.OLD)
-        locate(self.root, "api.key").write_text("OTHER-SECRET")
-        before = self.files()
-        with self.assertRaises(ValueError) as caught:
-            adopt(self.root, self.said.append)
-        self.assertIn("api.key and secrets/api.key", str(caught.exception))
-        self.assertNotIn("SECRET", str(caught.exception))
-        self.assertEqual(self.files(), before)
-
-    def test_harmless_duplicates_are_resolved(self):
-        make_folders(self.root)
-        example = json.dumps(EXAMPLE)
-        self.write(**{"controller.json": example, "api.key": "\n", "rcon.island.key": "filled", "webui.key": "same", "scheduler-state.json": "old"})
-        os.utime(self.root / "scheduler-state.json", (1000, 1000))
-        for name, text in (("controller.json", "mine"), ("api.key", "A"), ("rcon.island.key", ""), ("webui.key", "same"), ("scheduler-state.json", "new")):
-            locate(self.root, name).write_text(text)
-        adopt(self.root, self.said.append)
-        self.assertEqual(self.files(), {"config/controller.json": "mine", "config/controller.json.example": example, "secrets/api.key": "A",
-                                        "secrets/rcon.island.key": "filled", "secrets/webui.key": "same",
-                                        "data/scheduler-state.json": "new", "data/scheduler-state.json.older": "old"})
 
     def test_links_are_refused(self):
         with tempfile.TemporaryDirectory() as outside:
-            (self.root / "api.key").symlink_to(pathlib.Path(outside) / "x")
-            with self.assertRaises(ValueError):
-                adopt(self.root, self.said.append)
-            (self.root / "api.key").unlink()
             (self.root / "secrets").rmdir()
             (self.root / "secrets").symlink_to(outside)
-            with self.assertRaises(ValueError):
-                adopt(self.root, self.said.append)
+            with self.assertRaisesRegex(ValueError, "secrets must be an ordinary folder"):
+                make_folders(self.root)
 
 
 class FileTests(SetupCase):

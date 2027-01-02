@@ -1,7 +1,5 @@
 # Quick start
 
-> This guide is for 0.6.0 and newer. In 0.5.0 the same files are directly in the server root, without `config/` and `secrets/`; see the [0.5.0 guide](https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/blob/ark-cluster-controller-v0.5.0/eggs/ark-cluster-controller/docs/QUICKSTART.md).
-
 From nothing to a controlled cluster in about 15 minutes. The controller starts read-only and touches no map until you activate it in step 5.
 
 **You need:** a working Pterodactyl panel with HTTPS, one or more ARK: Survival Evolved servers with RCON enabled, and a node that can reach GitHub and your panel.

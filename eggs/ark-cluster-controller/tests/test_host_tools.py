@@ -1,6 +1,5 @@
 import copy
 import datetime as dt
-import gzip
 import io
 import json
 import os

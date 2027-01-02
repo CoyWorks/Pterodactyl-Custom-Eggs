@@ -1,5 +1,4 @@
 import copy
-import datetime as dt
 import pathlib
 import tempfile
 import unittest
@@ -8,7 +7,7 @@ from unittest.mock import patch
 import paths
 from test_controller import CONFIG, FakeApi, module
 from ark_integrations import TransientMetadataError
-from ark_save_verification import panel_stamp, timestamp_ns, verification_settings, is_fresh
+from ark_save_verification import panel_stamp, timestamp_ns, verification_settings
 
 
 def listing(stamp, filename="TheIsland.ark", size=1024, **extra):

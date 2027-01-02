@@ -19,7 +19,14 @@ PROFILE = re.compile(r"(\d{17,19})\.arkprofile")
 MESSAGE = "You already have a survivor on {map}. To play here with it, join {map} and travel through an obelisk. A new survivor here starts from zero."
 
 
+NAMES = {"island": "The Island", "theisland": "The Island", "center": "The Center", "thecenter": "The Center", "scorchedearth": "Scorched Earth",
+         "crystalisles": "Crystal Isles", "lostisland": "Lost Island"}
+
+
 def title(alias):
+    """The name of a map for people. The same as in app/web/app.js."""
+    if alias in NAMES:
+        return NAMES[alias]
     return re.sub(r"[^A-Za-z0-9 ]", " ", alias).strip().title() or "another map"
 
 

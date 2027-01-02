@@ -22,7 +22,7 @@ from ark_backups import check_rows
 from ark_integrations import backup_settings, webhook_url
 from ark_maintenance import count_players, player_settings
 from ark_inventory import cluster_findings, describe
-from ark_paths import KEY_GLOBS, LayoutError, adopt, is_example, locate, make_folders
+from ark_paths import KEY_GLOBS, LayoutError, is_example, locate, make_folders
 from ark_save_verification import timestamp_ns, verification_settings
 from ark_recovery import restart_mode
 from ark_settings import read_mode
@@ -352,7 +352,7 @@ class Wizard:
 
     def run(self):
         self.say("ARK Cluster Controller setup. Nothing is saved until the end; press Ctrl+C to cancel.\n")
-        adopt(self.root, self.say)
+        make_folders(self.root)
         path = locate(self.root, "controller.json")
         original = path.read_bytes()
         try:

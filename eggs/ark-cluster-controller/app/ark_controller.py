@@ -34,7 +34,7 @@ from ark_journal import AlreadyRunning, InstanceLock, Journal
 from ark_mod_list import ModList, list_settings
 from ark_mods import Mods, mod_check_enabled, startup_mods
 from ark_offsite import Offsite
-from ark_paths import LayoutError, adopt, is_example, locate, restore
+from ark_paths import LayoutError, is_example, locate, make_folders
 from ark_player_list import PlayerList
 from ark_profiles import Profiles
 from ark_recovery import CrashRecovery, restart_mode
@@ -1035,7 +1035,6 @@ class HealthMonitor:
     """Read-only polling; the controller remains the sole power coordinator."""
     BAD = {"unknown", "unreachable", "degraded", "unexpected-offline"}
     GOOD = {"ready", "running-unverified"}
-    NEUTRAL = {"offline", "offline-unclassified", "disabled", "starting", "stopping"}
 
     def __init__(self, ctl, *, probe=a2s_probe, clock=None, wall=time.time, event=None):
         self.ctl = ctl
@@ -1685,9 +1684,9 @@ def console_line(message):
 
 def main():
     try:
-        adopt(ROOT, console_line)
+        make_folders(ROOT)
     except (LayoutError, OSError) as exc:
-        detail = f"{type(exc).__name__}: could not move files to config, secrets and data" if isinstance(exc, OSError) else exc
+        detail = f"{type(exc).__name__}: could not make the folders config, secrets and data" if isinstance(exc, OSError) else exc
         raise SystemExit(f"FILE LOCATION ERROR: {detail}. No map was touched. Correct this under Files and start the controller again.") from None
     try:
         lock = InstanceLock(locate(ROOT, ".instance-lock"))
@@ -1724,7 +1723,6 @@ def serve(journal):
     scheduler = Scheduler(ctl, locate(ROOT, "scheduler-state.json"), atomic_write)
     guard = locate(ROOT, ".shutdown-incomplete")
     update_marker = locate(ROOT, ".update-prepared")
-    rollback = False
 
     def help_text():
         ctl.say("Commands: status [all|alias|group], start/stop/restart/save all|alias|group, help")
@@ -1748,7 +1746,6 @@ def serve(journal):
         ctl.say("      recovery (maps that crashed and their automatic start) | sleep (maps that stop when nobody plays)")
         ctl.say("      history (operations) | history events|problems [MAP]")
         ctl.say("      update check | update prepare | update cancel (stop or reinstall the controller without stopping maps)")
-        ctl.say("      update prepare rollback (as update prepare, but for going back to version 0.5.0)")
         ctl.say("Stop and Restart require a World Saved reply over fresh private RCON; file verification is mandatory where enabled.")
 
     def show_version():
@@ -1820,7 +1817,6 @@ def serve(journal):
                 show_version()
                 continue
             if parts == ["setup"]:
-                adopt(ROOT, ctl.say)  # files that were just placed in the server root
                 prepare_files(ctl.config, ROOT, ctl.say)
                 continue
             if parts[0] == "discover":
@@ -1884,11 +1880,6 @@ def serve(journal):
                 else:
                     shutdown_maps(ctl, guard)
                 notifier.close()
-                if rollback and (updating or not ctl.enabled):
-                    try:
-                        restore(ROOT, ctl.say)
-                    except (LayoutError, OSError) as exc:
-                        ctl.say(f"WARNING: rollback not prepared: {exc}. Move the files back by hand; see the upgrade guide.")
                 journal.event({"kind": "controller_stopped", "reason": "update prepared; maps left running" if updating else "normal stop"})
                 ctl.say("Controller shutting down.")
                 return
@@ -1921,19 +1912,14 @@ def serve(journal):
                     raise ValueError("Use schedule list/history/preview, schedule enable/disable NAME or schedule mode")
                 continue
             if parts[0] == "update":
-                if parts in (["update", "prepare"], ["update", "prepare", "rollback"]):
-                    rollback = False
+                if parts == ["update", "prepare"]:
                     ctl.prepare_update(scheduled=lambda: bool(scheduler.pending))
-                    rollback = len(parts) == 3
-                    if rollback:
-                        ctl.say("ROLLBACK: when the controller stops, configuration, keys and data move back to the server root for version 0.5.0.")
                 elif parts == ["update", "cancel"]:
-                    rollback = False
                     ctl.cancel_update()
                 elif parts == ["update", "check"]:
                     updates.check(manual=True)
                 else:
-                    raise ValueError("Use update check, update prepare, update prepare rollback or update cancel")
+                    raise ValueError("Use update check, update prepare or update cancel")
                 continue
             if parts[0] == "maintenance":
                 if parts == ["maintenance", "status"]:
