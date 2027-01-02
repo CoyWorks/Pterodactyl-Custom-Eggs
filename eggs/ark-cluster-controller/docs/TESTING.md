@@ -35,6 +35,20 @@ Between 29 December 2026 and 2 January 2027, with versions 0.5.0 to 0.10.0-rc.4 
 | Player check | Steam and Epic players, each on their own |
 | Coordinated restore of all maps with the transfer folder | A full drill with the [host tools](../backup/host_tools/README.md) |
 
+## Needed before 1.0
+
+| Test | Good when |
+| --- | --- |
+| Normal restore with the panel | World, survivors and tribes are back |
+| Controller stopped during a restore | The map does not start afterwards, until a restore succeeds or you accept the world |
+| Restore of a copy to a new server | Only that server changed |
+| Remove a mod | The backup before it can be restored |
+| Player list and a settings profile | In place before the map starts |
+| Steam and Epic players | Both are counted |
+| Restore of all maps with the transfer folder | Worlds and transferred items belong together |
+
+Simulated at every change: a damaged or removed history, a changed configuration during a copy or restore, clocks that differ, and going back to an older version.
+
 ## Test it on your own cluster
 
 Use a map that may break, or the steps that change nothing, before you rely on the controller:

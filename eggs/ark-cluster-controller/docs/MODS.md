@@ -26,7 +26,7 @@ Whether a restart also downloads an update depends on how your server installs m
 
 - **Undo last change** puts back the previous list of one map, after a preview.
 - **Does not have your saved list** means that somebody changed the mods in the panel. Use the saved list again, or change your list.
-- One map can fail while the others succeed. You see it in the activity, with the reason in the console. Preview and save again when it is solved.
+- **One map can fail while the others succeed.** The maps then have different mods, and players who travel with items or dinos of a missing mod can lose them. You get the event `mods_partly_changed`. Do not restart the maps that did get the new list; solve the reason in the console, then preview and save again.
 
 ### What it needs
 

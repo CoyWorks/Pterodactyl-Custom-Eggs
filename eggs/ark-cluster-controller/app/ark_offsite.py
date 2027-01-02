@@ -133,17 +133,24 @@ class Offsite:
         return settings["offsite"] if settings["enabled"] else None
 
     def bucket(self):
-        return self.bucket_class(self.settings(), load_key(self.key_path))
+        """The storage with the settings of this moment; one operation uses one of these from start to end."""
+        settings = self.settings()
+        if not settings:
+            raise StorageError("copies outside the node are turned off")
+        bucket = self.bucket_class(settings, load_key(self.key_path))
+        bucket.settings = settings
+        return bucket
 
     # --- Reading ---
 
-    def rows(self, *, refresh=False):
+    def rows(self, *, refresh=False, bucket=None):
         """{alias: copies, newest first}, in the form that the retention rules also use."""
-        settings, now = self.settings(), self.ctl.clock()
+        settings, now = bucket.settings if bucket else self.settings(), self.ctl.clock()
         if not refresh and self.cache and self.cache[1] == settings and now - self.cache[0] < FRESH_SECONDS:
             return self.cache[2]
-        found = {}
-        for name, size in self.bucket().list(settings["prefix"] + "/").items():
+        found, bucket = {}, bucket or self.bucket()
+        settings = bucket.settings
+        for name, size in bucket.list(settings["prefix"] + "/").items():
             alias, _, file = name.removeprefix(settings["prefix"] + "/").partition("/")
             match = OBJECT.fullmatch(file)
             if match and size:
@@ -163,10 +170,11 @@ class Offsite:
             raise ValueError("Unknown copy")
         return row
 
-    def check(self, alias, row):
+    def check(self, alias, row, bucket=None, spec=None):
         """Download a copy and read every file in it."""
+        spec = spec or self.ctl.servers[alias]
         try:
-            return self.panel.read(self.bucket().request("GET", row["object"]), world_folder(self.ctl.servers[alias]), row["checksum"], world_name(self.ctl.servers[alias]))
+            return self.panel.read((bucket or self.bucket()).request("GET", row["object"]), world_folder(spec), row["checksum"], world_name(spec))
         except Broken as exc:
             raise BadCopy(f"the copy is not usable: {exc}") from None
         except (OSError, ValueError) as exc:
@@ -224,27 +232,30 @@ class Offsite:
         return good
 
     def copy(self, alias):
-        """Time of the backup that was copied now, or None when there was nothing to do."""
+        """Time of the backup that was copied now, or None when there was nothing to do. The configuration can change
+        meanwhile, so everything here uses the storage and the map as they were at the beginning."""
+        bucket, spec = self.bucket(), self.ctl.servers[alias]
         row = next((row for row in self.panel.rows(alias) if row["kind"] == "world" and row["status"] == "ready" and row["check"] and row["check"]["ok"]), None)
         if row is None:
             return None
-        there = next((copy for copy in self.rows().get(alias, []) if copy["uuid"] == row["uuid"]), None)
+        if self.ctl.servers.get(alias, {}).get("id") != spec["id"]:
+            raise StorageError("the configuration changed meanwhile")
+        there = next((copy for copy in self.rows(bucket=bucket).get(alias, []) if copy["uuid"] == row["uuid"]), None)
         mark = "offsite:" + row["uuid"]
         if there and self.ctl.journal.backup_checks().get(mark, {}).get("ok"):
             return None
         if row["bytes"] > LARGEST:
             raise StorageError("the backup is larger than 5 GB")
         self.copying = alias
-        bucket = self.bucket()
         if there:  # the upload finished earlier, but reading it back did not
             try:
-                self.ctl.journal.backup_checked(mark, True, self.check(alias, there))
+                self.ctl.journal.backup_checked(mark, True, self.check(alias, there, bucket, spec))
                 return row["created"]
             except BadCopy:
                 bucket.delete(there["object"])
         stamp = dt.datetime.fromtimestamp(row["created"], dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        name = f"{self.settings()['prefix']}/{alias}/{stamp}_{row['uuid']}_{row['checksum'].removeprefix('sha1:')}.tar.gz"
-        url = self.ctl.api.backup_url(self.ctl.sid(alias), row["uuid"])
+        name = f"{bucket.settings['prefix']}/{alias}/{stamp}_{row['uuid']}_{row['checksum'].removeprefix('sha1:')}.tar.gz"
+        url = self.ctl.api.backup_url(spec["id"], row["uuid"])
         try:
             source = self.panel.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60)
         except OSError as exc:
@@ -255,7 +266,7 @@ class Offsite:
         self.cache = None
         copy = {**row, "object": name}
         try:
-            self.ctl.journal.backup_checked(mark, True, self.check(alias, copy))
+            self.ctl.journal.backup_checked(mark, True, self.check(alias, copy, bucket, spec))
         except BadCopy:
             bucket.delete(name)  # never keep something that looks like a copy but is not
             raise
@@ -267,8 +278,8 @@ class Offsite:
     def prune(self, alias, bucket):
         """Only directly after a new copy was read back."""
         try:
-            rows = self.rows(refresh=True).get(alias, [])
-            for row in doomed(rows, self.settings()["retain"], {row["uuid"] for row in rows[:1]}):
+            rows = self.rows(refresh=True, bucket=bucket).get(alias, [])
+            for row in doomed(rows, bucket.settings["retain"], {row["uuid"] for row in rows[:1]}):
                 bucket.delete(row["object"])
                 self.ctl.say(f"{alias}: old copy of {dt.datetime.fromtimestamp(row['created']):%Y-%m-%d %H:%M} removed from the storage.")
             self.cache = None
@@ -283,11 +294,11 @@ class Offsite:
             raise ValueError("Stop the map first; a world can only be restored while the map is offline")
         return {**row, "name": f"the copy of {dt.datetime.fromtimestamp(row['created']):%Y-%m-%d %H:%M}"}
 
-    def restore(self, alias, uuid, source):
+    def restore(self, alias, uuid, source, *, expected=None):
         """Like a normal restore, but the files come from the storage: upload the archive and unpack it."""
-        sid, file = self.ctl.sid(alias) if alias in self.ctl.servers else "", f"ark-restore-{secrets.token_hex(8)}.tar.gz"
+        file = f"ark-restore-{secrets.token_hex(8)}.tar.gz"
 
-        def upload(row):
+        def upload(row, sid):
             # The storage could give other bytes than at the check, so these are checked as well, before they are unpacked.
             with self.bucket().send("GET", row["object"]) as response:
                 stream = Hashed(response)
@@ -295,13 +306,13 @@ class Offsite:
             if stream.size != row["bytes"] or "sha1:" + stream.digest.hexdigest() != row["checksum"]:
                 raise RuntimeError("the copy changed in the storage while it was used")
 
-        def cleanup():
+        def cleanup(sid):
             try:
                 self.ctl.api.delete_files(sid, [file])
             except (RuntimeError, OSError):
                 self.ctl.say(f"{alias}: remove the file {file} from the map yourself; that needs File > Delete.")
         return self.panel.carry_out(alias, source, lambda: self.plan(alias, uuid), lambda row: self.check(alias, row),
-                                    lambda row: self.ctl.api.decompress(sid, file), prepare=upload, cleanup=cleanup)
+                                    lambda row, sid: self.ctl.api.decompress(sid, file), prepare=upload, cleanup=cleanup, expected=expected)
 
     # --- Console and dashboard ---
 

@@ -161,6 +161,10 @@ class ModList:
                 raise ValueError("Controller is read-only or maintenance or an update is pending")
             self.store.change(lambda config: config.update(mod_list=entries))
             done = [self.write(row, source) for row in todo]
+            if any(done) and not all(done):
+                maps = [row["map"] for row, good in zip(todo, done) if not good]
+                self.ctl.say(f"WARNING: the mods now differ between maps; {', '.join(maps)} did not get the new list. Players who travel with items or dinos of a missing mod can lose them.")
+                self.ctl.emit("mods_partly_changed", maps=maps, source=source, reason="some maps did not get the new list")
         return all(done)
 
     def write(self, row, source):

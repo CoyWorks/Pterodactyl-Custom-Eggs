@@ -7,7 +7,9 @@ import tarfile
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
+import unittest.mock
 from unittest import mock
 
 import paths  # noqa: F401
@@ -178,6 +180,25 @@ class CopyTests(OffsiteCase):
         self.assertTrue(self.offsite.sweep())  # the new copy still counts
         self.assertIn("not cleaned up", "\n".join(self.said))
 
+    def test_one_copy_uses_one_storage(self):
+        """The settings change during the upload: the check and the cleaning up stay with the first storage."""
+        self.config["backup"]["offsite"]["retain"] = {"last": 1, "daily": 0, "weekly": 0}
+        self.backup()
+        self.offsite.sweep()
+        self.time += 86400
+        self.backup()
+        put, used = Bucket.put, []
+
+        def changed(bucket, *args):
+            put(bucket, *args)
+            self.config["backup"]["offsite"] = {**SETTINGS, "bucket": "other", "prefix": "elsewhere", "retain": {"last": 5, "daily": 0, "weekly": 0}}
+        with unittest.mock.patch.object(Bucket, "put", changed), unittest.mock.patch.object(self.storage, "open", wraps=self.storage.open) as opened:
+            self.offsite.bucket_class = lambda settings, key: Bucket(settings, key, opener=opened)
+            self.assertTrue(self.offsite.copy("island"))
+            used = {urllib.parse.urlsplit(call.args[0].full_url).path.split("/")[1] for call in opened.call_args_list}
+        self.assertEqual(used, {"ark-backups"})
+        self.assertEqual(len(self.storage.objects), 1)
+
     def test_without_settings_nothing_happens(self):
         self.config["backup"].pop("offsite")
         self.backup()
@@ -229,6 +250,27 @@ class RestoreTests(OffsiteCase):
         self.assertIn("(upload): the copy changed in the storage while it was used. Nothing was changed", self.said[-2])
         self.assertEqual((self.api.files[ISLAND], self.uploads), ({"TheIsland.ark": b"new"}, {}))
         self.assertTrue(self.ctl.run("start", ["island"]))
+
+    def test_a_new_configuration_never_moves_a_restore_to_another_server(self):
+        """The name gets another server while the restore waits for the lock."""
+        other, touched = "fedcba98", []
+        self.api.files[other], self.api.stored[other], self.api.states[other] = {"TheIsland.ark": b"new"}, [], "offline"
+        for name in ("upload", "decompress", "delete_files"):
+            real = getattr(self.api, name)
+            setattr(self.api, name, lambda sid, *rest, real=real: touched.append(sid) or real(sid, *rest))
+        plan = self.offsite.plan
+
+        def moved(alias, uuid):
+            self.ctl.servers["island"]["id"] = other
+            return plan(alias, uuid)
+        with unittest.mock.patch.object(self.offsite, "plan", moved):
+            with self.assertRaisesRegex(ValueError, "another server"):
+                self.offsite.restore("island", self.uuid, "web", expected=ISLAND)
+            self.assertEqual(touched, [])
+            self.assertTrue(self.offsite.restore("island", self.uuid, "console"))
+        self.assertEqual(set(touched), {other})
+        self.assertEqual(self.api.files[ISLAND], {"TheIsland.ark": b"new"})
+        self.assertEqual(self.api.files[other], WORLD)
 
     def test_an_empty_new_server_needs_no_safety_backup(self):
         self.api.files[ISLAND] = {}

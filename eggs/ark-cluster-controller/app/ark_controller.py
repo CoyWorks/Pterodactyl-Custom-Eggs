@@ -732,8 +732,10 @@ class Controller:
             self.record_intent(name, "online")
             self.say(f"{name}: already {current}")
         elif current == "offline":
-            if self.sid(name) in self.journal.unfinished:
+            if self.journal.held(self.sid(name)):
                 self.emit("map_start_blocked", map=name, reason="the last restore did not finish")
+                if self.journal.unreadable:
+                    raise StartBlocked("NOT STARTED: the data folder of the controller cannot be read, so an unfinished restore could be missed. Repair the folder and restart the controller")
                 raise StartBlocked(f"NOT STARTED: the last restore did not finish, so the world can be incomplete. Restore a backup, or check the world and type backup accept {name}")
             if self.before_start:
                 self.before_start(name)  # raises when the map must not start
@@ -935,7 +937,7 @@ class Controller:
         if cmd == "stop":
             return self.stop_group(names, force_players=force_players)
         if cmd == "restart":
-            held = [name for name in names if self.sid(name) in self.journal.unfinished]
+            held = [name for name in names if self.journal.held(self.sid(name))]
             if held:
                 self.say(f"RESTART REFUSED: the last restore of {', '.join(held)} did not finish. Restore a backup, or check the world and type backup accept MAP.")
                 return False

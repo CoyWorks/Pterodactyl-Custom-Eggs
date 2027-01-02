@@ -99,6 +99,7 @@ class ModListTests(unittest.TestCase):
         self.ctl.log = said.append
         self.assertFalse(self.list.apply(entries, rows))
         self.assertEqual(self.values, {ISLAND: B, RAGNAROK: f"{A},{C}"})  # the other map still succeeds
+        self.assertIn(("mods_partly_changed", ["island"]), [(event["kind"], event.get("maps")) for event in self.events])
         self.assertTrue(any("changed in the panel meanwhile" in line for line in said))
         self.api.set_variable = lambda *_: (_ for _ in ()).throw(RuntimeError("API HTTP 403: startup/variable"))
         self.assertFalse(self.save(entries))
