@@ -27,6 +27,8 @@ ASSETS = ("/", "/style.css", "/app.js")
 READ = {"viewer": ("/api/state", "/api/history")}
 WRITE = {"operator": ("/api/prepare", "/api/action", "/api/broadcast", "/api/countdown/cancel")}
 
+OPERATE = ("start", "save", "stop", "restart", "day")  # of /api/prepare and /api/action; backups are for administrators
+
 _actor = threading.local()
 
 

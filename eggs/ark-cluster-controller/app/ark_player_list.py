@@ -226,11 +226,13 @@ class PlayerList:
         try:
             self.ctl.api.write_file(sid, f"{FOLDER}/{FILE}", new)
         except Exception:
-            # An error does not prove that nothing was written.
-            if self.fetch(sid) != new:
-                raise
+            pass  # an error does not prove that nothing was written: look at the file
         if self.fetch(sid) != new:
-            raise RuntimeError(f"the new list could not be confirmed; the copy of the old one is {FILE}{COPY}")
+            # A half-written list could keep players out, so the old one goes back.
+            self.ctl.api.write_file(sid, f"{FOLDER}/{FILE}", raw or b"")
+            if (self.fetch(sid) or b"") != (raw or b""):
+                raise RuntimeError(f"the new list could not be confirmed; the copy of the old one is {FILE}{COPY}")
+            raise RuntimeError("the panel did not store the new list; the old one is in place")
         self.seen[sid] = (self.ctl.clock(), wanted, 0, None)
         self.confirm(sid, wanted)
         self.ctl.say(f"{alias}: player list updated, {len(wanted)} player(s).")

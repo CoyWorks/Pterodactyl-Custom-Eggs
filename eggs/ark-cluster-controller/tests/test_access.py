@@ -139,6 +139,12 @@ class RequestTests(test_web.WebTests):
         self.wait()
         self.assertEqual(self.calls, [("start", ["island"])])
         self.assertIn("Web console: start requested for island by otto", self.said)
+        for name in ("vera", "otto", "olga"):  # not in the list of actions, also not for all maps
+            for action in ("backup", "restore", "broadcast", "update", None):
+                with self.subTest(name=name, action=action):
+                    self.assertEqual(self.ask(name, "/api/action", {"action": action, "target": "island"})[0], 403)
+        challenge = self.ask("olga", "/api/prepare", {"action": "stop", "target": "island"})[1]  # a confirmation belongs to one person
+        self.assertEqual(self.ask("otto", "/api/action", {"action": "stop", "target": "island", "token": challenge["token"], "confirmation": challenge["phrase"]})[0], 409)
         challenge = self.ask("otto", "/api/prepare", {"action": "stop", "target": "island"})[1]
         for extra in ({"force": True}, {"delay": 60}):
             with self.subTest(extra):

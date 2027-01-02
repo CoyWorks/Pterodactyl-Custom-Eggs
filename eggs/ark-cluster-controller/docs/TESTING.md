@@ -4,6 +4,8 @@ Automated tests run at every change, on simulated panels and maps. They cannot p
 
 ## Seen on a real cluster
 
+Between 29 December 2026 and 2 January 2027, with versions 0.5.0 to 0.10.0-rc.4 of the controller. The versions of the panel, Wings and the game were not recorded.
+
 | Function | Result |
 | --- | --- |
 | Update with a running map | The map kept running |
@@ -25,6 +27,8 @@ Automated tests run at every change, on simulated panels and maps. They cannot p
 | Function | What is missing |
 | --- | --- |
 | Copies outside the node | A real panel and provider; tested with a real S3 server and a simulated panel |
+| Player list | Writing it to a real map |
+| A map that stays blocked after an unfinished restore | Tested with a simulated panel |
 | Settings profiles | Applying one to a real map |
 | Mod list | Changing and removing a mod on a real map |
 | Rain and fog | Whether the commands work, per map |

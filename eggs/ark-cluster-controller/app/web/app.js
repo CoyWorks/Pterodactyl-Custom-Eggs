@@ -1076,6 +1076,19 @@ function drawBackups(page) {
     head.append(node("h2", title(m.map)), make);
     card.append(head);
     if (m.restoring) card.append(node("p", "Restoring; do not start this map.", "warning"));
+    if (m.unfinished) {
+      const accept = action("I checked this world", () => {
+        if (confirm("Allow " + title(m.map) + " to start with the world that is there now? It can be incomplete."))
+          backupAction(() => post("/api/backups/accept", { map: m.map }));
+      });
+      card.append(
+        line(
+          "The last restore did not finish",
+          ["The world can be incomplete, so this map does not start. Restore a backup again."],
+          accept,
+        ),
+      );
+    }
     if (m.error) card.append(node("p", m.error, "warning"));
     const own = m.rows.filter((row) => row.kind !== "other"),
       others = m.rows.length - own.length;

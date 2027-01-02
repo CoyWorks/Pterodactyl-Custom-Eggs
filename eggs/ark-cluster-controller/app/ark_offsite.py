@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from ark_backups import Broken, doomed, world_folder
+from ark_backups import Broken, doomed, Hashed, world_folder, world_name
 from ark_integrations import USER_AGENT, backup_settings
 
 SWEEP_SECONDS = 3600
@@ -166,7 +166,7 @@ class Offsite:
     def check(self, alias, row):
         """Download a copy and read every file in it."""
         try:
-            return self.panel.read(self.bucket().request("GET", row["object"]), world_folder(self.ctl.servers[alias]), row["checksum"])
+            return self.panel.read(self.bucket().request("GET", row["object"]), world_folder(self.ctl.servers[alias]), row["checksum"], world_name(self.ctl.servers[alias]))
         except Broken as exc:
             raise BadCopy(f"the copy is not usable: {exc}") from None
         except (OSError, ValueError) as exc:
@@ -288,8 +288,12 @@ class Offsite:
         sid, file = self.ctl.sid(alias) if alias in self.ctl.servers else "", f"ark-restore-{secrets.token_hex(8)}.tar.gz"
 
         def upload(row):
-            with self.bucket().send("GET", row["object"]) as stream:
+            # The storage could give other bytes than at the check, so these are checked as well, before they are unpacked.
+            with self.bucket().send("GET", row["object"]) as response:
+                stream = Hashed(response)
                 self.ctl.api.upload(sid, file, stream, row["bytes"], self.panel.open)
+            if stream.size != row["bytes"] or "sha1:" + stream.digest.hexdigest() != row["checksum"]:
+                raise RuntimeError("the copy changed in the storage while it was used")
 
         def cleanup():
             try:

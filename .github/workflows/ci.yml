@@ -11,29 +11,45 @@ jobs:
   controller:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s eggs/ark-cluster-controller/tests -v
       - run: python eggs/ark-cluster-controller/build_egg.py --check
-      - name: Fresh install and upgrade from 0.8.0 with the real installer image
+      - name: Unused code and JavaScript syntax
+        run: |
+          pip install --quiet pyflakes==3.4.0
+          python -m pyflakes eggs/ark-cluster-controller/app eggs/ark-cluster-controller/backup eggs/ark-cluster-controller/build_egg.py
+          node --check eggs/ark-cluster-controller/app/web/app.js
+      - name: Fresh install, upgrade and going back with the real installer image
         run: |
           python eggs/ark-cluster-controller/build_egg.py --release dist
-          mkdir -p new old fresh upgrade
+          mkdir -p new fresh
           tar -xzf dist/ark-cluster-controller.tar.gz -C new
-          curl -fsSL --retry 3 https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases/download/ark-cluster-controller-v0.8.0/ark-cluster-controller.tar.gz | tar -xz -C old
           install() { docker run --rm -v "$PWD/$1:/bundle:ro" -v "$PWD/$2:/mnt/server" --entrypoint ash ghcr.io/pterodactyl/installers:alpine /bundle/install.sh /mnt/server; }
-          # Without a configured panel the controller must stop with a readable message, not a traceback.
-          start() { docker run --rm -v "$PWD/$1:/home/container:ro" -w /home/container --entrypoint python3 ghcr.io/pterodactyl/yolks:python_3.12 -B -c "$2"; }
-          current='import controller, ark_controller, ark_web; print(ark_controller.VERSION, ark_controller.ROOT)'
-          install new fresh; install new fresh; start fresh "$current"
-          install old upgrade; start upgrade "$current" | grep '^0.8.0 '
-          # Settings and keys must survive the upgrade unchanged.
-          sudo mkdir -p upgrade/secrets
-          echo test | sudo tee upgrade/secrets/api.key >/dev/null
-          before=$(sudo sha256sum upgrade/config/controller.json upgrade/secrets/api.key)
-          install new upgrade; start upgrade "$current" > version; cat version
-          if grep '^0.8.0 ' version; then exit 1; fi
-          test "$before" = "$(sudo sha256sum upgrade/config/controller.json upgrade/secrets/api.key)"
-          ls -d upgrade/pre-install.*.bak
+          # Really start the controller with the example configuration, and stop it again.
+          run() {
+            printf '%s\n' history shutdown | docker run --rm -i --user 0 -v "$PWD/$1:/home/container" -w /home/container --entrypoint python3 ghcr.io/pterodactyl/yolks:python_3.12 -B controller.py > output
+            cat output
+            grep -q "Controller version $2;" output; grep -q 'Nothing recorded yet' output; grep -q 'Controller shutting down' output
+            if grep -q 'JOURNAL UNAVAILABLE\|Traceback' output; then return 1; fi
+          }
+          user_files() { sudo sha256sum "$1/config/controller.json" "$1/secrets/api.key"; }
+          current=$(sed -n 's/^CONTROLLER_VERSION = "\(.*\)"/\1/p' eggs/ark-cluster-controller/app/ark_integrations.py)
+          install new fresh; install new fresh; run fresh "$current"
+          for version in 0.8.0 0.10.0-rc.4; do
+            old=old-$version; server=server-$version; mkdir -p "$old" "$server"
+            curl -fsSL --retry 3 "https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases/download/ark-cluster-controller-v$version/ark-cluster-controller.tar.gz" | tar -xz -C "$old"
+            install "$old" "$server"; run "$server" "$version"
+            echo test | sudo tee "$server/secrets/api.key" >/dev/null
+            before=$(user_files "$server")
+            install new "$server"; run "$server" "$current"
+            test "$before" = "$(user_files "$server")"
+            # Going back, as described in docs/UPGRADING.md.
+            saved=$(ls -d "$server"/pre-install.*.bak); test ! -e "$saved/secrets"
+            install "$old" "$server"
+            sudo rm -rf "$server/config" "$server/data"; sudo cp -a "$saved/config" "$saved/data" "$server/"
+            run "$server" "$version"
+            test "$before" = "$(user_files "$server")"
+          done

@@ -11,6 +11,17 @@
 - Maps have the same name everywhere, such as The Island, in the dashboard, Discord and the join page.
 - Removed: the automatic move of files from versions before 0.6, and `update prepare rollback`. See [Very old versions](docs/UPGRADING.md#very-old-versions) if `controller.json` is still in the server root.
 - The guides are rewritten for 1.0, with a list of [what was tested](docs/TESTING.md) on a real cluster. Plans and old test scripts are gone.
+- Safer after something went wrong:
+  - Waiting game settings and the player list are now also handled before the automatic start of maps when the controller starts. Before, such a map could start with a settings file that was not confirmed.
+  - A map does not start after a restore that did not finish, also not after a restart of the controller, until a restore succeeds or you accept the world with `backup accept MAP` or in the dashboard.
+  - A restore replaces nothing without a safety backup that was read back, and compares the files of survivors and tribes afterwards.
+  - A copy from outside the node is checked again while it is sent to the map.
+  - A backup must contain the configured world and the save that was just made. Old backups are removed only after a new one was read back.
+  - The backup bridge is refused when it uses the name of a map for another server.
+  - A player list that was only half written is put back.
+- Operators in the dashboard can no longer make backups through the API; they never had a button for it. A confirmation or preview is only valid for the person who asked for it, and for the same server.
+- **Restart to update** tries again the next time when the restart was refused or failed.
+- An update also keeps a copy of `config/` and `data/`, so that you can [go back](docs/UPGRADING.md#going-back).
 
 ## 0.9.0
 

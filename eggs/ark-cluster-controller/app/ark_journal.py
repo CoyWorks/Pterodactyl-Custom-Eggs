@@ -29,12 +29,14 @@ class Journal:
         self.failed = False
         self.db = None
         self.wanted = {}
+        self.unfinished = set()  # server IDs with a world that a restore may have left incomplete
         try:
             if path != ":memory:" and not os.path.lexists(path):
                 os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             self.db = sqlite3.connect(path, timeout=5, check_same_thread=False, isolation_level=None)
             self.prepare()
             self.wanted = dict(self.db.execute("SELECT server, state FROM desired"))
+            self.unfinished = {item for item, in self.db.execute("SELECT item FROM seen WHERE kind = 'restore_unfinished'")}
         except (sqlite3.Error, OSError, ValueError) as exc:
             self.fail(exc)
 
@@ -141,6 +143,21 @@ class Journal:
                 del self.wanted[server]
                 self.execute("DELETE FROM desired WHERE server = ?", (server,))
 
+    # --- Worlds that may be incomplete ---
+
+    def hold(self, server):
+        """Durable before the first file of a world is replaced. False when it cannot be recorded."""
+        with self.lock:
+            if not self.execute("INSERT OR REPLACE INTO seen VALUES ('restore_unfinished', ?, ?)", (server, self.wall())):
+                return False
+            self.unfinished.add(server)
+            return True
+
+    def release(self, server):
+        with self.lock:
+            self.execute("DELETE FROM seen WHERE kind = 'restore_unfinished' AND item = ?", (server,))
+            self.unfinished.discard(server)
+
     # --- Operations ---
 
     def begin(self, action, maps, source):
@@ -227,6 +244,7 @@ class Journal:
                 self.rows("SELECT at, server, before, after FROM mod_changes ORDER BY id DESC LIMIT 200", ())]
 
     def backup_checked(self, uuid, ok, facts):
+        facts = {key: value for key, value in facts.items() if key != "sizes"}  # names of these files are player IDs
         self.execute("INSERT OR REPLACE INTO backup_checks (uuid, at, ok, facts) VALUES (?, ?, ?, ?)", (uuid, self.wall(), int(ok), json.dumps(facts)))
         self.execute("DELETE FROM backup_checks WHERE at < ?", (self.wall() - 4 * KEEP_SECONDS,))
 

@@ -6,6 +6,7 @@ and the shared CrossARK folder are not in it, so restoring one never changes tho
 asks the panel to empty the server first, and always starts with a safety backup.
 """
 import datetime as dt
+import fnmatch
 import hashlib
 import pathlib
 import re
@@ -23,6 +24,8 @@ PREFIX, SAFETY = "ARK world", "ARK before restore"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 MAX_ARCHIVE = 64 * 1024 ** 3
 RESTORE_SECONDS = 3600
+DATED = "*_*.*.*_*.*.*.ark"  # copies that ARK makes itself
+CLOCK_SECONDS = 60  # the clock of the node may differ this much from the one of the controller
 
 
 class Broken(RuntimeError):
@@ -34,9 +37,15 @@ def world_folder(spec):
     return str(pathlib.PurePosixPath(file).parent) if file else WORLDS
 
 
+def world_name(spec):
+    """File name of the world that this map uses, when it is configured."""
+    file = verification_settings(spec)["file"]
+    return pathlib.PurePosixPath(file).name if file else None
+
+
 def ignored_files(folder):
     """Everything except the files directly in the world folder, without ARK's own dated copies."""
-    return "\n".join(("*", f"!/{folder}/*", f"/{folder}/*/*", "*_*.*.*_*.*.*.ark", "*.tmp", "*.bak", "*.tribebak", "*.profilebak"))
+    return "\n".join(("*", f"!/{folder}/*", f"/{folder}/*/*", DATED, "*.tmp", "*.bak", "*.tribebak", "*.profilebak"))
 
 
 def when(text):
@@ -154,7 +163,7 @@ class PanelBackups:
             if not row["bytes"]:
                 raise RuntimeError("the backup is empty")
             if settings["verify"]:
-                self.check(alias, row)
+                self.newest_save(alias, self.check(alias, row), (fresh_after or {}).get(alias))
             self.ctl.say(f"{alias}: backup ready, {row['bytes'] / 1048576:.1f} MB{', checked' if settings['verify'] else ''}.")
             return row
 
@@ -165,11 +174,17 @@ class PanelBackups:
             self.ctl.emit("backup_completed", maps=done, mode="panel")
         if missed:
             self.ctl.emit("backup_failed", maps=missed, mode="panel", reason="backup failed or unconfirmed")
-        for alias in done:
+        for alias in done if settings["verify"] else ():  # an unread backup is no reason to remove a good one
             self.prune(alias)
         if done and self.after_backup:
             self.after_backup()
         return ok
+
+    @staticmethod
+    def newest_save(alias, facts, wanted):
+        """Refuse a readable backup that misses the save that was just made."""
+        if wanted is not None and max(stamp for _, stamp in facts["worlds"].values()) + CLOCK_SECONDS < wanted:
+            raise RuntimeError("the world in the backup is older than the save that was just made; also compare the clocks of both servers")
 
     def prune(self, alias):
         """Remove old backups, only directly after a new one succeeded."""
@@ -195,7 +210,7 @@ class PanelBackups:
         if urllib.parse.urlsplit(url).scheme != "https":
             raise RuntimeError("the backup could not be checked: the download address does not use HTTPS")
         try:
-            facts = self.read(url, folder, row["checksum"])
+            facts = self.read(url, folder, row["checksum"], world_name(self.ctl.servers[alias]))
         except Broken as exc:
             self.ctl.journal.backup_checked(row["uuid"], False, {"reason": str(exc)})
             self.ctl.emit("backup_check_failed", map=alias, reason=str(exc))
@@ -206,7 +221,7 @@ class PanelBackups:
         self.ctl.journal.backup_checked(row["uuid"], True, facts)
         return facts
 
-    def read(self, url, folder, checksum):
+    def read(self, url, folder, checksum, world=None):
         kind, _, expected = checksum.partition(":")
         if kind != "sha1" or not re.fullmatch(r"[0-9a-f]{40}", expected):
             raise Broken("the panel has no checksum for it")
@@ -214,7 +229,7 @@ class PanelBackups:
         request = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with self.open(request, timeout=60) as response:
             reader = Hashed(response)
-            worlds, profiles, tribes, files = {}, 0, 0, 0
+            worlds, sizes, profiles, tribes, files = {}, {}, 0, 0, 0
             try:
                 with tarfile.open(fileobj=reader, mode="r|gz") as archive:
                     for item in archive:
@@ -231,6 +246,8 @@ class PanelBackups:
                         tribes += path.suffix == ".arktribe"
                         if path.suffix == ".ark":
                             worlds[path.name] = [size, int(item.mtime)]
+                        else:
+                            sizes[path.name] = size
                 while reader.read(1 << 20):
                     pass
             except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
@@ -245,7 +262,9 @@ class PanelBackups:
             raise Broken("the checksum differs from the one the panel recorded")
         if not any(size for size, _ in worlds.values()):
             raise Broken("there is no world file in it")
-        return {"files": files, "worlds": worlds, "profiles": profiles, "tribes": tribes}
+        if world and not worlds.get(world, [0])[0]:
+            raise Broken(f"the world of this map, {world}, is not in it")
+        return {"files": files, "worlds": worlds, "sizes": sizes, "profiles": profiles, "tribes": tribes}
 
     # --- Restoring ---
 
@@ -280,41 +299,78 @@ class PanelBackups:
                 raise ValueError("Controller is read-only or maintenance or an update is pending")
             row = plan()
             sid, folder = self.ctl.sid(alias), world_folder(self.ctl.servers[alias])
+            operation = self.ctl.journal.begin("restore", [alias], source)
+            if operation is None:
+                raise ValueError("The operation journal is unavailable, so an interrupted restore could not be noticed; see the console")
             self.restoring = alias
             self.ctl.active = {"action": "restore", "maps": [alias], "source": source, "started": self.ctl.wall()}
             self.ctl.emit("restore_started", map=alias, source=source)
-            step, prepared = "check", False
+            step, prepared, ok = "check", False, False
             try:
                 facts = check(row)
                 step = "safety backup"
-                self.ctl.say(f"{alias}: making a safety backup of the current world first.")
-                safety = self.make(alias, SAFETY, self.clock() + backup_settings(self.ctl.config)["timeout_seconds"])
-                if safety["bytes"]:
-                    self.ctl.say(f"{alias}: safety backup ready: {safety['name']}.")
+                self.protect(alias, sid, folder)
                 if prepare:
                     step, prepared = "upload", True
                     prepare(row)
                 if self.ctl.state(alias) != "offline":
                     raise RuntimeError("the map is not offline any more")
+                if not self.ctl.journal.hold(sid):
+                    raise RuntimeError("the operation journal is unavailable")
                 step = "restore"
                 self.ctl.say(f"{alias}: restoring {row['name']}.")
                 apply(row)
                 step = "result"
                 self.compare(sid, folder, facts)
+                self.ctl.journal.release(sid)
+                ok = True
             except Exception as exc:
                 reason = str(exc) if isinstance(exc, RuntimeError) or type(exc) is ValueError else type(exc).__name__
                 changed = step in ("restore", "result")
                 self.ctl.say(f"{alias}: RESTORE FAILED ({step}): {reason}. " + (
-                    "The world can be incomplete: do not start the map. Try again, or restore the safety backup." if changed else "Nothing was changed."))
+                    "The world can be incomplete, so the map does not start. Try again, or restore the safety backup." if changed else "Nothing was changed."))
                 self.ctl.emit("restore_failed", map=alias, reason=reason, status="world can be incomplete" if changed else "nothing changed")
                 return False
             finally:
                 self.restoring = self.ctl.active = None
+                self.ctl.journal.finish(operation, "completed" if ok else "failed")
                 if prepared and cleanup:
                     cleanup()
             self.ctl.say(f"{alias}: world restored from {row['name']}. The map stays offline; start it and check the world.")
             self.ctl.emit("restore_completed", map=alias, source=source)
             return True
+
+    def protect(self, alias, sid, folder):
+        """A safety backup that was read back, unless there is no world to protect."""
+        name = world_name(self.ctl.servers[alias])
+        try:
+            listed = self.ctl.api.list_files(sid, folder)["data"]
+        except RuntimeError as exc:
+            if "HTTP 404" not in str(exc):
+                raise
+            listed = []  # a new server has no world folder yet
+        worlds = [item["attributes"]["name"] for item in listed if item["attributes"]["name"].endswith(".ark") and item["attributes"].get("size")
+                  and not fnmatch.fnmatch(item["attributes"]["name"], DATED)]
+        if not (name in worlds if name else worlds):
+            self.ctl.say(f"{alias}: there is no world on this map, so no safety backup is needed.")
+            return
+        self.ctl.say(f"{alias}: making a safety backup of the current world first.")
+        row = self.make(alias, SAFETY, self.clock() + backup_settings(self.ctl.config)["timeout_seconds"])
+        self.check(alias, row)
+        self.ctl.say(f"{alias}: safety backup ready and read back: {row['name']}.")
+
+    def accept(self, alias):
+        """The operator looked at the world after an unfinished restore."""
+        if alias not in self.ctl.servers or self.ctl.sid(alias) not in self.ctl.journal.unfinished:
+            raise ValueError("This map has no unfinished restore")
+        if not self.ctl.lock.acquire(blocking=False):
+            raise ValueError("Controller busy; try again")
+        try:
+            self.ctl.journal.release(self.ctl.sid(alias))
+        finally:
+            self.ctl.lock.release()
+        self.ctl.say(f"{alias}: the current world is accepted; the map can start again.")
+        self.ctl.emit("restore_accepted", map=alias)
 
     def wait_restored(self, sid):
         deadline = self.clock() + RESTORE_SECONDS
@@ -333,6 +389,9 @@ class PanelBackups:
         for name, (size, _) in facts["worlds"].items():
             if found.get(name) != size:
                 raise RuntimeError(f"{name} does not have the size it has in the backup")
+        wrong = sum(found.get(name) != size for name, size in facts["sizes"].items())
+        if wrong:
+            raise RuntimeError(f"{wrong} files of survivors or tribes are missing or do not have the size they have in the backup")
 
     # --- Console and dashboard ---
 
@@ -342,7 +401,8 @@ class PanelBackups:
         for alias, spec in self.ctl.servers.items():
             if not spec.get("enabled", True):
                 continue
-            entry = {"map": alias, "error": None, "rows": [], "restoring": self.restoring == alias}
+            entry = {"map": alias, "error": None, "rows": [], "restoring": self.restoring == alias,
+                     "unfinished": spec["id"] in self.ctl.journal.unfinished and self.restoring != alias}
             maps.append(entry)
             try:
                 rows = self.rows(alias)
@@ -366,16 +426,18 @@ class PanelBackups:
         if row["status"] != "ready" or row["kind"] == "other":
             raise ValueError("Only finished backups made by the controller can be checked")
         try:
-            return self.check(alias, row)
+            return {key: value for key, value in self.check(alias, row).items() if key != "sizes"}
         except RuntimeError as exc:
             raise ValueError(str(exc)[0].upper() + str(exc)[1:]) from None
 
     def command(self, parts, change):
-        """backup enable|disable|retain|restore|offsite; returns False for other options."""
+        """backup enable|disable|retain|restore|accept|offsite; returns False for other options."""
         if parts[:1] == ["offsite"] and self.offsite:
             self.offsite.command(parts[1:])
             return True
-        if parts == ["enable"] or parts == ["disable"]:
+        if parts[:1] == ["accept"] and len(parts) == 2:
+            self.accept(parts[1])
+        elif parts == ["enable"] or parts == ["disable"]:
             change(enable=parts == ["enable"])
         elif parts[:1] == ["retain"] and (parts[1:] == ["off"] or len(parts) == 4 and all(part.isdigit() for part in parts[1:])):
             change(retain=None if parts[1] == "off" else dict(zip(("last", "daily", "weekly"), map(int, parts[1:]))))
@@ -462,6 +524,8 @@ class Hashed:
 def check_rows(ctl, servers):
     """Findings for the check command: limits and permissions per map."""
     settings, lines = backup_settings(ctl.config), []
+    if settings["retain"] and not settings["verify"]:
+        lines.append(("WARN", "old backups are not removed, because new ones are not read back (backup.verify is false)"))
     limits = {item["identifier"]: item.get("backup_limit") for item in servers}
     most = sum(settings["retain"].values()) + 1 if settings["retain"] else None
     for alias, spec in ctl.servers.items():

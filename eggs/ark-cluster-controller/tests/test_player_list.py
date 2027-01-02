@@ -178,6 +178,18 @@ class PlayerListTests(EditorCase):
         self.assertEqual(self.kinds()[-1], "player_list_failed")
         self.api.broken = None
         self.assertEqual(self.row()["state"], "conflict")
+        real, sid = self.api.write_file, self.ctl.sid("island")
+        self.api.lists[sid][FILE] = f"{ROY}\n{NEW}\n{OLD}\n".encode()
+        cut = iter([True])
+
+        def once(sid, path, content):
+            return real(sid, path, content[:25] if path.endswith(FILE) and next(cut, False) else content)
+        self.api.write_file = once
+        self.do(self.list.spread())
+        self.assertCountEqual(self.ids(), [ROY, NEW, OLD])  # the old list went back
+        self.assertIn("the old one is in place", "\n".join(self.said))
+        self.api.broken, self.api.lists[sid][FILE] = "cut", b"1"
+        self.assertEqual(self.row()["state"], "conflict")
 
     def test_not_while_blocked_or_without_write_mode(self):
         self.do(self.list.put(ROY))

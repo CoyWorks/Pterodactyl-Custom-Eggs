@@ -24,7 +24,7 @@ By default backups are stored on the node itself. **When the disk of the node fa
 
 The panel allows two backups per server per ten minutes by default. Keep that in mind with `policy`.
 
-**Every backup is read back.** The controller downloads it, compares the checksum with the one of the panel, reads every file in it and looks for the world. The page shows how many survivors and tribes were found. This proves that the backup is complete and readable, not that ARK accepts the world. The controller must be able to reach the node on its public address for this. If that is not possible, set `"verify": false`.
+**Every backup is read back.** The controller downloads it, compares the checksum with the one of the panel, reads every file in it and looks for the world of this map. A backup right after a save must also contain that save; the clocks of the controller and the node may differ by one minute. The page shows how many survivors and tribes were found. This proves that the backup is complete and readable, not that ARK accepts the world. The controller must be able to reach the node on its public address for this. If that is not possible, set `"verify": false`. Backups are then not checked, old ones are never removed automatically, and the controller cannot restore.
 
 ## Clean up
 
@@ -39,16 +39,16 @@ Use a backup limit of at least the sum of the three numbers plus 3, so that ther
 
 1. Stop the map. The controller refuses while it is not offline.
 2. Select **Restore…** and type `RESTORE`.
-3. The controller reads the backup back, makes a **safety backup** of the current world, restores the files and compares the size of the world with the backup.
+3. The controller reads the backup back, makes a **safety backup** of the current world and reads that back too, restores the files, and compares the size of the world and of every survivor and tribe file with the backup. Without a good safety backup nothing is replaced. Only a map that has no world yet needs none.
 4. Start the map yourself and look at the world. If it is not what you wanted, restore the backup marked **before a restore**.
 
-If something fails before step 3 replaces files, nothing was changed. If it fails while files are replaced, the console says that the world can be incomplete: do not start the map, and restore again.
+If something fails before step 3 replaces files, nothing was changed. If it fails while files are replaced, the world can be incomplete. The map then does not start from the controller, in any way, also not after a restart of the controller. Restore again, or look at the files yourself and select **I checked this world** (`backup accept MAP`). The controller cannot block **Start** in the panel itself, so do not use that.
 
 The server is never emptied first. Survivors and tribes that were created after the backup therefore keep their files. Files with the same name are replaced.
 
 **CrossARK:** a restore moves one map back in time, not the others. A dino or survivor that travelled away after the backup exists twice; one that arrived after the backup is gone. Warn your players.
 
-If the controller stops during a restore, the panel continues it. Wait until the panel no longer shows the server as restoring, and check the world yourself.
+If the controller stops during a restore, the panel continues it, and the map is blocked in the same way. Wait until the panel no longer shows the server as restoring, and restore again or check the world.
 
 ## Console
 
@@ -60,6 +60,7 @@ If the controller stops during a restore, the panel continues it. Wait until the
 | `backup all`, `backup island` | Make a backup |
 | `backup retain 5 5 2` / `backup retain off` | Keep 5 newest, 5 daily and 2 weekly, or remove nothing |
 | `backup restore island 1a2b3c4d` | Show what a restore would do; add `confirm` to do it |
+| `backup accept island` | Allow the map to start after an unfinished restore, once you checked the world |
 
 ## Settings
 

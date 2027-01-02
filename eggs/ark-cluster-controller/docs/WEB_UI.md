@@ -1,4 +1,4 @@
-# Private web dashboard (experimental)
+# Private web dashboard
 
 ![Dashboard with two running maps, a message box and recent activity](images/dashboard.png)
 

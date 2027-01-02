@@ -664,12 +664,12 @@ class Scheduler:
                     return
         if self.failed or self.stop_event.is_set():
             return
-        if item["action"] == "update":
-            self.outdated(names, done=True)
         try:
             ok = self.ctl.run(action, names, force_players=forced, source="scheduler")
         except Exception:
             ok = False
+        if ok and item["action"] == "update":
+            self.outdated(names, done=True)
         finish("completed" if ok else "failed", "operation succeeded" if ok else "operation refused or failed")
 
     def show(self, history=False):

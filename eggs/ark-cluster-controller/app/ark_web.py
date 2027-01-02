@@ -22,7 +22,7 @@ import threading
 import time
 import urllib.parse
 
-from ark_access import OWNER, Access, Person, acting, actor
+from ark_access import OPERATE, OWNER, Access, Person, acting, actor
 from ark_integrations import CONTROLLER_VERSION, backup_settings, discord_settings
 from ark_inventory import discovery_enabled
 from ark_maintenance import MODES, announcement_text, next_allowed, player_settings, schedule_settings
@@ -266,6 +266,8 @@ def event_text(payload):
         "update_prepared": ("Controller update prepared; actions blocked", "warning"),
         "update_cancelled": ("Controller update cancelled", "info"),
         "update_expired": ("Controller update preparation expired", "warning"),
+        "map_start_blocked": ("Map not started: the last restore did not finish; see Backups", "warning"),
+        "restore_accepted": ("World accepted after an unfinished restore; the map can start", "warning"),
         "schedule_claimed": ("Scheduled action due", "info"),
         "schedule_deferred": ("Scheduled action waiting: players present or unknown", "warning"),
         "schedule_countdown": ("Scheduled maintenance countdown started", "warning"),
@@ -375,6 +377,8 @@ class WebConsole:
             countdown = self.scheduler.countdown() if self.scheduler else None
             return not countdown or person.sees(countdown["maps"])
         target = data.get("target")
+        if path in ("/api/prepare", "/api/action") and data.get("action") not in OPERATE:
+            return False
         # A countdown goes on with players online, so it is a form of force.
         return not data.get("force") and not data.get("delay") and (person.everywhere or isinstance(target, str) and person.sees([target]))
 
@@ -568,11 +572,15 @@ class WebConsole:
         if files and not self.editor or not self.ctl.enabled or self.ctl.reserved():
             raise ValueError("Controller is read-only or maintenance or an update is pending")
 
+    def servers_of(self, names):
+        """Who confirms which servers: a preview is not valid for anything else."""
+        return actor(), {name: self.ctl.servers.get(name, {}).get("id") for name in names}
+
     def keep_plan(self, items):
         """The returned token stands for exactly these changes."""
         token = secrets.token_urlsafe(24) if items else None
         with self.lock:
-            self.plan = (token, items, self.clock() + 300) if items else None
+            self.plan = (token, items, self.clock() + 300, self.servers_of(name for name, _ in items)) if items else None
         return token
 
     def plan_setting(self, name, value, maps):
@@ -594,7 +602,7 @@ class WebConsole:
     def save_setting(self, token):
         with self.lock:
             plan, self.plan = self.plan, None
-        if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[2]:
+        if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[2] or plan[3] != self.servers_of(name for name, _ in plan[1]):
             raise ValueError("The preview expired; look at the change again")
         self.editor.queue_many(plan[1], "web")
         return {"accepted": True}
@@ -666,7 +674,7 @@ class WebConsole:
                 plan["maps"] = [row for row in plan["maps"] if row["map"] == data["map"]]
             token = secrets.token_urlsafe(24)
             with self.lock:
-                self.mod_plan = (token, entries, plan["maps"], self.clock() + 300)
+                self.mod_plan = (token, entries, plan["maps"], self.clock() + 300, self.servers_of(row["map"] for row in plan["maps"]))
             return {**plan, "token": token}
         if path == "/api/mods/save" and keys == {"token"}:
             return self.save_mods(data["token"])
@@ -678,7 +686,7 @@ class WebConsole:
             if self.closing or self.job and self.job["state"] == "running":
                 raise ValueError("Controller busy; try again")
             plan, self.mod_plan = self.mod_plan, None
-            if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[3]:
+            if not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or self.clock() >= plan[3] or plan[4] != self.servers_of(row["map"] for row in plan[2]):
                 raise ValueError("The preview expired; look at the change again")
             self.job = {"id": secrets.token_hex(8), "action": "mods", "target": "all", "state": "running"}
             ident = self.job["id"]
@@ -784,7 +792,12 @@ class WebConsole:
             return {"accepted": True}
         if backup_settings(self.ctl.config)["method"] != "panel":
             return None
+        if path == "/api/backups/accept" and keys == {"map"}:
+            self.changeable(files=False)
+            self.ctl.backup.accept(data["map"])
+            return {"accepted": True}
         if path == "/api/backups/lock" and keys == {"map", "uuid"}:
+            self.changeable(files=False)
             return {"locked": self.ctl.backup.lock(data["map"], data["uuid"])}
         if path == "/api/backups/check" and keys == {"map", "uuid"}:
             return self.ctl.backup.recheck(data["map"], data["uuid"])
@@ -797,7 +810,7 @@ class WebConsole:
             row = (offsite if data["offsite"] else self.ctl.backup).plan(data["map"], data["uuid"])
             token = secrets.token_urlsafe(24)
             with self.lock:
-                self.restore_plan = (token, data["map"], data["uuid"], self.clock() + 120, offsite if data["offsite"] else self.ctl.backup)
+                self.restore_plan = (token, data["map"], data["uuid"], self.clock() + 120, offsite if data["offsite"] else self.ctl.backup, self.servers_of([data["map"]]))
             return {"token": token, "phrase": "RESTORE", "name": row["name"]}
         if path == "/api/backups/restore" and keys == {"token", "confirmation"}:
             return self.restore_world(data["token"], data["confirmation"])
@@ -810,7 +823,7 @@ class WebConsole:
                 raise ValueError("Controller busy; try again")
             plan, self.restore_plan = self.restore_plan, None  # one attempt, even if invalid
             if (not plan or not isinstance(token, str) or not hmac.compare_digest(token, plan[0]) or confirmation != "RESTORE"
-                    or self.clock() >= plan[3]):
+                    or self.clock() >= plan[3] or plan[5] != self.servers_of([plan[1]])):
                 raise ValueError("Confirmation expired or invalid; choose the backup again")
             self.job = {"id": secrets.token_hex(8), "action": "restore", "target": plan[1], "state": "running"}
             ident = self.job["id"]
@@ -913,7 +926,7 @@ class WebConsole:
             with self.lock:
                 if self.closing or self.job and self.job["state"] == "running":
                     raise ValueError("Controller busy; try again")
-                self.challenge = (token, (action, target), roster, phrase, self.clock() + 60)
+                self.challenge = (token, (action, target), roster, phrase, self.clock() + 60, actor())
             return {"token": token, "phrase": phrase, "maps": [name for name, _ in roster]}
         finally:
             self.ctl.lock.release()
@@ -939,7 +952,7 @@ class WebConsole:
                     challenge = self.challenge
                     self.challenge = None  # one attempt, even if invalid
                     if (not challenge or not isinstance(token, str) or not hmac.compare_digest(token, challenge[0])
-                            or ((action, target), roster, confirmation) != challenge[1:4] or self.clock() >= challenge[4]):
+                            or ((action, target), roster, confirmation) != challenge[1:4] or self.clock() >= challenge[4] or challenge[5] != actor()):
                         raise ValueError("Confirmation expired or invalid; review the target again")
                 self.job = {"id": secrets.token_hex(8), "action": action, "target": target, "state": "running"}
             ident = self.job["id"]
