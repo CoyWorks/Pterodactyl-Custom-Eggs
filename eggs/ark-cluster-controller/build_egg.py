@@ -60,9 +60,9 @@ if [ "$VERSION" = latest ]; then
     fi
 fi
 case "$VERSION" in
-    *[!A-Za-z0-9.-]*) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
+    *[!A-Za-z0-9.-]*) echo "Invalid VERSION; use latest or a release such as v1.0.0."; exit 1 ;;
     v[0-9]*) ;;
-    *) echo "Invalid VERSION; use latest or a release such as v0.5.0."; exit 1 ;;
+    *) echo "Invalid VERSION; use latest or a release such as v1.0.0."; exit 1 ;;
 esac
 
 url="https://github.com/$REPO/releases/download/$PREFIX$VERSION"
@@ -84,7 +84,7 @@ def version():
 
 
 def tag_version(tag):
-    """Version named by a release tag, such as ark-cluster-controller-v0.6.0-rc.1."""
+    """Version named by a release tag, such as ark-cluster-controller-v1.0.0-rc.1."""
     text = tag.removeprefix(TAG_PREFIX)
     if text == tag or not text.startswith("v") or not version_key(text) or text.endswith("-dev"):
         raise SystemExit(f"Invalid release tag {tag!r}; expected {TAG_PREFIX}vX.Y.Z or {TAG_PREFIX}vX.Y.Z-rc.N")
@@ -148,7 +148,7 @@ def build(release="latest"):
             "container": "ghcr.io/pterodactyl/installers:alpine", "entrypoint": "ash"}},
         "variables": [{
             "name": "Controller version",
-            "description": "Release to install, such as v0.5.0, or latest for the newest stable release. Takes effect on Reinstall. Stop the controller first; see the installation guide.",
+            "description": "Release to install, such as v1.0.0, or latest for the newest stable release. Takes effect on Reinstall. Stop the controller first; see the installation guide.",
             "env_variable": "VERSION",
             "default_value": release,
             "user_viewable": True,
@@ -165,7 +165,7 @@ def main():
     group.add_argument("--check", action="store_true", help="fail if the committed egg is out of date")
     group.add_argument("--release", metavar="DIR", type=Path, help="write the egg, bundle and checksum to DIR")
     group.add_argument("--notes", action="store_true", help="print the changelog section for the release")
-    parser.add_argument("--tag", help="release tag that decides the version, such as ark-cluster-controller-v0.6.0-rc.1")
+    parser.add_argument("--tag", help="release tag that decides the version, such as ark-cluster-controller-v1.0.0-rc.1")
     args = parser.parse_args()
     release = tag_version(args.tag) if args.tag else version()
     egg = json.dumps(build(), indent=4) + "\n"

@@ -4,7 +4,7 @@ All new features are disabled unless explicitly enabled in `config/controller.js
 
 ## Player policy
 
-`players.enabled` enables a live presence check before a manual stop/restart and again immediately before issuing stop signals. A verified empty result or offline state is required. Any player presence, malformed reply, timeout or unknown state blocks the operation. Counts are lower bounds; no player identities are logged. `stop all force` and `restart all force` bypass only the player check, not save or mandatory backup checks. With player awareness disabled, manual actions retain their legacy behavior.
+`players.enabled` enables a live presence check before a manual stop/restart and again immediately before issuing stop signals. A verified empty result or offline state is required. Any player presence, malformed reply, timeout or unknown state blocks the operation. Counts are lower bounds; no player identities are logged. `stop all force` and `restart all force` bypass only the player check, not save or mandatory backup checks. With player awareness disabled, manual actions do not look at players.
 
 - `policy`: `defer` (retry until deadline) or `skip` (skip occupied/unknown scheduled maintenance).
 - `max_defer_seconds`: maximum deferral (default 1800).

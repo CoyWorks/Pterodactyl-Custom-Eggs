@@ -5,7 +5,8 @@ Run `check` first: it names most configuration problems.
 | Symptom | Check |
 | --- | --- |
 | CONFIGURATION ERROR at start | `config/controller.json` is invalid. The message names the line; often a comma is missing or left over. |
-| FILE LOCATION ERROR at start | Two versions of the same file exist; see [Layout change in 0.6.0](UPGRADING.md#layout-change-in-060). |
+| FILE LOCATION ERROR at start | `config`, `secrets` or `data` is not an ordinary folder, or cannot be written; see [Files](UPGRADING.md#files). |
+| The controller shows example maps | `config/controller.json` was missing. See [Very old versions](UPGRADING.md#very-old-versions) if yours is in the server root. |
 | API HTTP 401 | Key missing/revoked/invalid; verify it belongs to the dedicated Client API user. |
 | API HTTP 403 | Subuser permission or key IP restriction. Confirm the account can access each target. |
 | API HTTP 404 | Incorrect eight-character identifier or target is not visible to the account. |
@@ -18,13 +19,11 @@ Run `check` first: it names most configuration problems.
 
 ## Updating an existing controller
 
-Follow [Updating](INSTALLATION.md#updating). Back up `config/controller.json` first, without copying the API key into an unprotected archive. New Egg installation scripts preserve an existing config and key and back up the Python source before replacing it.
+Follow [Updating](INSTALLATION.md#updating). Settings, keys and data are kept.
 
-The original deployment used hard-coded panel URL and simple string aliases. The generalized config requires panel_url and a server object for each alias with id/save_command. Migrate manually using controller.example.json; do not copy the example IDs into production. Run `python3 -m py_compile controller.py` before loading. Restarting a live controller stops the maps, unless you run `update prepare` first.
+Restarting a live controller stops the maps, unless you run `update prepare` first.
 
-## Testing
-
-The repository includes mock-based unit tests for ordering, failures, permissions-independent state behavior and config validation. These do not contact a real Pterodactyl instance or prove the underlying game has completed a disk write. Test a real install and shutdown using a non-production cluster before public release.
+See [What was tested](TESTING.md) before you rely on a function.
 
 ## Upstream references
 

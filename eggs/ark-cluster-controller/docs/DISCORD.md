@@ -24,18 +24,20 @@ Manual delayed maintenance emits `maintenance_countdown`, `maintenance_warning`,
 
 The existing destination event array remains supported. A destination can alternatively be configured with `{"events": ["health_*", "backup_*"], "min_severity": "warning"}`. Severity is info, warning or error; health alerts and failures are errors, deferrals/skips/blocked operations/countdowns are warnings. `min_interval_seconds` sets a per-destination minimum send interval (default 1, range 0–60). HTTP 429 Retry-After is respected: if beyond the bounded delivery window, messages are dropped rather than retrying early. Inspect the controller console for generic delivery failures. To rotate a webhook, replace its protected key file atomically, revoke the old webhook in Discord and run `discord test`; no controller restart is necessary. A disabled destination stops queued delivery when the worker next checks configuration.
 
-New events in 0.6.0: `operation_interrupted` when the controller was cut off during an action, and `web_denied` after repeated refused access to the dashboard. `map_discovered`, `map_missing` and `map_found`; `cluster_problem` and `cluster_recovered`. An existing filter must include them, for example with `web_denied`, `map_*` and `cluster_*`; `operation_*` covers the first.
+### Events
 
-Since 0.7.0, changes to game settings send `setting_queued`, `setting_applied`, `setting_failed` and `setting_uncertain`. Use `setting_*` to receive them all. `setting_uncertain` means that a map was not started.
-
-Also since 0.7.0: `map_crashed`, `map_crash_restarted`, `map_stopped_outside` and `map_restart_stopped`. `map_*` covers them. The last one means that a map stays down until you act.
-
-The [player list](PLAYERS.md) sends `player_list_written`, `player_list_failed` and `player_list_conflict`, without names or IDs. Use `player_list_*` for all of them.
-
-Since 0.8.0: `backup_check_failed`, `restore_started`, `restore_completed` and `restore_failed`. Use `backup_*` and `restore_*`.
-
-Also since 0.8.0: `map_started_outside`, `mod_updated`, and `join_hint_sent` without the name of the player.
-
-Since 0.9.0: `game_update_available`, `game_updated`, `mode_changed`, `mods_changed` and `mods_change_failed`.
-
-Since 0.10.0: `map_asleep`, `backup_copied` and `backup_copy_failed`.
+| Filter | Events |
+| --- | --- |
+| `operation_*` | Start, stop, restart, save and backup: completed, failed or interrupted |
+| `health_*` | A map has a problem, or is well again |
+| `map_*` | Crashed, started again after a crash, stopped or started outside the controller, asleep, and new, missing or found in the panel. `map_restart_stopped` means that a map stays down until you act. |
+| `schedule_*`, `maintenance_*` | Scheduled actions, waiting for players, countdowns |
+| `backup_*`, `restore_*` | Backups, copies outside the node, and restores |
+| `setting_*` | Game settings. `setting_uncertain` means that a map was not started. |
+| `mods_*`, `mod_updated` | The mod list, and mods that were updated on Steam |
+| `game_*` | A new version of the ARK server |
+| `player_list_*`, `join_hint_sent` | The list of allowed players, and hints, without names or IDs |
+| `cluster_*` | A problem between maps was found or solved |
+| `update_*` | A new version of the controller |
+| `web_denied`, `users_changed` | Refused access to the dashboard after repeated attempts, and changed users |
+| `mode_changed` | Another mode for schedules |

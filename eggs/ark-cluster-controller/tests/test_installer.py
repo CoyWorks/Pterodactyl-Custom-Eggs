@@ -152,39 +152,25 @@ class InstallerTests(unittest.TestCase):
 
     def test_update_preserves_state_and_backs_up_changes(self):
         self.install()
-        for name, text in (("controller.json", "custom"), ("scheduler-state.json", "journal"), ("webui.json", "web"),
-                           ("webui.key", "k"), ("api.key", "k"), ("rcon.island.key", "k"), ("controller.py", "old")):
+        for name, text in (("config/controller.json", "custom"), ("data/scheduler-state.json", "journal"), ("config/webui.json", "web"),
+                           ("secrets/webui.key", "k"), ("secrets/api.key", "k"), ("secrets/rcon.island.key", "k"), ("controller.py", "old")):
+            (self.server / name).parent.mkdir(exist_ok=True)
             (self.server / name).write_text(text)
         self.assertEqual(self.install().returncode, 0)
-        for name, text in (("controller.json", "custom"), ("scheduler-state.json", "journal"), ("webui.json", "web")):
+        for name, text in (("config/controller.json", "custom"), ("data/scheduler-state.json", "journal"), ("config/webui.json", "web")):
             self.assertEqual((self.server / name).read_text(), text)
-        for name in ("webui.key", "api.key", "rcon.island.key"):
+        for name in ("secrets/webui.key", "secrets/api.key", "secrets/rcon.island.key"):
             self.assertEqual((self.server / name).stat().st_mode & 0o777, 0o600)
         backup, = self.server.glob("*.bak")
         self.assertEqual((backup / "controller.py").read_text(), "old")
         self.assertTrue((backup / "app/ark_controller.py").is_file())
         self.install()
         self.assertEqual(list(self.server.glob("*.bak")), [backup])  # nothing changed, so no new backup
-        self.assertEqual(len((self.server / ".pteroignore").read_text().split()), 6)
+        self.assertEqual((self.server / ".pteroignore").read_text(), "secrets/\n")
 
-    def flat_installation(self):
-        """Files of a version up to 0.5, which had all modules in the server root."""
-        old = {name: f"old {name}" for name in ("controller.py", "ark_setup.py", "ark_integrations.py", "ark_maintenance.py",
-               "ark_save_verification.py", "ark_updates.py", "ark_web.py", "ark_web_assets.py")}
-        for name, text in {**old, "controller.json": "custom", "api.key": "k"}.items():
-            (self.server / name).write_text(text)
-        return old
-
-    def test_upgrade_from_flat_layout(self):
-        old = self.flat_installation()
-        result = self.install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        backup, = self.server.glob("*.bak")
-        self.assertEqual({path.name: path.read_text() for path in backup.iterdir()}, old)
-        self.assertEqual(self.names(), {"app", "controller.py", "ark_setup.py", "controller.json", "api.key", ".pteroignore", backup.name})
-        self.assertEqual((self.server / "controller.json").read_text(), "custom")
-        # The start files find the program and use the server root for configuration.
-        (self.server / "controller.json").unlink()
+    def test_start_files_find_the_program(self):
+        self.install()
+        (self.server / "config/controller.json").unlink()
         started = subprocess.run([sys.executable, "-B", self.server / "controller.py"], capture_output=True, timeout=30, cwd=self.root)
         self.assertIn(b"controller.json is missing", started.stderr)
         setup = subprocess.run([sys.executable, "-B", self.server / "ark_setup.py"], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
@@ -200,30 +186,26 @@ class InstallerTests(unittest.TestCase):
         def contents():
             return {path.relative_to(self.server).as_posix(): path.read_bytes() for path in self.server.rglob("*")
                     if path.is_file() and ".bak" not in str(path)}
-        for layout in ("flat", "app"):
-            # Fail while moving the app folder, a start file and an old module.
-            for target in ("app", "ark_setup.py", *(["pre-install.*"] if layout == "flat" else [])):
-                with self.subTest(layout=layout, target=target):
-                    shutil.rmtree(self.server)
-                    self.server.mkdir()
-                    fake.unlink(missing_ok=True)
-                    if layout == "flat":
-                        self.flat_installation()
-                    else:
-                        self.install()
-                        (self.server / "app/ark_web.py").write_text("previous")
-                    before = contents()
-                    fake.write_text(f"""#!/bin/sh
+        # Fail while moving the app folder and a start file.
+        for target in ("app", "ark_setup.py"):
+            with self.subTest(target=target):
+                shutil.rmtree(self.server)
+                self.server.mkdir()
+                fake.unlink(missing_ok=True)
+                self.install()
+                (self.server / "app/ark_web.py").write_text("previous")
+                before = contents()
+                fake.write_text(f"""#!/bin/sh
 for last; do :; done
-case "$*" in *.controller-new*|ark_web.py*) case "$last" in {target}) exit 1 ;; esac ;; esac
+case "$*" in *.controller-new*) case "$last" in {target}) exit 1 ;; esac ;; esac
 exec {real} "$@"
 """)
-                    fake.chmod(0o755)
-                    result = self.install()
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(b"previous version was restored", result.stdout)
-                    self.assertEqual(contents(), before)
-                    self.assertFalse((self.server / ".controller-new").exists())
+                fake.chmod(0o755)
+                result = self.install()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"previous version was restored", result.stdout)
+                self.assertEqual(contents(), before)
+                self.assertFalse((self.server / ".controller-new").exists())
 
     def test_failures_leave_installation_untouched(self):
         self.install()

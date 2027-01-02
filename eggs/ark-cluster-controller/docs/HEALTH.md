@@ -93,7 +93,7 @@ check
 
 ## Compatibility and limitations
 
-This initial probe supports single-datagram Source-format A2S_INFO responses and one server challenge exchange. Split/compressed or otherwise unsupported results are treated as a failed probe, never ready. Correct endpoints must be verified with the actual ASE map build and Steam/Epic crossplay installation. Query results are not authoritative player-awareness data; no player counts are surfaced to maintenance logic in this release. Game readiness is reachability, not verified joinability.
+The query supports single-datagram Source-format A2S_INFO responses and one server challenge exchange. Split/compressed or otherwise unsupported results are treated as a failed probe, never ready. Correct endpoints must be verified with the actual ASE map build and Steam/Epic crossplay installation. Query results are not authoritative player-awareness data; the player check uses RCON instead. Game readiness is reachability, not verified joinability.
 
 References:
 - https://docs.pterodactyl.io/v1/api/client-server/get-resource-usage

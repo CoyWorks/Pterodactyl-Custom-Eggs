@@ -172,9 +172,9 @@ class ActionTests(BotCase):
     def test_stop_saves_first(self):
         self.press("stop", "island", roles=[CREW])
         self.assertEqual(self.signals(), [("save", ISLAND), ("stop", ISLAND)])
-        self.assertEqual(self.discord.last()["content"], "**Island** is stopped.")
+        self.assertEqual(self.discord.last()["content"], "**The Island** is stopped.")
         self.press("stop", "island", roles=[CREW])
-        self.assertEqual(self.discord.last()["content"], "**Island** is offline.")
+        self.assertEqual(self.discord.last()["content"], "**The Island** is offline.")
 
     def test_stop_needs_the_player_check(self):
         self.ctl.config["players"]["enabled"] = False
@@ -184,7 +184,7 @@ class ActionTests(BotCase):
 
     def test_refusals(self):
         self.press("start", "island", roles=[CREW])
-        self.assertEqual(self.discord.last()["content"], "**Island** is already running.")
+        self.assertEqual(self.discord.last()["content"], "**The Island** is already running.")
         self.ctl.enabled = False
         self.press("save", "island", roles=[CREW])
         self.assertIn("maintenance", self.discord.last()["content"])
@@ -203,7 +203,7 @@ class ActionTests(BotCase):
         self.see("island", status="ready", players=2)
         self.see("ragnarok", status="offline")
         self.press("status")
-        self.assertEqual(self.discord.last()["content"], "**Status of the maps**\n**Island**: 🟢 ready, 2 online\n**Ragnarok**: ⚪ offline")
+        self.assertEqual(self.discord.last()["content"], "**Status of the maps**\n**The Island**: 🟢 ready, 2 online\n**Ragnarok**: ⚪ offline")
         self.assertEqual(self.discord.last()["flags"], 64)
 
 
@@ -219,7 +219,7 @@ class DayTests(BotCase):
         self.assertEqual(self.events[-1]["user"], "anna (Discord)")
         self.api.states[ISLAND] = "offline"
         self.press("day", "island", roles=[PLAYER])
-        self.assertEqual(self.discord.last()["content"], "**Island** is offline.")
+        self.assertEqual(self.discord.last()["content"], "**The Island** is offline.")
 
 
 class RestartTests(BotCase):
@@ -264,7 +264,7 @@ class LookTests(BotCase):
         self.api.players.update(island=b"0. @everyone_*x*, 76561190000000000\n1. Ben, 76561190000000001", ragnarok=b"0. Hidden, 76561190000000002")
         self.press("players", roles=[PLAYER])
         text = self.discord.last()["content"]
-        self.assertEqual(text, "**Playing now**\n**Island**: \\@everyone\\_\\*x\\*, Ben")
+        self.assertEqual(text, "**Playing now**\n**The Island**: \\@everyone\\_\\*x\\*, Ben")
         self.assertEqual(self.discord.calls[-2][2]["data"]["flags"], 64)
         self.assertNotIn("7656", str(self.discord.calls))
         self.api.players["island"] = b"something else"
@@ -398,7 +398,7 @@ class SettingsTests(BotCase):
         method, path, body, header = self.discord.calls[-1]
         self.assertEqual((method, path, header), ("PUT", f"/applications/900/guilds/{GUILD}/commands", "Bot " + TOKEN))
         self.assertEqual([option["name"] for option in body[0]["options"]], ["status", "join", "players", "start", "stop", "restart", "save", "day"])
-        self.assertEqual(body[0]["options"][3]["options"][0]["choices"], [{"name": "Island", "value": "island"}, {"name": "Ragnarok", "value": "ragnarok"}])
+        self.assertEqual(body[0]["options"][3]["options"][0]["choices"], [{"name": "The Island", "value": "island"}, {"name": "Ragnarok", "value": "ragnarok"}])
 
 
 class Gateway:

@@ -17,24 +17,22 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s eggs/ark-cluster-controller/tests -v
       - run: python eggs/ark-cluster-controller/build_egg.py --check
-      - name: Fresh install, upgrade from 0.5.0 and rollback with the real installer image
+      - name: Fresh install and upgrade from 0.8.0 with the real installer image
         run: |
           python eggs/ark-cluster-controller/build_egg.py --release dist
           mkdir -p new old fresh upgrade
           tar -xzf dist/ark-cluster-controller.tar.gz -C new
-          curl -fsSL --retry 3 https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases/download/ark-cluster-controller-v0.5.0/ark-cluster-controller.tar.gz | tar -xz -C old
+          curl -fsSL --retry 3 https://github.com/CoyWorks/Pterodactyl-Custom-Eggs/releases/download/ark-cluster-controller-v0.8.0/ark-cluster-controller.tar.gz | tar -xz -C old
           install() { docker run --rm -v "$PWD/$1:/bundle:ro" -v "$PWD/$2:/mnt/server" --entrypoint ash ghcr.io/pterodactyl/installers:alpine /bundle/install.sh /mnt/server; }
           # Without a configured panel the controller must stop with a readable message, not a traceback.
           start() { docker run --rm -v "$PWD/$1:/home/container:ro" -w /home/container --entrypoint python3 ghcr.io/pterodactyl/yolks:python_3.12 -B -c "$2"; }
           current='import controller, ark_controller, ark_web; print(ark_controller.VERSION, ark_controller.ROOT)'
-          previous='import controller, ark_web; print(controller.VERSION); assert controller.VERSION == "0.5.0"'
           install new fresh; install new fresh; start fresh "$current"
-          install old upgrade; start upgrade "$previous"
-          install new upgrade; start upgrade "$current"; test ! -e upgrade/ark_web.py
-          # The controller moves user files at its start and back for a rollback.
-          run() { printf '%s\n' "$@" | docker run --rm -i --user 0 -v "$PWD/upgrade:/home/container" -w /home/container --entrypoint python3 ghcr.io/pterodactyl/yolks:python_3.12 -B controller.py; }
-          echo test | sudo tee upgrade/api.key >/dev/null
-          run history shutdown | grep 'Nothing recorded yet'; sudo test -f upgrade/config/controller.json -a -f upgrade/secrets/api.key -a ! -e upgrade/api.key
-          run 'update prepare rollback' shutdown; test -f upgrade/controller.json -a -f upgrade/api.key
-          install old upgrade; start upgrade "$previous"
-          install new upgrade; start upgrade "$current"
+          install old upgrade; start upgrade "$current" | grep '^0.8.0 '
+          # Settings and keys must survive the upgrade unchanged.
+          echo test | sudo tee upgrade/secrets/api.key >/dev/null
+          before=$(sudo sha256sum upgrade/config/controller.json upgrade/secrets/api.key)
+          install new upgrade; start upgrade "$current" > version; cat version
+          if grep '^0.8.0 ' version; then exit 1; fi
+          test "$before" = "$(sudo sha256sum upgrade/config/controller.json upgrade/secrets/api.key)"
+          ls -d upgrade/pre-install.*.bak

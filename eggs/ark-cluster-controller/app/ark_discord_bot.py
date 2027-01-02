@@ -640,6 +640,11 @@ class Bot:
             raise ValueError("Invalid request")
         if on and not self.token():
             raise ValueError("First put the token of the bot in secrets/discord-bot.key")
+        if on:
+            try:
+                self.key_path.chmod(0o600)  # a file that was made in the panel is readable for others
+            except OSError:
+                pass
         self.change(lambda section: section.update(enabled=on))
 
     def choose(self, guild):

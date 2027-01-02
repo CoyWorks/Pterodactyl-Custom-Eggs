@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -136,31 +137,6 @@ class UpdateTests(unittest.TestCase):
         self.assertNotIn("Resumed", output)
         self.assertEqual(self.api.events, [])
 
-    def test_rollback_moves_files_back_only_after_a_prepared_stop(self):
-        output = self.run_main("update prepare rollback", "update cancel", "shutdown")
-        self.assertNotIn("ROLLBACK READY", output)
-        self.assertTrue(locate(self.root, "controller.json").exists())
-        self.api.events.clear()
-        self.marker.touch()  # keep autostart out of the next run
-        self.api.states.update({sid: "running" for sid in self.api.states})
-        output = self.run_main("update prepare rollback", "shutdown")
-        self.assertIn("ROLLBACK READY", output)
-        self.assertEqual(self.api.events, [])  # maps untouched
-        self.assertTrue((self.root / "controller.json").exists())
-        self.assertTrue((self.root / ".update-prepared").exists())
-        (self.root / "api.key").write_text("k")
-        output = self.run_main("version")  # this version again
-        self.assertIn("Resumed after controller update", output)
-        self.assertFalse((self.root / "api.key").exists())
-
-    def test_failed_rollback_still_stops_the_controller(self):
-        def conflict(*_):
-            raise module.LayoutError("api.key already exists in the server root")
-        with patch.object(module, "restore", conflict):
-            output = self.run_main("update prepare rollback", "shutdown", "version")
-        self.assertIn("WARNING: rollback not prepared", output)
-        self.assertTrue(output.rstrip().endswith("Controller shutting down."))
-
     def test_recovery_command_is_connected(self):
         self.assertIn("Crash detection needs health monitoring", self.run_main("recovery"))
 
@@ -180,8 +156,8 @@ class UpdateTests(unittest.TestCase):
         self.assertNotIn("AttributeError", output)
 
     def test_location_conflict_stops_before_anything_happens(self):
-        (self.root / "api.key").write_text("one")
-        locate(self.root, "api.key").write_text("two")
+        shutil.rmtree(self.root / "secrets")
+        (self.root / "secrets").write_text("not a folder")
         with self.assertRaises(SystemExit) as caught:
             self.run_main("version")
         self.assertIn("FILE LOCATION ERROR", str(caught.exception))

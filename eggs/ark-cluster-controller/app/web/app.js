@@ -5,8 +5,21 @@ let state = null,
   challenge = null,
   signature = "";
 const $ = (id) => document.getElementById(id);
-const names = { island: "The Island", theisland: "The Island", ragnarok: "Ragnarok", fjordur: "Fjordur" };
-const title = (x) => names[x] || x;
+const names = {
+  island: "The Island",
+  theisland: "The Island",
+  center: "The Center",
+  thecenter: "The Center",
+  scorchedearth: "Scorched Earth",
+  crystalisles: "Crystal Isles",
+  lostisland: "Lost Island",
+};
+const title = (x) =>
+  names[x] ||
+  String(x)
+    .replace(/[^A-Za-z0-9]+/g, " ")
+    .trim()
+    .replace(/\b[a-z]/g, (c) => c.toUpperCase());
 function node(tag, text, cls) {
   const n = document.createElement(tag);
   n.textContent = text;
