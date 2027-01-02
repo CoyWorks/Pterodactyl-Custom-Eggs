@@ -30,6 +30,7 @@ jobs:
           install new fresh; install new fresh; start fresh "$current"
           install old upgrade; start upgrade "$current" | grep '^0.8.0 '
           # Settings and keys must survive the upgrade unchanged.
+          sudo mkdir -p upgrade/secrets
           echo test | sudo tee upgrade/secrets/api.key >/dev/null
           before=$(sudo sha256sum upgrade/config/controller.json upgrade/secrets/api.key)
           install new upgrade; start upgrade "$current" > version; cat version
