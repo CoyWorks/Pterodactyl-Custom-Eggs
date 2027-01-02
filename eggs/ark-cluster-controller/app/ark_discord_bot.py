@@ -193,7 +193,7 @@ class Bot:
         self.stop_event, self.wake = threading.Event(), threading.Event()
         self.pause = sleep or self.stop_event.wait
         self.app = self.name = self.error = None
-        self.connected = False
+        self.connected = self.told = False
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(16)
         self.asked = {}  # token -> {"map", "user", "name", "until"}
@@ -237,15 +237,18 @@ class Bot:
                                   else str(exc) if isinstance(exc, (Closed, Refused)) else f"no connection with Discord ({type(exc).__name__})")
                 failures = 0 if ended or self.clock() - began > 600 else failures + 1
                 refused = self.error == REFUSED[4004]
-                if not ended and (self.connected or failures == 1):
+                # Discord closes every connection now and then. Only a new one that fails is worth telling.
+                if not ended and (failures == 1 or refused and not failures):
+                    self.told = False
                     self.ctl.say(f"Discord bot: {self.error}{'' if refused else '; connecting again'}.")
                 self.connected = False
                 # Changed settings or another token are tried at once.
-                until = self.clock() + (3600 if refused else min(300, 5 * 2 ** min(failures, 6)) if self.error else 1)
+                until = self.clock() + (3600 if refused else min(300, 5 * 2 ** min(failures, 6)) if self.error and failures else 1)
                 while not self.stop_event.is_set() and self.clock() < until and (self.settings()["enabled"], self.token()) == (True, token):
                     self.wake.wait(2)
                     self.wake.clear()
             else:
+                self.told = False
                 self.error = None if not settings["enabled"] else "secrets/discord-bot.key is missing or does not contain a bot token"
                 self.wake.wait(5)
                 self.wake.clear()
@@ -300,7 +303,9 @@ class Bot:
                 elif op == 0 and message.get("t") == "READY":
                     self.app, self.name = message["d"]["application"]["id"], message["d"]["user"]["username"]
                     self.connected, self.error = True, None
-                    self.ctl.say(f"Discord bot: connected as {self.name}.")
+                    if not self.told:
+                        self.told = True
+                        self.ctl.say(f"Discord bot: connected as {self.name}.")
                 elif op == 0 and message.get("t") == "INTERACTION_CREATE":
                     self.spawn(message["d"])
         finally:

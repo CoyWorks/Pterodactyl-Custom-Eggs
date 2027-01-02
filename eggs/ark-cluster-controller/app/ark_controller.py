@@ -1189,7 +1189,10 @@ class HealthMonitor:
             out["metrics"] = {key: metric(resources.get(key)) for key in
                               ("cpu_absolute", "memory_bytes", "disk_bytes", "uptime")}
         if state in ("starting", "running"):
-            if before.get("last_known_panel_state") not in ("starting", "running") or out["observed_since"] is None or before.get("intent") != intent:
+            earlier, uptime, last = before.get("last_known_panel_state"), out["metrics"].get("uptime"), before.get("metrics", {}).get("uptime")
+            # A restart in the panel can be over between two samples, so offline is never seen.
+            again = earlier == "running" and state == "starting" or uptime is not None and last is not None and uptime < last
+            if earlier not in ("starting", "running") or again or out["observed_since"] is None or before.get("intent") != intent:
                 out["observed_since"] = now
                 out["ever_ready"] = False
             else:

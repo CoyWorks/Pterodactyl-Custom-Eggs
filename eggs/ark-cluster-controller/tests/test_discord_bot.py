@@ -513,6 +513,28 @@ class ConnectionTests(BotCase):
         bot.close()
         self.assertNotIn("SECRET", "".join(self.said))
 
+    def test_a_normal_new_connection_is_silent(self):
+        bot = Bot(self.ctl, self.monitor, self.key, clock=lambda: self.now)
+        lengths, seen = [7200, 7200, 1, 1], []
+
+        def session(token):
+            seen.append(len(self.said))
+            if not lengths:
+                bot.stop_event.set()
+                return
+            if not bot.told:
+                bot.told = True
+                self.ctl.say("connected")
+            self.now += lengths.pop(0)
+            raise Closed()
+
+        def wait(seconds):
+            self.now += 1000
+        bot.session, bot.wake.wait = session, wait
+        bot.loop()
+        self.assertEqual(seen[:3], [0, 1, 1])  # two long connections ended without a word
+        self.assertEqual([line for line in self.said if "connecting again" in line], ["Discord bot: connection closed; connecting again."])
+
     def test_a_refused_token_is_explained(self):
         server = self.gateway(lambda server: (server.send({"op": 10, "d": {"heartbeat_interval": 1000}}), server.read(), server.send(struct.pack("!H", 4004), kind=8)))
         bot = Bot(self.ctl, self.monitor, self.key, connect=server.connect, opener=self.discord.open)
