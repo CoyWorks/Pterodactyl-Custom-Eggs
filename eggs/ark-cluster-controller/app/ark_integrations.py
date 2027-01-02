@@ -181,6 +181,11 @@ class BackupClient:
 
     def snapshot(self, names, *, mode="independent", fresh_after=None, include_cluster=False):
         try:
+            for name in names:
+                # The bridge has its own list of maps; an old entry would back up another server.
+                if self.world_stat(name, timeout=60).get("server_id") != self.ctl.sid(name):
+                    self.ctl.say(f"{name}: the bridge uses this name for another server; correct the ID in its configuration.")
+                    raise RuntimeError("Mismatched server")
             result = self.request("backup", names=names, mode=mode, fresh_after=fresh_after, include_cluster=include_cluster)
             self.ctl.say(f"Backup verified: {result['archive']} ({mode})")
             self.ctl.emit("backup_completed", maps=list(names), mode=mode, archive=result["archive"])
@@ -258,7 +263,7 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
 def event_severity(kind):
     if kind.endswith(("_failed", "_timeout")) or kind in ("health_alert", "operation_interrupted", "cluster_problem", "setting_failed", "setting_uncertain", "map_crashed", "map_restart_stopped"):
         return "error"
-    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind in ("maintenance_countdown", "restore_started", "web_denied", "map_missing", "map_crash_restarted", "player_list_conflict"):
+    if kind.endswith(("_deferred", "_skipped", "_blocked", "_warning")) or kind in ("maintenance_countdown", "restore_started", "web_denied", "map_missing", "map_crash_restarted", "player_list_conflict", "restore_accepted"):
         return "warning"
     return "info"
 

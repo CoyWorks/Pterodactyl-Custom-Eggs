@@ -216,11 +216,30 @@ class RestoreTests(OffsiteCase):
             self.assertIn("Nothing was changed", self.said[-2])
             self.assertEqual(self.api.files[ISLAND], {"TheIsland.ark": b"new"})
 
+    def test_a_copy_that_changes_after_the_check_is_never_unpacked(self):
+        name = next(iter(self.storage.objects))
+        upload = self.api.upload
+
+        def swapped(sid, file, stream, length, opener):
+            stream.stream = io.BytesIO(b"x" * length)  # the storage gives other bytes the second time
+            upload(sid, file, stream, length, opener)
+        self.api.upload = swapped
+        self.assertFalse(self.offsite.restore("island", self.uuid, "web"))
+        self.assertIn(name, self.storage.objects)
+        self.assertIn("(upload): the copy changed in the storage while it was used. Nothing was changed", self.said[-2])
+        self.assertEqual((self.api.files[ISLAND], self.uploads), ({"TheIsland.ark": b"new"}, {}))
+        self.assertTrue(self.ctl.run("start", ["island"]))
+
+    def test_an_empty_new_server_needs_no_safety_backup(self):
+        self.api.files[ISLAND] = {}
+        self.assertTrue(self.offsite.restore("island", self.uuid, "web"))
+        self.assertEqual((self.api.files[ISLAND], self.api.stored[ISLAND]), (WORLD, []))
+
     def test_failed_unpacking_and_leftover_file(self):
         self.api.refuse = {"decompress": 500, "remove": 403}
         self.assertFalse(self.offsite.restore("island", self.uuid, "web"))
         text = "\n".join(self.said)
-        self.assertIn("do not start the map", text)
+        self.assertIn("the map does not start", text)
         self.assertRegex(text, r"remove the file ark-restore-[0-9a-f]{16}\.tar\.gz")
 
     def test_refusals(self):

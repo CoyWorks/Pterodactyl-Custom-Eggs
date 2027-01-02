@@ -527,6 +527,10 @@ def validate_config(data):
     return data
 
 
+class StartBlocked(Exception):
+    """This map must not start; trying again does not help."""
+
+
 class Controller:
     def __init__(self, config, api, *, rcon=None, sleep=time.sleep, clock=time.monotonic, wall=time.time, log=print, journal=None):
         self.config = validate_config(config)
@@ -728,6 +732,9 @@ class Controller:
             self.record_intent(name, "online")
             self.say(f"{name}: already {current}")
         elif current == "offline":
+            if self.sid(name) in self.journal.unfinished:
+                self.emit("map_start_blocked", map=name, reason="the last restore did not finish")
+                raise StartBlocked(f"NOT STARTED: the last restore did not finish, so the world can be incomplete. Restore a backup, or check the world and type backup accept {name}")
             if self.before_start:
                 self.before_start(name)  # raises when the map must not start
             self.signal(name, "start")
@@ -928,6 +935,10 @@ class Controller:
         if cmd == "stop":
             return self.stop_group(names, force_players=force_players)
         if cmd == "restart":
+            held = [name for name in names if self.sid(name) in self.journal.unfinished]
+            if held:
+                self.say(f"RESTART REFUSED: the last restore of {', '.join(held)} did not finish. Restore a backup, or check the world and type backup accept MAP.")
+                return False
             settings = backup_settings(self.config)
             roster = list(self.servers)
             if settings["coordinated_restart"]:
@@ -1565,6 +1576,9 @@ def report_interrupted(ctl, operations, states):
 def restore_maps(ctl, *, resumed, autostart, blocked):
     """Compare remembered wishes with the panel, then start only maps that should be online."""
     names = ctl.selected("all")
+    for name in ctl.servers:
+        if ctl.sid(name) in ctl.journal.unfinished:
+            ctl.say(f"{name}: THE LAST RESTORE DID NOT FINISH. The world can be incomplete, so this map does not start. Restore a backup, or check the world and type backup accept {name}.")
     interrupted = ctl.journal.interrupted()
     _, states = ctl.parallel(ctl.state, names if ctl.enabled or interrupted else [])
     report_interrupted(ctl, interrupted, states)
@@ -1739,7 +1753,7 @@ def serve(journal):
         ctl.say("      broadcast all|alias|group MESSAGE | day all|alias|group (morning, without rain and fog) | version")
         ctl.say("      settings (differences in game settings) | settings MAP (changes from the defaults)")
         ctl.say("      settings set MAP|all NAME VALUE|default | settings changes | settings cancel ID | settings accept MAP")
-        ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID | backup offsite")
+        ctl.say("      backup enable|disable | backup retain LAST DAILY WEEKLY|off | backup restore MAP ID | backup accept MAP | backup offsite")
         ctl.say("      mods (mods per map and updates on Steam) | game (version of the ARK server per map)")
         ctl.say("      whitelist | whitelist add ID NAME | whitelist remove ID | whitelist sync MAP on|off | whitelist resolve MAP add|overwrite")
         ctl.say("      profiles | profiles show NAME | profiles save MAP NAME | profiles apply MAP|all NAME | profiles delete NAME")
@@ -1759,12 +1773,14 @@ def serve(journal):
         ctl.say(f"SETUP NEEDED: this is the example configuration. Follow {QUICKSTART} or run setup for the next step.")
     else:
         ctl.run_target("status", "all")
+    updates = UpdateChecker(ctl)
+    inventory, settings = Inventory(ctl), SettingsReader(ctl)
+    # These two guard every start, so they must exist before the first map can start.
+    editor = SettingsEditor(ctl, settings)
+    whitelist = PlayerList(ctl, editor, locate(ROOT, "player-list.json"), atomic_write)
     restore_maps(ctl, resumed=ctl.enabled and update_marker_valid(update_marker),
                  autostart=config.get("autostart", True), blocked=guard.exists())
 
-    updates = UpdateChecker(ctl)
-    inventory, settings = Inventory(ctl), SettingsReader(ctl)
-    editor = SettingsEditor(ctl, settings)
     recovery = CrashRecovery(ctl, monitor)
     notifier.start()
     monitor.start()
@@ -1773,7 +1789,6 @@ def serve(journal):
     if not is_example(config):
         inventory.start()
     profiles = Profiles(ctl, settings, editor, locate(ROOT, "settings-profiles.json"), atomic_write)
-    whitelist = PlayerList(ctl, editor, locate(ROOT, "player-list.json"), atomic_write)
     web = optional_web(ctl, monitor, guard, scheduler, inventory, settings, editor, recovery, profiles, whitelist)
     activity, mods, schedules = Activity(ctl, monitor), Mods(ctl, settings, monitor), Schedules(ctl, store, scheduler)
     game = GameUpdates(ctl, monitor, mods)

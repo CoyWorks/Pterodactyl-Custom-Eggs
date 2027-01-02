@@ -16,7 +16,7 @@ Open **Mods** in the dashboard, or type `game`. Per map you see whether it has t
 
 Add a [schedule](SCHEDULES.md) with the action **Restart to update**. At that time the controller restarts only running maps for which the last check found a newer game or mod. It warns players, checks that nobody is online and saves first, like every scheduled restart. When there is nothing new, nothing happens.
 
-Each set of updates leads to one restart. A map that stays on the old version is not restarted every night.
+Each set of updates leads to one successful restart. A restart that was refused or failed is tried again the next time. A map that stays on the old version is not restarted every night.
 
 The check runs every 3 hours when such a schedule is on, or when you turn on a notice on the Mods page. The notices are `game_update_available` and `mod_updated`, in the activity and on [Discord](DISCORD.md).
 

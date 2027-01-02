@@ -3,6 +3,7 @@ import datetime as dt
 import pathlib
 import tempfile
 import unittest
+import unittest.mock
 
 import paths  # noqa: F401
 from ark_maintenance import Scheduler, active_mode, mode_settings, next_allowed
@@ -154,6 +155,13 @@ class ScheduleTests(unittest.TestCase):
         self.at("2027-01-05T13:00:05+00:00")
         self.assertEqual(len(self.api.events), 3)
         self.assertEqual(self.rows()["all-update-1300"]["last"]["reason"], "nothing to update at the last check")
+        asked.clear()
+        self.scheduler.outdated = lambda names, done=False: asked.append(done) or ["island"]
+        self.api.states[ISLAND] = "running"
+        with unittest.mock.patch.object(self.ctl, "run", return_value=False) as run:
+            self.at("2027-01-06T13:00:05+00:00")
+        self.assertTrue(run.called)
+        self.assertEqual(asked, [False])  # a refused restart does not count, so the next time tries again
         self.schedules.mode("away")
         self.assertIsNone(self.rows()["all-update-1300"]["next"])
         self.ctl.config["players"] = {}

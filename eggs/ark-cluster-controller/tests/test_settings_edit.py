@@ -344,6 +344,11 @@ class EditorTests(EditorCase):
         for token in ("x", None, plan["token"]):  # a wrong attempt ends the preview
             with self.assertRaises(ValueError):
                 web.save_setting(token)
+        token, sid = web.plan_setting("TamingSpeedMultiplier", "5", ["island"])["token"], self.ctl.servers["island"]["id"]
+        self.ctl.servers["island"]["id"] = "fedcba98"  # the name now stands for another server
+        with self.assertRaises(ValueError):
+            web.save_setting(token)
+        self.ctl.servers["island"]["id"] = sid
         web.save_setting(web.plan_setting("TamingSpeedMultiplier", "5", ["island"])["token"])
         page = web.game_settings()
         self.assertEqual((page["writable"], [x["status"] for x in page["changes"]]), (["island", "ragnarok"], ["waiting"]))

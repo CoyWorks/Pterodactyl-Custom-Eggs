@@ -8,11 +8,13 @@ import pathlib
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import uuid
 
 import paths  # noqa: F401
 from ark_backups import WORLDS, check_rows, doomed, ignored_files, switch
 from ark_integrations import backup_settings
+from ark_journal import Journal
 from ark_web import WebConsole, event_text
 from test_controller import CONFIG, FakeApi, module
 
@@ -21,12 +23,12 @@ START = dt.datetime(2026, 12, 31, 12, 0).timestamp()
 WORLD = {"TheIsland.ark": b"w" * 5000, "1.arkprofile": b"p", "2.arkprofile": b"q", "3.arktribe": b"t"}
 
 
-def archive(files, folder=WORLDS):
+def archive(files, folder=WORLDS, at=0):
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:gz") as tar:
         for name, content in files.items():
             item = tarfile.TarInfo(f"{folder}/{name}")
-            item.size = len(content)
+            item.size, item.mtime = len(content), at
             tar.addfile(item, io.BytesIO(content))
     return raw.getvalue()
 
@@ -37,6 +39,7 @@ class BackupPanel(FakeApi):
     def __init__(self, case):
         super().__init__()
         self.case, self.stored, self.files = case, {sid: [] for sid in self.states}, {sid: dict(WORLD) for sid in self.states}
+        self.age, self.cut_safety = 0, False
         self.refuse, self.slow, self.broken, self.statuses, self.deleted, self.restores = {}, set(), None, {}, [], []
 
     def error(self, name):
@@ -49,7 +52,9 @@ class BackupPanel(FakeApi):
 
     def create_backup(self, sid, name, ignored):
         self.error("create")
-        raw = archive(self.files[sid])
+        raw = archive(self.files[sid], at=self.case.now() - self.age)
+        if self.cut_safety and "before restore" in name:
+            raw, self.broken = raw, "cut"
         item = {"uuid": str(uuid.uuid4()), "name": name, "ignored_files": ignored.split("\n"), "is_successful": True, "is_locked": False,
                 "checksum": "sha1:" + hashlib.sha1(raw).hexdigest(), "bytes": len(raw), "raw": raw, "created_at": self.stamp(), "completed_at": self.stamp()}
         if self.broken == "failed":
@@ -176,6 +181,18 @@ class MakeTests(BackupCase):
         self.api.broken = None
         self.assertTrue(self.ctl.run("stop", ["island"]))
 
+    def test_a_backup_must_hold_this_world_and_the_newest_save(self):
+        self.config["servers"]["island"]["save_verification"] = {"file": WORLDS + "/Other.ark"}
+        self.assertFalse(self.ctl.run("backup", ["island"]))
+        self.assertIn("Other.ark, is not in it", "\n".join(self.said))
+        del self.config["servers"]["island"]["save_verification"]
+        self.api.states[ISLAND] = "running"
+        self.api.age = 3600
+        self.assertFalse(self.ctl.run("backup", ["island"]))
+        self.assertIn("older than the save", "\n".join(self.said))
+        self.api.age = 0
+        self.assertTrue(self.ctl.run("backup", ["island"]))
+
     def test_settings(self):
         for wrong in ({"method": "cloud"}, {"verify": 1}, {"retain": {}}, {"method": "bridge", "retain": {"last": 1, "daily": 0, "weekly": 0}},
                       {"retain": {"last": 0, "daily": 1, "weekly": 1}}, {"retain": {"last": 1, "daily": -1, "weekly": 1}}, {"coordinated_restart": True}):
@@ -207,6 +224,13 @@ class RetentionTests(BackupCase):
     def test_never_removed(self):
         rows = self.rows([0, 1]) + self.rows([2], locked=True) + self.rows([3], kind="other") + self.rows([4], kind="safety") + self.rows([5], status="busy") + self.rows([6])
         self.assertEqual([row["uuid"] for row in doomed(rows, {"last": 1, "daily": 0, "weekly": 0})], ["6", "1"])
+
+    def test_nothing_is_removed_when_backups_are_not_read_back(self):
+        self.config["backup"].update(retain={"last": 1, "daily": 0, "weekly": 0}, verify=False)
+        for _ in range(3):
+            self.time += 3600
+            self.assertTrue(self.ctl.run("backup", ["island"]))
+        self.assertEqual(self.api.deleted, [])
 
     def test_only_after_success(self):
         self.config["backup"]["retain"] = {"last": 1, "daily": 0, "weekly": 0}
@@ -263,8 +287,81 @@ class RestoreTests(BackupCase):
     def test_incomplete_result_is_reported(self):
         self.api.broken = "half"
         self.assertFalse(self.panel.restore("island", self.uuid, "web"))
-        self.assertIn("do not start the map", self.said[-2])
+        self.assertIn("the map does not start", self.said[-2])
         self.assertEqual(self.kinds()[-1], "restore_failed")
+
+    def start(self):
+        return self.ctl.run("start", ["island"], source="web") and self.api.events
+
+    def test_a_map_does_not_start_after_an_unfinished_restore(self):
+        self.api.broken = "half"
+        self.assertFalse(self.panel.restore("island", self.uuid, "web"))
+        for source in ("console", "autostart", "scheduler", "recovery", "discord"):
+            self.assertFalse(self.ctl.run("start", ["island"], source=source))
+        self.assertFalse(self.ctl.run("restart", ["island"]))
+        self.assertEqual(self.api.events, [])
+        self.assertIn("map_start_blocked", [event["kind"] for event in self.events])
+        self.assertTrue(self.panel.view()["maps"][0]["unfinished"])
+        self.api.broken = None
+        self.assertTrue(self.panel.restore("island", self.uuid, "web"))  # a good restore ends it
+        self.assertFalse(self.panel.view()["maps"][0]["unfinished"])
+        self.assertTrue(self.start())
+
+    def test_other_maps_start_and_the_operator_can_accept(self):
+        self.api.broken = "half"
+        self.panel.restore("island", self.uuid, "web")
+        self.assertFalse(self.ctl.run("start", ["island", "ragnarok"]))
+        self.assertEqual(self.api.events, [("start", RAGNAROK)])
+        with self.assertRaises(ValueError):
+            self.panel.accept("ragnarok")
+        self.assertTrue(self.panel.command(["accept", "island"], None))
+        self.assertTrue(self.start())
+
+    def test_a_controller_that_stops_during_a_restore(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = pathlib.Path(folder.name) / "journal.sqlite3"
+        self.ctl.journal = Journal(path, say=self.said.append)
+
+        class Killed(BaseException):
+            pass
+
+        def killed(sid, number):
+            raise Killed
+        self.api.restore_backup = killed
+        with self.assertRaises(Killed), unittest.mock.patch.object(self.ctl.journal, "finish"):
+            self.panel.restore("island", self.uuid, "web")
+        self.ctl.journal.close()
+        self.ctl.journal = Journal(path, say=self.said.append)
+        self.addCleanup(lambda: self.ctl.journal.close())
+        module.restore_maps(self.ctl, resumed=False, autostart=True, blocked=False)
+        self.assertEqual(self.api.events, [("start", RAGNAROK)])
+        self.assertIn("THE LAST RESTORE DID NOT FINISH", "\n".join(self.said))
+        self.assertIn("operation_interrupted", [event["kind"] for event in self.events])
+
+    def test_nothing_is_replaced_without_a_good_safety_backup(self):
+        self.api.cut_safety = True
+        self.assertFalse(self.panel.restore("island", self.uuid, "web"))
+        self.assertEqual(self.api.restores, [])
+        self.assertIn("(safety backup): the backup is not usable", self.said[-2])
+        self.assertTrue(self.start())  # nothing was changed, so nothing is blocked
+
+    def test_a_restore_needs_the_journal(self):
+        self.ctl.journal.failed = True
+        with self.assertRaisesRegex(ValueError, "journal"):
+            self.panel.restore("island", self.uuid, "web")
+        self.assertEqual(self.api.restores, [])
+
+    def test_missing_survivors_are_noticed(self):
+        real = self.api.restore_backup
+
+        def partial(sid, number):
+            real(sid, number)
+            del self.api.files[sid]["2.arkprofile"]
+        self.api.restore_backup = partial
+        self.assertFalse(self.panel.restore("island", self.uuid, "web"))
+        self.assertIn("1 files of survivors or tribes", self.said[-2])
+        self.assertNotIn("arkprofile", "\n".join(self.said) + json.dumps(self.ctl.journal.backup_checks()))
 
     def test_refusals(self):
         for state in ("running", "starting", "stopping"):

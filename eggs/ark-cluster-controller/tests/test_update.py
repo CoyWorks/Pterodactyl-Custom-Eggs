@@ -90,6 +90,32 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual({k: v[0] for k, v in self.ctl.intent_snapshot()[1].items()}, {"01234567": "online"})
         self.assertFalse(module.update_marker_valid(self.marker))
 
+    def test_waiting_settings_guard_the_first_automatic_start(self):
+        """The whole start of the controller: an interrupted write to a settings file must keep the map down."""
+        config = copy.deepcopy(CONFIG)
+        config["autostart"] = True
+        config["servers"]["island"]["game_settings"] = "write"
+        locate(self.root, "controller.json").write_text(json.dumps(config))
+        locate(self.root, "api.key").write_text("key")
+        self.api.states = dict.fromkeys(self.api.states, "offline")
+        journal = module.Journal(locate(self.root, "controller.sqlite3"), say=self.logs.append)
+        self.addCleanup(journal.close)
+        number = journal.add_change("01234567", "XPMultiplier", "2")
+        self.assertTrue(journal.start_changes([number], "before", "after"))
+
+        class Enough(Exception):
+            pass
+        real = module.restore_maps
+
+        def first_start(*args, **options):
+            real(*args, **options)
+            raise Enough
+        with (patch.object(module, "ROOT", self.root), patch.object(module, "ApiClient", lambda *_: self.api), patch.object(module, "restore_maps", first_start),
+              patch.object(module, "START_RETRY_SECONDS", 0), patch.object(module, "console_line", self.logs.append), self.assertRaises(Enough)):
+            module.serve(journal)
+        self.assertEqual(self.api.events, [("start", "89abcdef")])
+        self.assertIn("NOT STARTED", "\n".join(self.logs))
+
     def test_stale_marker_uses_normal_autostart(self):
         self.marker.touch()
         old = self.marker.stat().st_mtime - module.UPDATE_MARKER_SECONDS - 60

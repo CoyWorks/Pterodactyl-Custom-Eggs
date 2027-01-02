@@ -59,6 +59,10 @@ if [ -n "$changed" ]; then
     for file in $starters; do
         if [ -f "$file" ]; then cp -p "$file" "$backup/$file"; fi
     done
+    # An older version may not read newer settings or history, so going back needs these too. Never keys.
+    for folder in config data; do
+        if [ -d "$folder" ]; then cp -pR "$folder" "$backup/$folder"; fi
+    done
     # This order leaves a version that can start at almost every point, even after a kill.
     if [ -e app ]; then mv app "$backup/app"; fi
     mv "$new/app" app

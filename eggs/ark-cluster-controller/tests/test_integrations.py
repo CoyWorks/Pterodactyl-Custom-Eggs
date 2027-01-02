@@ -255,6 +255,10 @@ class IntegrationTests(unittest.TestCase):
         client = BackupClient(ctl, self.root, module.atomic_write, sleep=process_sleep)
         with patch("ark_integrations.backup_settings", return_value={"enabled":True,"spool_path":str(self.spool),"timeout_seconds":5}):
             self.assertTrue(client.snapshot(["island"], include_cluster=True))
+            made = len(list((self.root / "archives").glob("*.tar.gz")))
+            config["servers"]["island"]["id"] = "fedcba98"  # the bridge still has the old server
+            self.assertFalse(client.snapshot(["island"], include_cluster=True))
+            self.assertEqual(len(list((self.root / "archives").glob("*.tar.gz"))), made)
 
     def test_discord_dedup_and_no_mentions(self):
         config = copy.deepcopy(CONFIG)

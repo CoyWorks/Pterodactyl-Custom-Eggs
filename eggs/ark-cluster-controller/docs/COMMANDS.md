@@ -26,7 +26,7 @@ Use the Pterodactyl console of the **controller**, not a managed game server. Re
 | settings / settings MAP | Show the differences in game settings between the maps, or what one map changes from the defaults; see [Game settings](GAME_SETTINGS.md). |
 | settings set MAP\|all NAME VALUE\|default | Change a game setting now, or at the next start when the map is running. |
 | settings changes / settings cancel ID / settings accept MAP | List changes, cancel a waiting one, or accept the current file after a failed write. |
-| backup enable\|disable / backup retain LAST DAILY WEEKLY\|off / backup restore MAP ID | Backups with the panel; see [Backups](PANEL_BACKUPS.md#console). |
+| backup enable\|disable / backup retain LAST DAILY WEEKLY\|off / backup restore MAP ID / backup accept MAP | Backups with the panel; see [Backups](PANEL_BACKUPS.md#console). |
 | backup offsite \[now\|verify MAP\|restore MAP ID\] | [Copies outside the node](OFFSITE_BACKUPS.md#console). |
 | schedule mode NAME [DAYSd] | Hold back scheduled actions: normal, keep-on, away or paused; see [Schedules](SCHEDULES.md). |
 | sleep | Show which maps stop when nobody plays; see [Sleep when empty](SLEEP.md). |

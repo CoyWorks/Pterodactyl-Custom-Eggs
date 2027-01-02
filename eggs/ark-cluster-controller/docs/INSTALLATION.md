@@ -65,9 +65,9 @@ Do not enable on an active production cluster until these behaviors have been ve
 
 This procedure keeps the game maps running:
 
-1. Under **Startup**, set **Controller version** to the release you want, for example `v1.0.0`. Going back to an earlier version works the same way.
+1. Under **Startup**, set **Controller version** to the release you want, for example `v1.0.0`. For an earlier version, read [Going back](UPGRADING.md#going-back) first.
 2. Run `update prepare` in the controller console and wait for `UPDATE PREPARED`.
-3. Within 10 minutes, click **Settings → Reinstall Server**. Configuration, keys and scheduler state are kept. The previous version is saved in a `pre-install.*.bak` folder, which you may delete once the new version works.
+3. Within 10 minutes, click **Settings → Reinstall Server**. Configuration, keys and scheduler state are kept. The previous version is saved in a `pre-install.*.bak` folder, with a copy of `config/` and `data/`, which you may delete once the new version works.
 4. Start the controller and check `Controller version` in the first console line. If it still shows the old version, open the installation log: a failed download or checksum leaves the installed files unchanged.
 
 While an update is prepared, all other actions are blocked, including schedules, delayed maintenance and the web dashboard. Schedules that become due are skipped, not repeated. The preparation ends after 10 minutes or with `update cancel`; stopping the controller then stops the maps again as usual.

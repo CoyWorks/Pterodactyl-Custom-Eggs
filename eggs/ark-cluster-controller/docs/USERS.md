@@ -5,12 +5,12 @@ Give other people their own login for the [dashboard](WEB_UI.md), with only the 
 | Role | May |
 | --- | --- |
 | Look | See maps, number of players, activity and history |
-| Operate | Also start, stop, restart and save maps, and send messages to players |
+| Operate | Also start, stop, restart and save maps, make it day, and send messages to players |
 | Everything | All pages, including settings, mods, backups, restoring, schedules and users |
 
 For Look and Operate you choose the maps. Other maps and their history are not shown.
 
-An operator can stop or restart a map only when nobody is online. **Force** and a countdown disconnect players, so they stay with administrators, also through the API. An operator can cancel a countdown for their own maps.
+An operator can stop or restart a map only when nobody is online. **Force** and a countdown disconnect players, so they stay with administrators, and so do backups, also through the API. An operator can cancel a countdown for their own maps.
 
 ## Passwords
 

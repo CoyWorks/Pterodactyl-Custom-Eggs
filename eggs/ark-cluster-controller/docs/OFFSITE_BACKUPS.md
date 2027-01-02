@@ -1,6 +1,6 @@
 # Copies outside the node
 
-Backups of Pterodactyl are normally stored on the node itself, so they are lost together with its disk. The controller can keep a copy of every good backup in S3 storage somewhere else, and restore a world from such a copy. Off by default.
+Backups of Pterodactyl are normally stored on the node itself, so they are lost together with its disk. The controller can keep a copy of the newest good backup of every map in S3 storage somewhere else, and restore a world from such a copy. Off by default.
 
 You need [panel backups](PANEL_BACKUPS.md) with `verify` on, and a bucket at any provider with S3 storage, or your own S3 server in another place. A second disk or server in the same house does not protect against fire or theft.
 
@@ -55,7 +55,7 @@ The steps and the safety are the same as for [a normal restore](PANEL_BACKUPS.md
 
 This needs two extra permissions for the API account on that map: **File > Create** and **File > Delete**. They let somebody who steals the API key change or remove all files of the map, so give them only when you need to restore, and take them away afterwards.
 
-The controller sends the file to the map, unpacks it there, compares the size of the world, and removes the file it sent. Wings accepts files up to 100 MB by default. Is a backup larger, then raise `upload_limit` in the configuration of Wings, and the limit of a proxy in front of it.
+The controller sends the file to the map, unpacks it there, compares the sizes of the files, and removes the file it sent. It checks the bytes that it sends as well, and unpacks nothing when they differ from the copy that was checked. Wings accepts files up to 100 MB by default. Is a backup larger, then raise `upload_limit` in the configuration of Wings, and the limit of a proxy in front of it.
 
 ### When the node is lost
 

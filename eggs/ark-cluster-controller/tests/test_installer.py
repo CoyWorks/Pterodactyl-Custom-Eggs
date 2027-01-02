@@ -164,6 +164,8 @@ class InstallerTests(unittest.TestCase):
         backup, = self.server.glob("*.bak")
         self.assertEqual((backup / "controller.py").read_text(), "old")
         self.assertTrue((backup / "app/ark_controller.py").is_file())
+        self.assertEqual([(backup / name).read_text() for name in ("config/controller.json", "data/scheduler-state.json")], ["custom", "journal"])
+        self.assertEqual([path for path in backup.rglob("*.key")], [])
         self.install()
         self.assertEqual(list(self.server.glob("*.bak")), [backup])  # nothing changed, so no new backup
         self.assertEqual((self.server / ".pteroignore").read_text(), "secrets/\n")
